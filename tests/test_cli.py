@@ -1,0 +1,76 @@
+import json
+import subprocess
+import sys
+
+import pytest
+from conftest import BASIC, SYS, TABLE, d64, prg, sid
+
+from jennings_handler.cli import main
+
+
+def run_main(capsys, *argv):
+    code = main(list(argv))
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_info_of_a_sid(capsys, write):
+    code, out, _ = run_main(capsys, "info", write("t.sid", sid(name="Tune")), "--json")
+    s = json.loads(out)
+    assert code == 0
+    assert s["kind"] == "psid" and s["header"]["name"] == "Tune"
+    assert s["entries"] == {"$1000": "init", "$1003": "play"}
+
+
+def test_dis_source_round_trips(capsys, write):
+    code, out, _ = run_main(capsys, "dis", write("t.sid", sid()), "--source", "--check")
+    assert code == 0
+    assert "PLAY\n        jmp L100B\n" in out and "lda D1020,X" in out
+
+
+def test_run_gives_the_table_as_data(capsys, write):
+    path = write("t.sid", sid())
+    _, plain, _ = run_main(capsys, "dis", path)
+    code, ran, _ = run_main(capsys, "dis", path, "--run", "--frames", "9", "--song", "1")
+    assert code == 0
+    rows = ["%04X  %02X" % (a, a - TABLE + 0x10) for a in range(TABLE, TABLE + 8)]
+    assert all(any(line.startswith(r + " ") for line in ran.splitlines()) for r in rows)
+    assert not any(line.startswith(rows[1]) for line in plain.splitlines())
+
+
+def test_xref_and_find_over_a_disk_file(capsys, write):
+    path = write("d.d64", d64([("ONE", prg(0x0801, BASIC)), ("TWO", prg(0x1000, b"\x60"))]))
+    code, out, _ = run_main(capsys, "xref", path, "--file", "ONE", "--io")
+    assert code == 0 and "D020" in out and "%04X" % SYS in out
+    code, out, _ = run_main(capsys, "find", path, "--file", "ONE", "EE 20 D0")
+    assert (code, out.split()) == (0, ["%04X" % SYS])
+
+
+def test_errors(capsys, write):
+    path = write("t.sid", sid())
+    code, _, err = run_main(capsys, "dis", path, "--run", "--facts", "f.json")
+    assert code == 1 and "drop --facts" in err
+    code, _, err = run_main(capsys, "dis", path, "--run", "--frames", "0")
+    assert code == 1 and "at least 1" in err
+    code, _, err = run_main(capsys, "dis", path, "--run", "--song", "2")
+    assert code == 1 and "no song 2" in err
+    disk = write("d.d64", d64([("ONE", prg(0x0801, BASIC)), ("TWO", prg(0x1000, b"\x60"))]))
+    code, _, err = run_main(capsys, "info", disk)
+    assert code == 1 and "pick one with --file" in err
+
+
+def test_help_lists_both_option_sets(capsys):
+    with pytest.raises(SystemExit):
+        main(["dis", "--help"])
+    out = capsys.readouterr().out
+    assert "--run" in out and "--linear" in out
+
+
+def test_console_script_entry(write):
+    got = subprocess.run(
+        [sys.executable, "-m", "jennings_handler", "info", write("t.sid", sid())],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "psid" in got.stdout

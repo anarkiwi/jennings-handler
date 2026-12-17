@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jennings-handler"
+version = "0.1.0"
+description = "The C64 reverse-engineering app: load any C64 file (PRG, VICE snapshot, .sid, disk and tape images, archives), run it for facts and disassemble it with dejennings."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Josh Bailey", email = "josh@overlyspecific.com" }]
+keywords = ["6502", "6510", "c64", "disassembler", "sid", "d64", "reverse-engineering"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: POSIX :: Linux",
+    "License :: OSI Approved :: Apache Software License",
+    "Topic :: Software Development :: Disassemblers",
+]
+dependencies = [
+    "dejennings>=0.1.2",
+    "pypsid>=0.1.0",
+    "vagrant-moses>=0.33.1",
+    "awhbitahl>=0.7.4",
+    "darc-cyty>=0.5.0",
+    "tqdm>=4.60",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
+
+[project.scripts]
+jennings-handler = "jennings_handler.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/anarkiwi/jennings-handler"
+Repository = "https://github.com/anarkiwi/jennings-handler"
+
+[tool.setuptools.packages.find]
+include = ["jennings_handler*"]
+
+[tool.pytest.ini_options]
+timeout = 120
+
+[tool.coverage.run]
+source = ["jennings_handler"]
+
+[tool.black]
+line-length = 100
+
+[tool.pylint.main]
+jobs = 0
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.pylint."messages control"]
+disable = [
+    "missing-module-docstring",
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "too-few-public-methods",
+    "too-many-locals",
+    "too-many-arguments",
+    "too-many-positional-arguments",
+    "invalid-name",
+    "consider-using-f-string",
+]
+
+[tool.pysayme]
+roots = ["jennings_handler", "tests", "tools"]
+behaviour = true
+
+[tool.pysayme.ignore-dists]
+pytest = "test runner: tests call it, they do not reimplement it"
+pytest-xdist = "test runner plugin"
+pytest-cov = "test runner plugin"
+pytest-timeout = "test runner plugin"
+build = "packaging tool, never imported"
+black = "formatter, never imported"
+pylint = "linter, never imported"
+pysayme = "the gate itself"
