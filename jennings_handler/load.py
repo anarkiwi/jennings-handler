@@ -1,0 +1,132 @@
+"""Anything a C64 analyst is handed, as a dejennings ``Image`` with its entries: a ``.sid``
+through pypsid, disk and tape images, archives and PC64 files through vagrant-moses
+``media`` (one file picked by name), and everything else through dejennings' own loader
+(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``)."""
+
+from __future__ import annotations
+
+import fnmatch
+from pathlib import Path
+
+import dejennings
+from pypsid import PSID_MAGIC, RSID_MAGIC, SidFile, SidFormatError
+from vagrant_moses.c64 import psid_iomap
+from vagrant_moses.media import iter_prgs
+
+__all__ = ["BASIC_LOAD", "RSID_PORT", "load", "load_bytes", "members", "sid_image"]
+
+#: Where a BASIC program loads: an RSID there without init starts at its ``SYS`` line.
+BASIC_LOAD = 0x0801
+#: The ``$01`` an RSID's code runs under (BASIC, KERNAL and I/O banked in).
+RSID_PORT = 0x37
+
+
+def sid_image(data):
+    """The dejennings ``Image`` of the PSID/RSID ``data``: its data at the load address, the
+    header's fields, and entries init (the load address when 0) and play (when not 0), each
+    with the ``$01`` the driver banks in. An RSID at ``$0801`` without init is a BASIC program
+    entered at its ``SYS`` line.
+
+    Raises:
+      dejennings.LoadError: ``data`` is not a SID file pypsid reads.
+    """
+    try:
+        sid = SidFile.parse(bytes(data))
+    except SidFormatError as e:
+        raise dejennings.LoadError(str(e)) from e
+    head, at = sid.header, sid.load_address
+    rsid = head.is_rsid
+    basic = rsid and at == BASIC_LOAD and head.init_address == 0
+    if basic:
+        img = dejennings.load_bytes(at.to_bytes(2, "little") + sid.image, kind="prg")
+    else:
+        img = dejennings.Image().place(at, sid.image)
+    img.kind = "rsid" if rsid else "psid"
+    img.header = {
+        "load": at,
+        "init": head.init_address,
+        "play": head.play_address,
+        "songs": head.songs,
+        "start": head.start_song,
+        "version": head.version,
+        "name": head.name,
+        "author": head.author,
+        "released": head.released,
+        "clock": "NTSC" if head.is_ntsc else "PAL",
+        "sids": ["$%04X" % a for a in head.sid_addresses],
+        "models": list(head.sid_model_codes),
+    }
+    if not basic:
+        init = head.init_address or at
+        img.entry(init, "init", RSID_PORT if rsid else psid_iomap(init))
+    if head.play_address:
+        play = head.play_address
+        img.entry(play, "play", RSID_PORT if rsid else psid_iomap(play))
+    return img
+
+
+def members(name, data):
+    """``[(path, bytes)]`` of the files inside ``data`` (vagrant-moses ``media``: zip, gzip,
+    disk and tape images, PC64), or ``[(name, data)]`` when it holds none.
+
+    Raises:
+      dejennings.LoadError: no file can be read from the container.
+    """
+    errors = []
+    found = list(iter_prgs(name, bytes(data), lambda path, e: errors.append((path, e))))
+    if errors and not found:
+        raise dejennings.LoadError("; ".join("%s: %s" % (p, e) for p, e in errors))
+    return found
+
+
+def _pick(found, name, want):
+    if len(found) == 1 and want is None:
+        return found[0]
+    if want is None:
+        raise dejennings.LoadError(
+            "%s holds %d files; pick one with --file NAME:\n  %s"
+            % (name, len(found), "\n  ".join(p for p, _ in found))
+        )
+
+    def inner(path):
+        return path[len(name) + 1 :] if path.startswith(name + "/") else path
+
+    exact = [m for m in found if want in (m[0], inner(m[0]), m[0].rsplit("/", 1)[-1])]
+    hits = exact or [m for m in found if fnmatch.fnmatchcase(inner(m[0]), want)]
+    if len(hits) != 1:
+        raise dejennings.LoadError(
+            "%s: %s matches %s"
+            % (name, want, "nothing" if not hits else ", ".join(p for p, _ in hits))
+        )
+    return hits[0]
+
+
+def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
+    """The ``Image`` of ``data``: a PSID/RSID by :func:`sid_image`, else dejennings'
+    ``load_bytes``; a container's file named ``file`` (its path inside the container, its
+    name, or a shell pattern of its name), which may be left out when it holds one."""
+    found = members(name, data) if base is None and kind is None else [(name, bytes(data))]
+    path, data = _pick(found, name, file)
+    if data[:4] in (PSID_MAGIC, RSID_MAGIC) and base is None and kind is None:
+        img = sid_image(data)
+    else:
+        img = dejennings.load_bytes(data, base, kind)
+    if path != name:
+        img.header["file"] = path
+    return img
+
+
+def load(path, base=None, kind=None, file=None):
+    """:func:`load_bytes` of the file at ``path``; ``PATH@ADDR`` and ``.prg``/``.vsf``
+    suffixes as dejennings reads them."""
+    p = Path(path)
+    if not p.exists() or (base is None and kind is None and p.suffix.lower() in (".prg", ".vsf")):
+        img = dejennings.load(path, base, kind)
+        if file is not None:
+            raise dejennings.LoadError("%s is not a container: --file %s" % (path, file))
+        return img
+    try:
+        data = p.read_bytes()
+    except OSError as e:
+        raise dejennings.LoadError(str(e)) from e
+    return load_bytes(data, base, kind, p.name, file)

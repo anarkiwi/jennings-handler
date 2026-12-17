@@ -1,0 +1,51 @@
+name: Publish
+
+# Publishes to PyPI via trusted publishing (OIDC): project jennings-handler, owner anarkiwi,
+# repo anarkiwi/jennings-handler, workflow publish.yml, environment pypi.
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          pip install build
+          python -m build
+      - name: Smoke test
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          /tmp/smoke/bin/python -I -c "import jennings_handler"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+
+  publish:
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # A tag push and its GitHub release both fire this workflow; skip-existing
+          # makes the second a no-op instead of a "File already exists" failure.
+          skip-existing: true

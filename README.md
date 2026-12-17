@@ -1,0 +1,46 @@
+# jennings-handler
+
+The C64 reverse-engineering app. It loads any C64 file, optionally runs it for facts, and
+disassembles it with [dejennings](https://github.com/anarkiwi/dejennings). It composes library
+calls only: dejennings (disassembly), pypsid (`.sid`), vagrant-moses (machine, memory map,
+disk and tape media), awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in
+deity-informant's [docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
+
+## Quick start
+
+```
+pip install jennings-handler
+jennings-handler info tune.sid                    # header, entries, code/data, I/O, SMC
+jennings-handler dis game.prg --source --check    # ACME source, round trip proven
+jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
+jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
+jennings-handler xref snapshot.vsf --io
+jennings-handler find dump.bin@0801 EE 20 D0 --dis
+```
+
+```python
+import jennings_handler as jh
+import dejennings as dj
+
+img = jh.load("disk.d64", file="TUNE")            # a dejennings Image with its entries
+print(dj.text(dj.descend(img)))
+```
+
+## Documentation
+
+- [docs/usage.md](docs/usage.md): inputs, commands, options and `--run`.
+- [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is
+  waiting for.
+- [docs/roadmap.md](docs/roadmap.md): what comes after 0.1.0.
+- [docs/hvsc.md](docs/hvsc.md): the HVSC sample check.
+
+## Development
+
+```
+pip install -e '.[dev]'
+./check.sh
+```
+
+`check.sh` runs black, pylint, pysayme in behaviour mode, and the tests with coverage. CI runs
+it in `docker/Dockerfile` for Python 3.12 and 3.13. The tests build their programs, `.sid` files
+and containers themselves. This repository contains no tune or ROM bytes.
