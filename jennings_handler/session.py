@@ -1,6 +1,7 @@
 """A debugger session on vagrant-moses' C64 ``Machine``: stepping and runs by its driver
-programs, write watchpoints and who-wrote-this by its SMC ``Recorder``, reverse execution by a
-ring of ``clone()`` checkpoints replayed and checked by ``digest()``, and a profile."""
+programs, write watchpoints and who-wrote-this by its SMC ``Recorder``, reverse execution by
+jennings' ``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``), and a
+profile."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import NamedTuple, Optional
 
 import numpy as np
 from awhbitahl import freerun
+from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
 from vagrant_moses import kernal, smc
 from vagrant_moses import memmap as mm
@@ -20,7 +22,6 @@ from . import run
 from .expr import Expr
 
 __all__ = [
-    "Checkpoint",
     "Profile",
     "Session",
     "SessionError",
@@ -59,13 +60,6 @@ class Stop(NamedTuple):
     cycle: int
     pc: int
     detail: str = ""
-
-
-class Checkpoint(NamedTuple):
-    """A ``clone()`` of the machine at ``cycle``."""
-
-    cycle: int
-    machine: object
 
 
 class Who(NamedTuple):
@@ -113,22 +107,32 @@ def condition(text, write=False):
 
 class Session:
     """A machine under debug. ``roms`` (``{base: bytes}``) answers the ROM view; checkpoints
-    are taken every ``interval`` cycles (default a frame), ``keep`` of them besides the start.
-    A machine whose pc the host moved is kept so as the start, so a recorder sees its decode."""
+    (jennings ``Checkpoints``) are taken every ``interval`` cycles (default a frame), ``keep``
+    of them besides the start. A machine whose pc the host moved is kept so as the start, so a
+    recorder sees its decode. A machine that refuses ``clone()`` (vagrant-moses, with drives
+    attached) runs forward only: reverse execution, watchpoints and ``who`` raise."""
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
     def __init__(self, machine, roms=None, interval=None, keep=KEEP, progress=False):
-        self.m = machine
         self.roms = dict(roms or {})
         self.interval = interval or freerun.frame_cycles(machine.ntsc)
         self.keep, self.progress = keep, progress
         self.breaks, self.watches = {}, []
-        self.origin = Checkpoint(machine.cycle, machine.clone())
+        self._live, self.cps, self.refused = machine, None, None
+        try:
+            self.origin = machine.clone()
+        except RuntimeError as e:
+            self.origin, self.refused = None, str(e)
         _settle(machine)
-        self.ring = []
-        self.seen = {machine.cycle: machine.digest()}
+        if self.origin is not None:
+            self.cps = self._checkpoints(machine)
         self._shadow, self._rows = None, []
+
+    @property
+    def m(self):
+        """The live machine (a replay replaces it)."""
+        return self._live if self.cps is None else self.cps.machine.m
 
     # Building
 
@@ -282,6 +286,7 @@ class Session:
         hi = lo if hi is None else hi
         if not 0 <= lo <= hi <= 0xFFFF:
             raise SessionError("bad watch range $%04X-$%04X" % (lo, hi))
+        self._origin("watchpoints")
         self.watches.append(_Watch(lo, hi, condition(cond, write=True)))
         self._shadow = None
 
@@ -291,17 +296,20 @@ class Session:
 
     # Checkpoints
 
-    def _checkpoints(self):
-        return [self.origin] + self.ring
+    def _checkpoints(self, machine):
+        return Checkpoints(_Stepped(machine), self.interval, self.keep + 1, self.progress or None)
+
+    def _origin(self, what):
+        """The start's clone, for ``what``; a machine that refuses ``clone()`` has none."""
+        if self.origin is None:
+            raise SessionError("no %s: the machine refuses clone() (%s)" % (what, self.refused))
+        return self.origin
 
     def _mark(self):
-        last = self._checkpoints()[-1].cycle
-        if self.m.cycle - last >= self.interval:
-            self.ring.append(Checkpoint(self.m.cycle, self.m.clone()))
-            del self.ring[: max(0, len(self.ring) - self.keep)]
+        if self.cps is not None and self.m.cycle - self.cps.saved[-1].cycle >= self.interval:
+            self.cps.checkpoint()
 
     def _stop(self, reason, detail=""):
-        self.seen[self.m.cycle] = self.m.digest()
         self._mark()
         return Stop(reason, self.m.cycle, self.m.mpu.pc, detail)
 
@@ -375,7 +383,7 @@ class Session:
         if not self.watches:
             return []
         if self._shadow is None:
-            sm = self.origin.machine.clone()
+            sm = self.origin.clone()
             rec = smc.Recorder(sm, bytes(sm.ram))
             ids = [rec.watch(w.lo, w.hi, self.interval + MARGIN) for w in self.watches]
             rec.begin()
@@ -461,59 +469,47 @@ class Session:
 
     # Backward
 
-    def _positions(self, ck, upper, inclusive):
-        """The decode positions after checkpoint ``ck`` up to ``upper``."""
-        r, out = ck.machine.clone(), []
-        while r.run_program(Program(STEP_BUDGET).step(1)).status == "halt":
-            if r.cycle > upper or (r.cycle == upper and not inclusive):
-                break
-            if r.cycle > ck.cycle:
-                out.append(r.cycle)
-        return out
-
     def back(self, n=1):
-        """Undo ``n`` instructions: replay from the latest checkpoint before the target and
-        check the state against the digest seen there going forward."""
-        need, upper, inclusive = n, self.m.cycle, False
-        for ck in reversed(self._checkpoints()):
-            if ck.cycle >= upper:
-                continue
-            got = self._positions(ck, upper, inclusive)
-            if len(got) >= need:
-                return self._seek(got[-need], "back")
-            need -= len(got)
-            upper, inclusive = ck.cycle, True
-        return self._seek(self.origin.cycle, "back" if need == 1 else "start")
+        """Undo ``n`` instructions: replay from the latest checkpoint before the target,
+        checked against the digests of the checkpoints it passes; the start when fewer than
+        ``n`` were kept."""
+        self._origin("reverse execution")
+        try:
+            self._replay(self.cps.step_back, n)
+        except ValueError:
+            return self._restart()
+        return self._stop("back")
 
     def seek(self, cycle):
         """Go to the first instruction boundary at or after ``cycle`` (back or forward)."""
+        self._origin("reverse execution")
         if cycle == self.m.cycle:
             return self._stop("step")
         if cycle > self.m.cycle:
-            while self.m.cycle < cycle - 1:
-                prog = Program(min(cycle - 1 - self.m.cycle, self.interval)).step(_FOREVER)
-                if not self._program(prog):
-                    return self._stop("jam")
-                self._mark()
-            return self.step()
+            self.cps.run(cycle)
+            return self._stop("jam" if self.m.jammed else "step")
         if cycle <= self.origin.cycle:
-            return self._seek(self.origin.cycle, "start")
-        ck = [c for c in self._checkpoints() if c.cycle < cycle][-1]
-        got = [p for p in self._positions(ck, self.m.cycle, False) if p >= cycle]
-        return self._seek(got[0] if got else self.m.cycle, "back")
+            return self._restart()
+        if cycle < self.cps.saved[0].cycle:
+            self._restart()
+            self.cps.run(cycle)
+        else:
+            self._replay(self.cps.seek, cycle)
+        return self._stop("back")
 
-    def _seek(self, cycle, reason):
-        ck = [c for c in self._checkpoints() if c.cycle <= cycle][-1]
-        r = ck.machine.clone()
+    def _replay(self, how, arg):
+        try:
+            how(arg)
+        except Nondeterministic as e:
+            raise SessionError("replay diverged from the run: %s" % e) from e
+        self._shadow = None
+
+    def _restart(self):
+        """Back to the session's start, its checkpoints dropped."""
+        r = self.origin.clone()
         _settle(r)
-        if r.cycle < cycle:
-            r.run_program(Program(cycle - r.cycle).step(_FOREVER))
-        want = self.seen.get(cycle)
-        if want is not None and r.digest() != want:
-            raise SessionError("replay to cycle %d diverged from the run" % cycle)
-        self.m, self._shadow = r, None
-        self.ring = [c for c in self.ring if c.cycle <= cycle]
-        return self._stop(reason)
+        self.cps, self._shadow = self._checkpoints(r), None
+        return self._stop("start")
 
     # Who wrote this
 
@@ -521,7 +517,7 @@ class Session:
         """The last writer of ``addr`` and its latest ``keep`` writes since the session's
         start: a clone of the start replayed to now under an SMC recorder."""
         addr &= 0xFFFF
-        r = self.origin.machine.clone()
+        r = self._origin("who").clone()
         rec = smc.Recorder(r, bytes(r.ram))
         i = rec.watch(addr, addr, keep)
         rec.begin()
@@ -564,6 +560,32 @@ class Session:
         frames, calls = _frames(a[:, 1], a[:, 2], a[:, 3])
         _, line, _ = m.beam(a[:, 0])
         return _tally(spent, frames, calls, line, int(cyc[-1] - cyc[0]))
+
+
+class _Stepped:
+    """A vagrant-moses ``Machine`` under jennings' snapshot protocol: its ``run(limit)`` stops
+    at cycle ``limit``, this one at the first instruction boundary at or after it."""
+
+    def __init__(self, m):
+        self.m = m
+
+    @property
+    def cycle(self):
+        return self.m.cycle
+
+    def clone(self):
+        return _Stepped(self.m.clone())
+
+    def digest(self):
+        return self.m.digest()
+
+    def run(self, limit):
+        m = self.m
+        if m.cycle < limit - 1:
+            m.run(limit - 1)
+        if m.cycle < limit:
+            m.run_program(Program(STEP_BUDGET).step(1))
+        return m.cycle
 
 
 def _at_or_above(m, sp):
