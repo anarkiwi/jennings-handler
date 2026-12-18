@@ -30,6 +30,11 @@ def test_calls_read_through_the_given_functions():
     assert ev("cpu($d020) == $d021") and ev("cpu(cpu(1))") == 3
 
 
+def test_reads_are_the_names_not_the_calls():
+    assert Expr("cpu(x) + a * 2 > a", NAMES, ("cpu",)).reads == {"x", "a"}
+    assert Expr("cpu(1)", NAMES, ("cpu",)).reads == set()
+
+
 @pytest.mark.parametrize(
     "text, match",
     [

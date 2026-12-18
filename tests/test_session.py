@@ -149,6 +149,33 @@ def test_the_first_instruction_is_watched_and_owned():
     assert s.cont().reason == "watch" and s.peek(0x400) == 4
 
 
+#: Stores to $D020 with I/O mapped, then with RAM there ($01 = $34), then I/O again.
+BANKED = {
+    0x1000: ["LDA #$05", "STA $D020", "LDA #$34", "STA $01", "LDA #$09", "STA $D020"],
+    0x100E: ["LDA #$37", "STA $01", "LDA #$0E", "STA $D020", "JMP $1017"],
+}
+
+
+def test_io_stores_carry_the_value_stored_and_no_old():
+    s = stub(BANKED, interval=30)
+    s.watch(0xD020, cond="old == 9")
+    assert s.cont(2000).reason == "limit" and s.peek(0xD020, "ram") == 9
+    got = s.who(0xD020)
+    assert got.writer.pc == 0x100B
+    assert got.writes["value"].tolist() == [5, 9, 14] and got.io.tolist() == [True, False, True]
+    assert got.writes["pc"].tolist() == [0x1002, 0x100B, 0x1014]
+    assert got.writes["old"].tolist()[1:] == [0xFF, 9]
+    s.seek(0)
+    s.unwatch()
+    s.watch(0xD020, cond="value == 14")
+    stop = s.cont()
+    assert (stop.pc, stop.detail) == (0x1017, "$D020 = $0E (was --) by $1014")
+    s.seek(0)
+    s.unwatch()
+    s.watch(0xD020, cond="value == 9 && old == $FF")
+    assert s.cont().detail == "$D020 = $09 (was $FF) by $100B"
+
+
 def test_who_wrote_a_byte():
     s = stub()
     s.break_at(LEAF_RTS, "a == 5")

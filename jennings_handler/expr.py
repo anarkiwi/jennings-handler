@@ -52,7 +52,8 @@ class ExprError(ValueError):
 class Expr:
     """``Expr(text, names, functions)``: refuses names not in ``names`` and calls other than
     one argument to one of ``functions``. ``expr(values, calls)`` evaluates it with ``values``
-    ``{name: int}`` and ``calls`` ``{name: callable(int) -> int}``."""
+    ``{name: int}`` and ``calls`` ``{name: callable(int) -> int}``; ``reads`` holds the names
+    it reads."""
 
     def __init__(self, text, names=(), functions=()):
         self.text = text
@@ -65,6 +66,8 @@ class Expr:
             raise ExprError("bad expression %r: %s" % (text, e.msg)) from e
         self.names, self.functions = frozenset(names), frozenset(functions)
         self._check(self.tree)
+        named = (n.id for n in ast.walk(self.tree) if isinstance(n, ast.Name))
+        self.reads = self.names.intersection(named)
 
     def __repr__(self):
         return "Expr(%r)" % self.text
