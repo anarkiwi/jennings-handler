@@ -1,0 +1,18 @@
+        lda #15
+        ldx #8
+        ldy #15
+        jsr $ffba      ; SETLFS
+        lda #1
+        ldx #<nm
+        ldy #>nm
+        jsr $ffbd      ; SETNAM
+        jsr $ffc0      ; OPEN
+        php
+        pla
+        sta $c101
+        jsr $ffb7      ; READST
+        sta $c100
+        lda #$aa
+        sta $c102
+-       jmp -
+nm      !text "I"

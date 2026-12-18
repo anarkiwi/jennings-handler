@@ -1,0 +1,4 @@
+        lda #$01
+        sta $c100
+        !byte $02          ; JAM
+        sta $c101

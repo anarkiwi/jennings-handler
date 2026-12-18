@@ -33,6 +33,8 @@ print(dj.text(dj.descend(img)))
   waiting for.
 - [docs/gaps.md](docs/gaps.md): the gaps to a first-choice RE tool, with owner and state.
 - [docs/roadmap.md](docs/roadmap.md): what comes next.
+- [docs/acceptance.md](docs/acceptance.md): the copy-protection acceptance programs and the gaps
+  they wait on.
 - [docs/hvsc.md](docs/hvsc.md): the HVSC sample check.
 
 ## Development
@@ -43,5 +45,6 @@ pip install -e '.[dev]'
 ```
 
 `check.sh` runs black, pylint, pysayme in behaviour mode, and the tests with coverage. CI runs
-it in `docker/Dockerfile` for Python 3.12 and 3.13. The tests build their programs, `.sid` files
-and containers themselves. This repository contains no tune or ROM bytes.
+it in `docker/Dockerfile` for Python 3.12 and 3.13, with the C64 ROMs fetched and verified at
+build time and exomizer built from source. The tests build their programs, `.sid` files and
+containers themselves. This repository contains no tune or ROM bytes.

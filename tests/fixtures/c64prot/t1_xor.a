@@ -1,0 +1,31 @@
+start   sei
+        ldx #0
+-       lda packed,x
+        eor #$5a
+        sta $c000,x
+        inx
+        cpx #plen
+        bne -
+        jmp $c000
+packed
+!pseudopc $c000 {
+pay     lda #<irq
+        sta $0314
+        lda #>irq
+        sta $0315
+        lda #$7f
+        sta $dc0d
+        lda #$01
+        sta $d01a
+        lda #$80
+        sta $d012
+        lda $d011
+        and #$7f
+        sta $d011
+        cli
+loop    jmp loop
+irq     inc $d020
+        asl $d019
+        jmp $ea81
+}
+plen = * - packed
