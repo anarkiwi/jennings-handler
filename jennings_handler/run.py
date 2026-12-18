@@ -22,7 +22,8 @@ __all__ = ["RunError", "entry", "extents", "observe", "oracle", "songs"]
 VOLATILE = tuple(tuple(v) for v in memmap.VOLATILE)
 #: The entries a program that is not a ``.sid`` runs from, in order of preference.
 ENTRIES = ("entry", "sys", "pc")
-_REGS = ("a", "x", "y", "sp", "p", "port_dir", "port_data")
+#: The registers and port a snapshot resumes with.
+REGS = ("a", "x", "y", "sp", "p", "port_dir", "port_data")
 
 
 class RunError(dejennings.LoadError):
@@ -74,7 +75,7 @@ def observe(img, frames, want=(), progress=False):
             )
         pc = entry(img)
         if img.entries[pc] == "pc":
-            regs = {k: img.header[k] for k in _REGS if k in img.header} | {"pc": pc}
+            regs = {k: img.header[k] for k in REGS if k in img.header} | {"pc": pc}
             return freerun.resume(img.mem, regs, frames, ntsc=ntsc, progress=progress)
         return freerun.run(img.mem, pc, frames, img.merged(), ntsc=ntsc, progress=progress)
     except (RomFetchError, RuntimeError) as e:

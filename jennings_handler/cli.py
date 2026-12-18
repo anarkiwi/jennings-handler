@@ -1,17 +1,20 @@
-"""jennings-handler: disassemble, cross-reference, search and summarise any C64 file.
+"""jennings-handler: disassemble, cross-reference, search, summarise and debug any C64 file.
 
 Every dejennings command (dis, xref, find, info, hex, trace) over a PRG, a VICE snapshot, a
-dump, PATH@ADDR, a .sid, or a file inside a disk image, tape image, zip, gzip or PC64 file.
+dump, PATH@ADDR, a .sid, or a file inside a disk image, tape image, zip, gzip or PC64 file,
+and ``debug``, a debugger session (:mod:`jennings_handler.debug`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import run
+from . import debug, run
 from .load import load
 
 __all__ = ["Front", "main"]
@@ -27,9 +30,7 @@ class Front(FrontEnd):
     title = "jennings-handler options (any command)"
 
     def options(self, group):
-        group.add_argument(
-            "--file", metavar="NAME", help="the file in a disk, tape or archive (name or pattern)"
-        )
+        debug.file_option(group)
         group.add_argument(
             "--run",
             action="store_true",
@@ -65,6 +66,29 @@ class Front(FrontEnd):
         return run.oracle(observed), run.extents(img, args.song)
 
 
+DEBUG = "debug", "a debugger session: step, break, watch, reverse, who wrote, profile"
+
+
+def _help():
+    """dejennings' top-level help with ``debug`` among the commands."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            dejennings_main(["--help"], prog=PROG, front=Front())
+        except SystemExit:
+            pass
+    text = buf.getvalue().replace("trace}", "trace,%s}" % DEBUG[0])
+    head, sep, tail = text.partition("\noptions:")
+    return head.rstrip("\n") + "\n    %-19s %s\n" % DEBUG + sep + tail
+
+
 def main(argv=None):
-    """Run a dejennings command over any input (:func:`jennings_handler.load.load`)."""
+    """Run a dejennings command over any input (:func:`jennings_handler.load.load`), or
+    ``debug`` (:func:`jennings_handler.debug.main`)."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == [DEBUG[0]]:
+        return debug.main(argv[1:], prog="%s %s" % (PROG, DEBUG[0]))
+    if argv[:1] in (["-h"], ["--help"]):
+        print(_help(), end="")
+        return 0
     return dejennings_main(argv, prog=PROG, front=Front())

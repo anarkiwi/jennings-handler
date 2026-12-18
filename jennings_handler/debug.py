@@ -1,0 +1,473 @@
+"""``jennings-handler debug``: a scripted or interactive debugger session
+(:class:`~jennings_handler.session.Session`) over any input the app loads."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+import dejennings
+from vagrant_moses import smc
+
+from .expr import ExprError
+from .load import load
+from .session import VIEWS, Session, SessionError, names
+
+__all__ = ["COMMANDS", "Debugger", "file_option", "main"]
+
+#: Frames a run, step over, step out or run-to may take by default.
+FRAMES = 100
+_FLAGS = "NV-BDIZC"
+
+
+class CommandError(ValueError):
+    """A command that cannot be parsed or carried out."""
+
+
+def _addr(text):
+    try:
+        v = int(text.lower().lstrip("$").removeprefix("0x"), 16)
+    except ValueError as e:
+        raise CommandError("bad address %r" % text) from e
+    if not 0 <= v <= 0xFFFF:
+        raise CommandError("address out of range: %r" % text)
+    return v
+
+
+def _count(text):
+    try:
+        v = int(text, 0)
+    except ValueError as e:
+        raise CommandError("bad count %r" % text) from e
+    if v < 1:
+        raise CommandError("a count must be at least 1: %r" % text)
+    return v
+
+
+def _range(text):
+    lo, _, hi = text.partition("-")
+    return _addr(lo), _addr(hi) if hi else None
+
+
+def _split_if(words):
+    if "if" in words:
+        k = words.index("if")
+        return words[:k], " ".join(words[k + 1 :])
+    return words, None
+
+
+def _hex(v, width=2):
+    return "--" if v is None else "%0*X" % (width, v)
+
+
+def _flags(p):
+    return "".join(f if p >> (7 - k) & 1 else "." for k, f in enumerate(_FLAGS))
+
+
+def _name(entry):
+    if entry is None:
+        return "(start)"
+    named = names(entry)
+    return "$%04X" % entry + (" %s" % named if named else "")
+
+
+class Debugger:
+    """Commands (:data:`COMMANDS`) on a :class:`Session`, each printing to ``out``."""
+
+    def __init__(self, session, frames=FRAMES, out=None):
+        self.s, self.out = session, out or sys.stdout
+        self.frame = session.interval
+        self.limit = frames * self.frame
+
+    def say(self, text=""):
+        print(text, file=self.out)
+
+    def cycles(self, text):
+        """Cycles of ``N`` or ``Nf`` (frames)."""
+        if text.lower().endswith("f"):
+            return _count(text[:-1]) * self.frame
+        return _count(text)
+
+    def run(self, line):
+        """Carry out one command line; raise :class:`CommandError` on a bad one."""
+        words = line.split()
+        if not words:
+            return
+        cmd, args = words[0].lower(), words[1:]
+        fn = COMMANDS.get(ALIASES.get(cmd, cmd))
+        if fn is None:
+            raise CommandError("unknown command %r (try help)" % cmd)
+        try:
+            fn(self, args)
+        except (SessionError, ExprError) as e:
+            raise CommandError(str(e)) from e
+
+    def where(self, stop=None):
+        """The stop, the instruction at pc and the registers."""
+        if stop is not None:
+            self.say(("%s %s" % (stop.reason, stop.detail)).rstrip())
+        img, pc = self.s.image(), self.s.pc
+        n, text = dejennings.insn_text(img, pc, upper=True)
+        raw = " ".join("%02X" % img[(pc + k) & 0xFFFF] for k in range(n))
+        self.say("  %04X  %-8s  %s" % (pc, raw, text))
+        r, (f, ln, lc) = self.s.regs(), self.s.beam()
+        self.say(
+            "  A=%02X X=%02X Y=%02X SP=%02X P=%s $00=%02X $01=%02X  cycle %d  beam %d:%d:%d"
+            % (
+                r["a"],
+                r["x"],
+                r["y"],
+                r["sp"],
+                _flags(r["p"]),
+                r["port_dir"],
+                r["port"],
+                r["cycle"],
+                f,
+                ln,
+                lc,
+            )
+        )
+
+
+def _spec(args, usage):
+    """The one word and the condition of ``WORD [if EXPR]``."""
+    words, cond = _split_if(args)
+    if len(words) != 1:
+        raise CommandError(usage)
+    return words[0], cond
+
+
+def _break(d, args):
+    at, cond = _spec(args, "break ADDR [if EXPR]")
+    d.s.break_at(_addr(at), cond)
+
+
+def _delete(d, args):
+    d.s.delete(_addr(args[0]) if args else None)
+
+
+def _watch(d, args):
+    span, cond = _spec(args, "watch LO[-HI] [if EXPR]")
+    lo, hi = _range(span)
+    d.s.watch(lo, hi, cond)
+
+
+def _unwatch(d, args):
+    del args
+    d.s.unwatch()
+
+
+def _breaks(d, args):
+    del args
+    for b in d.s.breaks.values():
+        d.say("break $%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
+    for w in d.s.watches:
+        span = "$%04X" % w.lo + ("-$%04X" % w.hi if w.hi != w.lo else "")
+        d.say("watch %s" % span + (" if %s" % w.cond.text if w.cond else ""))
+
+
+def _limit(d, args):
+    return d.cycles(args[0]) if args else d.limit
+
+
+def _cont(d, args):
+    d.where(d.s.cont(_limit(d, args)))
+
+
+def _step(d, args):
+    d.where(d.s.step(_count(args[0]) if args else 1))
+
+
+def _next(d, args):
+    d.where(d.s.next(_count(args[0]) if args else 1, d.limit))
+
+
+def _finish(d, args):
+    del args
+    d.where(d.s.finish(d.limit))
+
+
+def _until(d, args):
+    if len(args) != 1:
+        raise CommandError("until ADDR")
+    d.where(d.s.run_to(_addr(args[0]), d.limit))
+
+
+def _back(d, args):
+    d.where(d.s.back(_count(args[0]) if args else 1))
+
+
+def _seek(d, args):
+    if len(args) != 1:
+        raise CommandError("seek CYCLE")
+    try:
+        cycle = int(args[0], 0)
+    except ValueError as e:
+        raise CommandError("bad cycle %r" % args[0]) from e
+    d.where(d.s.seek(cycle))
+
+
+def _regs(d, args):
+    del args
+    d.where()
+
+
+def _mem(d, args):
+    if not args:
+        raise CommandError("mem ADDR [N] [%s]" % "|".join(VIEWS))
+    view = args[-1].lower() if args[-1].lower() in VIEWS else "cpu"
+    rest = [a for a in args[1:] if a.lower() not in VIEWS]
+    at, n = _addr(args[0]), _count(rest[0]) if rest else 16
+    got = d.s.mem(at, n, view)
+    for k in range(0, n, 16):
+        d.say("%s %04X  %s" % (view, (at + k) & 0xFFFF, " ".join(map(_hex, got[k : k + 16]))))
+
+
+def _dis(d, args):
+    at = _addr(args[0]) if args else d.s.pc
+    n = _count(args[1]) if len(args) > 1 else 8
+    img = d.s.image()
+    for _ in range(n):
+        size, text = dejennings.insn_text(img, at, upper=True)
+        raw = " ".join("%02X" % img[(at + k) & 0xFFFF] for k in range(size))
+        mark = ">" if at == d.s.pc else " "
+        d.say("%s %04X  %-8s  %s" % (mark, at, raw, text))
+        at = (at + size) & 0xFFFF
+
+
+def _who(d, args):
+    if len(args) != 1:
+        raise CommandError("who ADDR")
+    got = d.s.who(_addr(args[0]))
+    w = got.writer
+    if w is not None:
+        d.say(
+            "who $%04X: %s at $%04X (op $%02X), decoded on cycle %d"
+            % (got.addr, w.kind, w.pc, w.op, w.cycle)
+        )
+    elif len(got.writes):
+        d.say("who $%04X: no owner (I/O); the writes:" % got.addr)
+    else:
+        d.say("who $%04X: not written since the start" % got.addr)
+    for row in got.writes:
+        d.say(
+            "  cycle %d  $%04X  $%02X -> $%02X  %s"
+            % (row["cycle"], row["pc"], row["old"], row["value"], smc.WRITERS[row["kind"]])
+        )
+    if got.dropped:
+        d.say("  (%d earlier writes)" % got.dropped)
+
+
+def _profile(d, args):
+    p = d.s.profile(_limit(d, args[:1]) if args else d.frame)
+    d.say("profile %d cycles" % p.cycles)
+    for entry, (cyc, calls) in sorted(p.routines.items(), key=lambda kv: -kv[1][0]):
+        d.say(
+            "  %-22s %10d  %5.1f%%  %d calls" % (_name(entry), cyc, 100.0 * cyc / p.cycles, calls)
+        )
+    d.say("lines (the routine with the most cycles on each)")
+    run, prev = [], None
+    for line, row in p.lines.items():
+        top = max(row.items(), key=lambda kv: (kv[1], -1 if kv[0] is None else kv[0]))[0]
+        if run and prev == top and line == run[-1][1] + 1:
+            run[-1][1] = line
+            run[-1][2] += sum(row.values())
+        else:
+            run.append([line, line, sum(row.values()), top])
+        prev = top
+    for lo, hi, cyc, top in run:
+        d.say("  %03d-%03d  %-22s %10d" % (lo, hi, _name(top), cyc))
+
+
+def _print(d, args):
+    if not args:
+        raise CommandError("print EXPR")
+    v = d.s.evaluate(" ".join(args))
+    d.say("%d $%X" % (v, v & 0xFFFFFFFF))
+
+
+def _beam(d, args):
+    del args
+    d.say("frame %d line %d cycle %d" % d.s.beam())
+
+
+def _help(d, args):
+    del args
+    for name, text in HELP.items():
+        d.say("  %-26s %s" % (name, text))
+
+
+COMMANDS = {
+    "break": _break,
+    "delete": _delete,
+    "watch": _watch,
+    "unwatch": _unwatch,
+    "breaks": _breaks,
+    "run": _cont,
+    "step": _step,
+    "next": _next,
+    "finish": _finish,
+    "until": _until,
+    "back": _back,
+    "seek": _seek,
+    "regs": _regs,
+    "mem": _mem,
+    "dis": _dis,
+    "who": _who,
+    "profile": _profile,
+    "print": _print,
+    "beam": _beam,
+    "help": _help,
+}
+ALIASES = {
+    "b": "break",
+    "w": "watch",
+    "c": "run",
+    "continue": "run",
+    "s": "step",
+    "n": "next",
+    "out": "finish",
+    "to": "until",
+    "r": "regs",
+    "m": "mem",
+    "d": "dis",
+    "p": "print",
+}
+HELP = {
+    "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
+    "delete [ADDR]": "remove a breakpoint (all without ADDR)",
+    "watch LO[-HI] [if EXPR]": "stop after a write to LO..HI (value, old, addr, wpc)",
+    "unwatch": "remove every watchpoint",
+    "breaks": "list breakpoints and watchpoints",
+    "run [N|Nf]": "run until a stop, N cycles or N frames at most",
+    "step [N]": "execute N instructions",
+    "next [N]": "step over JSR",
+    "finish": "step out of the current routine",
+    "until ADDR": "run to ADDR",
+    "back [N]": "undo N instructions",
+    "seek CYCLE": "go to the first instruction at or after CYCLE",
+    "regs": "registers, $00/$01, cycle and beam",
+    "mem ADDR [N] [VIEW]": "N bytes in VIEW: cpu (default), ram, rom or io",
+    "dis [ADDR] [N]": "disassemble N instructions (default at pc)",
+    "who ADDR": "the last writer of ADDR and its latest writes",
+    "profile [N|Nf]": "run N cycles or frames: cycles per routine and raster line",
+    "print EXPR": "evaluate EXPR (a x y sp p pc cycle frame line lc port, cpu() ram() rom() io())",
+    "beam": "frame, line and line cycle",
+    "help": "this list",
+}
+
+
+def commands(text):
+    """The commands of a script: lines and ``;``-separated parts, ``#`` comments dropped."""
+    out = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0]
+        out.extend(part.strip() for part in line.split(";") if part.strip())
+    return out
+
+
+def file_option(group):
+    """``--file NAME``: the file picked from a container."""
+    group.add_argument(
+        "--file", metavar="NAME", help="the file in a disk, tape or archive (name or pattern)"
+    )
+
+
+def parser(prog):
+    ap = argparse.ArgumentParser(
+        prog=prog,
+        description="A debugger session on a booted C64 (vagrant-moses): run, step into, over "
+        "and out, breakpoints with conditions, write watchpoints, reverse steps, who wrote a "
+        "byte, banked memory views and a profile. Commands: %s." % ", ".join(COMMANDS),
+    )
+    ap.add_argument("image", metavar="IMAGE", help="any input the app loads")
+    file_option(ap)
+    ap.add_argument("--base", metavar="ADDR", help="raw load address")
+    ap.add_argument("--kind", choices=("prg", "vsf", "dump", "raw"))
+    ap.add_argument("--entry", metavar="ADDR", help="enter here instead")
+    ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
+    ap.add_argument(
+        "--stub",
+        action="store_true",
+        help="vagrant-moses' ROM-less KERNAL stub instead of the real ROMs: no boot",
+    )
+    ap.add_argument(
+        "--frames",
+        type=int,
+        default=FRAMES,
+        metavar="N",
+        help="the most a run, next, finish or until runs (default %(default)s)",
+    )
+    ap.add_argument(
+        "--interval", type=int, metavar="CYCLES", help="cycles between checkpoints (a frame)"
+    )
+    ap.add_argument(
+        "--do", action="append", default=[], metavar="CMDS", help="commands, ';'-separated"
+    )
+    ap.add_argument("--script", metavar="FILE", help="a file of commands")
+    return ap
+
+
+def open_session(args):
+    """The :class:`Session` of parsed ``args``."""
+    base = None if args.base is None else _addr(args.base)
+    img = load(args.image, base, args.kind, args.file)
+    if args.entry is not None:
+        img.entry(_addr(args.entry), "entry")
+    return Session.from_image(
+        img,
+        stub=args.stub,
+        song=args.song,
+        interval=args.interval,
+        progress=sys.stderr.isatty(),
+    )
+
+
+def main(argv=None, prog="jennings-handler debug"):
+    """Run the debugger's commands from ``--do`` and ``--script``, else from stdin."""
+    args = parser(prog).parse_args(argv)
+    try:
+        if args.frames < 1:
+            raise CommandError("--frames must be at least 1")
+        d = Debugger(open_session(args), args.frames)
+    except (dejennings.LoadError, SessionError, CommandError) as e:
+        print("%s: error: %s" % (prog, e), file=sys.stderr)
+        return 1
+    script = []
+    for text in args.do:
+        script += commands(text)
+    if args.script:
+        with open(args.script, encoding="utf-8") as f:
+            script += commands(f.read())
+    if args.do or args.script:
+        return _batch(d, script, prog)
+    return _interactive(d, prog)
+
+
+def _batch(d, script, prog):
+    for line in script:
+        d.say("> %s" % line)
+        try:
+            d.run(line)
+        except CommandError as e:
+            print("%s: error: %s" % (prog, e), file=sys.stderr)
+            return 1
+    return 0
+
+
+def _interactive(d, prog):
+    tty = sys.stdin.isatty()
+    d.where()
+    while True:
+        if tty:
+            print("(jh) ", end="", flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            return 0
+        if line.strip() in ("quit", "q", "exit"):
+            return 0
+        for part in commands(line):
+            try:
+                d.run(part)
+            except CommandError as e:
+                print("%s: error: %s" % (prog, e), file=sys.stderr)

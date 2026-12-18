@@ -1,10 +1,11 @@
 # jennings-handler
 
-The C64 reverse-engineering app. It loads any C64 file, optionally runs it for facts, and
-disassembles it with [dejennings](https://github.com/anarkiwi/dejennings). It composes library
-calls only: dejennings (disassembly), pypsid (`.sid`), vagrant-moses (machine, memory map,
-disk and tape media), awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in
-deity-informant's [docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
+The C64 reverse-engineering app. It loads any C64 file, optionally runs it for facts, debugs it
+on vagrant-moses' machine, and disassembles it with
+[dejennings](https://github.com/anarkiwi/dejennings). It composes library calls only: dejennings
+(disassembly), pypsid (`.sid`), vagrant-moses (machine, memory map, disk and tape media),
+awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in deity-informant's
+[docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
 
 ## Quick start
 
@@ -16,6 +17,7 @@ jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71
 jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
+jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"
 ```
 
 ```python
@@ -28,7 +30,7 @@ print(dj.text(dj.descend(img)))
 
 ## Documentation
 
-- [docs/usage.md](docs/usage.md): inputs, commands, options, `--run` and coverage listings.
+- [docs/usage.md](docs/usage.md): inputs, commands, options, `--run`, coverage listings and `debug`.
 - [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is
   waiting for.
 - [docs/gaps.md](docs/gaps.md): the gaps to a first-choice RE tool, with owner and state.

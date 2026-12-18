@@ -14,10 +14,6 @@ marked expected to fail, naming the gap.
 
 - **Library code under the app (P3, P9, P4, D11):** `--roms`, `--space 1541/1571/1581` and
   `--copy` from dejennings 0.2.0.
-- **Debugger session (G1, G2, G3, G10):** a session engine over vagrant-moses' machine with
-  jennings' breakpoints, watchpoints and replay, and vagrant-moses' who-writes and beam: run,
-  step into/over/out, run to, reverse step, banked memory views, and conditions over registers,
-  memory and the beam.
 - **Identification (P15, D10):** packer and cruncher signatures, and exomizer streams
   unpacked statically by pydexomizer.
 - **MCP surface (D12)** over the app's API and the session.

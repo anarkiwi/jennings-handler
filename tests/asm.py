@@ -1,6 +1,7 @@
 """Test helpers: programs assembled into an MPU, run to an address, and coverage.py data."""
 
 import coverage
+from cloudchaymber.vm import PcodeMPU
 from jennings.assembler import Assembler
 
 
@@ -36,3 +37,18 @@ def load_coverage(directory, data_file):
     c = coverage.Coverage(data_file=str(data_file), config_file=str(rc))
     c.load()
     return c
+
+
+def assemble(blocks):
+    """The bytes from the lowest to the highest address of ``blocks`` ``{org: statements}``,
+    each block assembled at its ``org`` and the gaps zero."""
+    asm, placed = Assembler(PcodeMPU()), {}
+    for org, statements in blocks.items():
+        pc = org
+        for st in statements:
+            code = asm.assemble(st, pc)
+            assert code is not None, st
+            placed.update((pc + k, b) for k, b in enumerate(code))
+            pc += len(code)
+    lo, hi = min(placed), max(placed) + 1
+    return bytes(placed.get(a, 0) for a in range(lo, hi))
