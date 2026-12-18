@@ -11,7 +11,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | in progress (dejennings 0.2.1 `only=`, then a cloudchaymber flags-only tier, then a native `semantics.image` if still needed) |
+| D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | done (cloudchaymber 0.16.0 native image, table resolution and index-range analysis; dejennings 0.3.3; p99 under 1 s on the HVSC sample, [hvsc.md](hvsc.md)) |
 | D2 | Containers: zip, gz, D64/D71/D81, T64, P00 | vagrant-moses `media`, app | done |
 | D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses | open (see P13) |
 | D3 | Run, then disassemble with the observed facts | awhbitahl `freerun`, app `--run` | done |
@@ -60,6 +60,6 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | open PR (awhbitahl#20) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
 | P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20) |
-| P17 | `--run` descent cost | dejennings, cloudchaymber | in progress (with D1; P3 removed the ROM part) |
+| P17 | `--run` descent cost | dejennings, cloudchaymber | done with D1 (P3 removed the ROM part) |
 | P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty | open |
