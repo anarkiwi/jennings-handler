@@ -3,7 +3,7 @@ import io
 import pytest
 from asm import assemble
 from conftest import BASIC, SYS, prg
-from test_session import BANKED, LEAF, LEAF_RTS, LOOP, SUB, SUB_RTS, needs_roms
+from test_session import BANKED, LEAF, LEAF_RTS, LOOP, SID_STORES, SUB, SUB_RTS, needs_roms
 
 from jennings_handler import debug
 from jennings_handler.cli import main
@@ -37,7 +37,7 @@ def test_a_scripted_session(capsys, loop):
     assert "break $1100 if x == 2\n  1100  EE 20 D0  INC $D020\n  A=01 X=02" in out
     assert "watch $0401 = $03 (was $02) by $1203\n  %04X  60" % LEAF_RTS in out
     assert "who $0401: cpu at $1203 (op $8D)" in out
-    assert out.count("\n  cycle ") == 3 and "$02 -> $03  cpu" in out
+    assert out.count("\n  cycle ") == 3 and "$02 -> $03  ram    cpu" in out
     assert "> until 1200\ndone\n  %04X" % LEAF in out
     assert "> finish\nstep\n  %04X" % SUB_RTS in out
     assert out.rstrip().endswith("> breaks")
@@ -128,8 +128,12 @@ def test_who_shows_the_value_an_io_store_stored(capsys, write):
     code, out, err = debugs(capsys, path, "step 10; who d020")
     assert code == 0, err
     assert "who $D020: cpu at $100B (op $8D)" in out
-    assert "$1002  -- -> $05  cpu" in out and "$100B  $FF -> $09  cpu" in out
-    assert "$1014  -- -> $0E  cpu" in out
+    assert "$1002  $F0 -> $05  vic    cpu" in out and "$100B  $FF -> $09  ram    cpu" in out
+    assert "$1014  $F5 -> $0E  vic    cpu" in out
+    path = write("sid.bin", assemble(SID_STORES))
+    code, out, err = debugs(capsys, path, "step 10; who d418")
+    assert code == 0, err
+    assert "$1002  -- -> $0F  sid    cpu" in out and "$100B  $FF -> $07  ram    cpu" in out
 
 
 @needs_roms

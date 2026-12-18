@@ -11,7 +11,7 @@ from vagrant_moses import smc
 
 from .expr import ExprError
 from .load import load
-from .session import VIEWS, Session, SessionError, names
+from .session import VIEWS, Session, SessionError, known_old, names
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "main"]
 
@@ -249,11 +249,12 @@ def _who(d, args):
         d.say("who $%04X: no owner (I/O); the writes:" % got.addr)
     else:
         d.say("who $%04X: not written since the start" % got.addr)
-    for row, io in zip(got.writes, got.io):
-        was = "--" if io else "$%02X" % row["old"]
+    known = known_old(got.writes["target"])
+    for row, target, k in zip(got.writes, got.target, known):
+        was = "$%02X" % row["old"] if k else "--"
         d.say(
-            "  cycle %d  $%04X  %s -> $%02X  %s"
-            % (row["cycle"], row["pc"], was, row["value"], smc.WRITERS[row["kind"]])
+            "  cycle %d  $%04X  %s -> $%02X  %-6s %s"
+            % (row["cycle"], row["pc"], was, row["value"], target, smc.WRITERS[row["kind"]])
         )
     if got.dropped:
         d.say("  (%d earlier writes)" % got.dropped)
