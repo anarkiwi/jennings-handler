@@ -91,4 +91,4 @@ def test_info_and_dis_show_slots(capsys, write):
     assert json.loads(out)["entries"] == {"$1000": "init", "$1003": "play", "$1006": "slot"}
     code, out, _ = run_main(capsys, "dis", path, "--source", "--check")
     assert code == 0
-    assert "L1006\n        jmp L100D\n" in out and "L100D\n        nop\n" in out
+    assert "SLOT_1006\n        jmp L100D\n" in out and "L100D\n        nop\n" in out
