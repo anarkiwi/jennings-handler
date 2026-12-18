@@ -16,9 +16,6 @@ marked expected to fail, naming the gap.
   `--copy` from dejennings 0.2.0.
 - **Identification (P15, D10):** packer and cruncher signatures, and exomizer streams
   unpacked statically by pydexomizer.
-- **Speed (D1, P17):** dejennings asks cloudchaymber only about the branch sides that change the
-  listing; then a flags-only tier and a native `semantics.image` in cloudchaymber. Target: p99
-  descent under 1 s on the HVSC sample ([hvsc.md](hvsc.md)).
 
 ## With awhbitahl's run state
 
