@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 from asm import assemble
 from conftest import BASIC, SYS, prg, sid, vsf
-from vagrant_moses import kernal, roms
+from vagrant_moses import kernal, roms, smc
 
 import jennings_handler as jh
-from jennings_handler.session import Session, SessionError, names
+from jennings_handler.session import Session, SessionError, known_old, names
 
 needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
 
@@ -156,24 +156,48 @@ BANKED = {
 }
 
 
-def test_io_stores_carry_the_value_stored_and_no_old():
+def test_vic_stores_carry_the_register_before():
     s = stub(BANKED, interval=30)
     s.watch(0xD020, cond="old == 9")
     assert s.cont(2000).reason == "limit" and s.peek(0xD020, "ram") == 9
     got = s.who(0xD020)
     assert got.writer.pc == 0x100B
-    assert got.writes["value"].tolist() == [5, 9, 14] and got.io.tolist() == [True, False, True]
+    assert got.target.tolist() == ["vic", "ram", "vic"]
+    assert got.writes["value"].tolist() == [5, 9, 14]
     assert got.writes["pc"].tolist() == [0x1002, 0x100B, 0x1014]
-    assert got.writes["old"].tolist()[1:] == [0xFF, 9]
+    assert got.writes["old"].tolist() == [0xF0, 0xFF, 0xF5]
     s.seek(0)
     s.unwatch()
-    s.watch(0xD020, cond="value == 14")
+    s.watch(0xD020, cond="old == $F5")
     stop = s.cont()
-    assert (stop.pc, stop.detail) == (0x1017, "$D020 = $0E (was --) by $1014")
+    assert (stop.pc, stop.detail) == (0x1017, "$D020 = $0E (was $F5) by $1014")
     s.seek(0)
     s.unwatch()
     s.watch(0xD020, cond="value == 9 && old == $FF")
     assert s.cont().detail == "$D020 = $09 (was $FF) by $100B"
+
+
+#: A store to SID's volume with I/O mapped, then one to the RAM under it ($01 = $34).
+SID_STORES = {
+    0x1000: ["LDA #$0F", "STA $D418", "LDA #$34", "STA $01", "LDA #$07", "STA $D418"],
+    0x100E: ["JMP $100E"],
+}
+
+
+def test_sid_stores_have_no_old():
+    s = stub(SID_STORES, interval=30)
+    s.watch(0xD418)
+    stop = s.cont()
+    assert (stop.pc, stop.detail) == (0x1005, "$D418 = $0F (was --) by $1002")
+    s.seek(0)
+    s.unwatch()
+    s.watch(0xD418, cond="old == $FF")
+    assert s.cont().detail == "$D418 = $07 (was $FF) by $100B"
+    got = s.who(0xD418)
+    assert got.target.tolist() == ["sid", "ram"] and got.writes["value"].tolist() == [15, 7]
+    assert known_old(got.writes["target"]).tolist() == [False, True]
+    unknown = ~known_old(np.arange(len(smc.TARGETS)))
+    assert np.asarray(smc.TARGETS)[unknown].tolist() == ["sid", "io1", "io2"]
 
 
 def test_who_wrote_a_byte():

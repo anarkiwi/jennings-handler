@@ -46,6 +46,7 @@ FUNCTIONS = VIEWS
 _FOREVER = 0xFFFFFFFF
 _JSR = 0x20
 _NAMED = {**vroms.BASIC_ROUTINES, **vroms.KERNAL_ROUTINES}
+_NO_OLD = np.isin(smc.TARGETS, ("sid", "io1", "io2"))
 
 
 class SessionError(RuntimeError):
@@ -65,14 +66,14 @@ class Stop(NamedTuple):
 class Who(NamedTuple):
     """The owner of RAM byte ``addr`` since the session's start (``smc.Writer``, None for
     none or an I/O register) and the latest writes to it (``smc.WRITE_FIELDS`` rows),
-    ``dropped`` the older ones not kept. ``io`` marks the rows that reached an I/O chip: their
-    ``value`` is the one stored and their ``old`` the RAM byte under the register."""
+    ``dropped`` the older ones not kept. ``target`` names where each row landed
+    (``smc.TARGETS``); a row's ``old`` is unknown where :func:`known_old` is false."""
 
     addr: int
     writer: object
     writes: np.ndarray
     dropped: int
-    io: np.ndarray
+    target: np.ndarray
 
 
 class Profile(NamedTuple):
@@ -93,6 +94,12 @@ class _Watch(NamedTuple):
     lo: int
     hi: int
     cond: Optional[Expr]
+
+
+def known_old(target):
+    """Whether rows landing on ``target`` (``smc.TARGETS`` indices) have their ``old``: all
+    but SID and the I/O expansion areas, whose ``old`` is the RAM byte under them."""
+    return ~_NO_OLD[np.asarray(target, np.int64)]
 
 
 def names(addr):
@@ -283,7 +290,8 @@ class Session:
     def watch(self, lo, hi=None, cond=None):
         """Stop after an instruction that writes ``lo..hi`` (inclusive) when ``cond`` holds;
         ``value``, ``old``, ``addr`` and ``wpc`` are the write's. A store that reaches an I/O
-        chip has no ``old``: a condition reading it does not hold there."""
+        chip without a side-effect-free read (SID, the I/O expansion areas) has no ``old``: a
+        condition reading it does not hold there."""
         hi = lo if hi is None else hi
         if not 0 <= lo <= hi <= 0xFFFF:
             raise SessionError("bad watch range $%04X-$%04X" % (lo, hi))
@@ -386,18 +394,18 @@ class Session:
             return []
         if self._shadow is None:
             spans = [(w.lo, w.hi) for w in self.watches]
-            self._shadow = _Tap(self.origin.clone(), spans, self.interval + MARGIN)
+            self._shadow = _recorder(self.origin.clone(), spans, self.interval + MARGIN)
             self._rows = []
-            for _ in self._shadow.run(self.m.cycle, self.interval):
+            for _ in _takes(self._shadow, self.m.cycle, self.interval):
                 pass
-        for got in self._shadow.run(end + MARGIN, self.interval):
-            for w, (log, io) in zip(self.watches, got):
-                self._rows += [(int(row["cycle"]), w, row, k) for row, k in zip(log, io)]
+        for got in _takes(self._shadow, end + MARGIN, self.interval):
+            for w, log in zip(self.watches, got):
+                self._rows += [(int(row["cycle"]), w, row) for row in log]
         self._rows = sorted((r for r in self._rows if r[0] + 1 >= self.m.cycle), key=_first)
         found = {}
-        for cycle, w, row, io in self._rows:
+        for cycle, w, row in self._rows:
             if cycle < end:
-                found.setdefault(cycle, []).append((w, row, io))
+                found.setdefault(cycle, []).append((w, row))
         return sorted(found.items())
 
     def _chunk(self, end, pending, extra, until, done):
@@ -448,14 +456,15 @@ class Session:
         return self._stop("break", "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
 
     def _watched(self, rows):
-        for w, row, io in reversed(rows):
+        for w, row in reversed(rows):
             got = {"value": int(row["value"]), "addr": int(row["addr"]), "wpc": int(row["pc"])}
-            if not io:
+            known = bool(known_old(row["target"]))
+            if known:
                 got["old"] = int(row["old"])
             elif w.cond is not None and "old" in w.cond.reads:
                 continue
             if w.cond is None or self.evaluate(w.cond, got):
-                was = "--" if io else "$%02X" % got["old"]
+                was = "$%02X" % got["old"] if known else "--"
                 return self._stop(
                     "watch",
                     "$%04X = $%02X (was %s) by $%04X"
@@ -511,12 +520,13 @@ class Session:
         """The last writer of ``addr`` and its latest ``keep`` writes since the session's
         start: a clone of the start replayed to now under an SMC recorder."""
         addr &= 0xFFFF
-        tap = _Tap(self._origin("who").clone(), [(addr, addr)], self.interval + MARGIN)
-        log, io, n = tap.empty, tap.no_io, 0
-        for ((got, k),) in tap.run(self.m.cycle, self.interval):
+        tap = _recorder(self._origin("who").clone(), [(addr, addr)], self.interval + MARGIN)
+        log, n = np.zeros(0, smc.WRITE_FIELDS), 0
+        for (got,) in _takes(tap, self.m.cycle, self.interval):
             n += len(got)
-            log, io = _last(np.concatenate([log, got]), keep), _last(np.concatenate([io, k]), keep)
-        return Who(addr, tap.rec.writer(addr), log, n - len(log), io)
+            log = _last(np.concatenate([log, got]), keep)
+        target = np.asarray(smc.TARGETS)[log["target"].astype(np.int64)]
+        return Who(addr, tap[0].writer(addr), log, n - len(log), target)
 
     # Profile
 
@@ -554,49 +564,23 @@ class Session:
         return _tally(spent, frames, calls, line, int(cyc[-1] - cyc[0]))
 
 
-class _Tap:
-    """An SMC recorder on ``m`` (a clone of the start) logging the writes to each of ``spans``
-    and to the CPU port, so each write is known to reach RAM or an I/O chip; ``limit`` writes
-    a watch keeps between takes."""
-
-    empty = np.zeros(0, smc.WRITE_FIELDS)
-    no_io = np.zeros(0, bool)
-
-    def __init__(self, m, spans, limit):
-        self.m = m
-        self.rec = smc.Recorder(m, bytes(m.ram))
-        self.port = self.rec.watch(0, 1, limit)
-        self.ids = [self.rec.watch(lo, hi, limit) for lo, hi in spans]
-        self.dir, self.data = m.port_dir, m.port_data
-        self.rec.begin()
-
-    def run(self, end, step):
-        """Run to cycle ``end``, ``step`` cycles at a time, yielding after each step the
-        ``(rows, io)`` per span (``io`` true where a row reached an I/O chip)."""
-        while self.m.cycle < end:
-            self.m.run(min(end, self.m.cycle + step))
-            yield self.take()
-
-    def take(self):
-        ports = self.rec.writes(self.port).log
-        bits = [(self.data | ~self.dir) & 7]
-        for row in ports:
-            if row["addr"]:
-                self.data = int(row["value"])
-            else:
-                self.dir = int(row["value"])
-            bits.append((self.data | ~self.dir) & 7)
-        out = []
-        for i in self.ids:
-            log = self.rec.writes(i).log
-            at = np.searchsorted(ports["cycle"], log["cycle"])
-            io = (log["addr"] >> 12 == mm.IO_BASE >> 12) & _IO_MAPPED[np.asarray(bits)[at]]
-            out.append((log, io))
-        return out
+def _recorder(m, spans, limit):
+    """An SMC recorder on ``m`` (a clone of the start), begun, with a watch of each of
+    ``spans`` keeping ``limit`` writes between takes; and the watches' ids."""
+    rec = smc.Recorder(m, bytes(m.ram))
+    ids = [rec.watch(lo, hi, limit) for lo, hi in spans]
+    rec.begin()
+    return rec, ids
 
 
-#: Whether the I/O chips are mapped at ``$D000`` under each of the port's bank bits.
-_IO_MAPPED = np.array([mm.region(mm.IO_BASE, b) == mm.IO for b in range(8)])
+def _takes(tap, end, step):
+    """Run the machine of ``tap`` (a :func:`_recorder`) to cycle ``end``, ``step`` cycles at
+    a time, yielding after each step the rows each watch logged."""
+    rec, ids = tap
+    m = rec.m
+    while m.cycle < end:
+        m.run(min(end, m.cycle + step))
+        yield [rec.writes(i).log for i in ids]
 
 
 def _boundary(m, limit):
