@@ -129,11 +129,11 @@ class Session:
         self.breaks, self.watches = {}, []
         self._live, self.cps, self.refused = machine, None, None
         try:
-            self.origin = machine.clone()
+            self.cps = Checkpoints(
+                machine, self.interval, keep, progress or None, run=_boundary, pin_first=True
+            )
         except RuntimeError as e:
-            self.origin, self.refused = None, str(e)
-        if self.origin is not None:
-            self.cps = self._checkpoints(machine)
+            self.refused = str(e)
         self._shadow, self._rows = None, []
 
     @property
@@ -295,7 +295,7 @@ class Session:
         hi = lo if hi is None else hi
         if not 0 <= lo <= hi <= 0xFFFF:
             raise SessionError("bad watch range $%04X-$%04X" % (lo, hi))
-        self._origin("watchpoints")
+        self._reverse("watchpoints")
         self.watches.append(_Watch(lo, hi, condition(cond, write=True)))
         self._shadow = None
 
@@ -305,16 +305,11 @@ class Session:
 
     # Checkpoints
 
-    def _checkpoints(self, machine):
-        return Checkpoints(
-            machine, self.interval, self.keep + 1, self.progress or None, run=_boundary
-        )
-
-    def _origin(self, what):
-        """The start's clone, for ``what``; a machine that refuses ``clone()`` has none."""
-        if self.origin is None:
+    def _reverse(self, what):
+        """The checkpoints, for ``what``; a machine that refuses ``clone()`` has none."""
+        if self.cps is None:
             raise SessionError("no %s: the machine refuses clone() (%s)" % (what, self.refused))
-        return self.origin
+        return self.cps
 
     def _mark(self):
         if self.cps is not None and self.m.cycle - self.cps.saved[-1].cycle >= self.interval:
@@ -394,7 +389,7 @@ class Session:
             return []
         if self._shadow is None:
             spans = [(w.lo, w.hi) for w in self.watches]
-            self._shadow = _recorder(self.origin.clone(), spans, self.interval + MARGIN)
+            self._shadow = _recorder(self.cps.first(), spans, self.interval + MARGIN)
             self._rows = []
             for _ in _takes(self._shadow, self.m.cycle, self.interval):
                 pass
@@ -475,31 +470,29 @@ class Session:
     # Backward
 
     def back(self, n=1):
-        """Undo ``n`` instructions: replay from the latest checkpoint before the target,
-        checked against the digests of the checkpoints it passes; the start when fewer than
-        ``n`` were kept."""
-        self._origin("reverse execution")
+        """Undo ``n`` instructions: replay from the latest checkpoint before the target (the
+        session's start, past the kept ones), checked against the digests of the checkpoints
+        it passes; the start when fewer than ``n`` ran since it."""
+        cps = self._reverse("reverse execution")
         try:
-            self._replay(self.cps.step_back, n)
+            self._replay(cps.step_back, n)
         except ValueError:
-            return self._restart()
+            self._replay(cps.seek, cps.start)
+            return self._stop("start")
         return self._stop("back")
 
     def seek(self, cycle):
         """Go to the first instruction boundary at or after ``cycle`` (back or forward)."""
-        self._origin("reverse execution")
+        cps = self._reverse("reverse execution")
         if cycle == self.m.cycle:
             return self._stop("step")
         if cycle > self.m.cycle:
-            self.cps.run(cycle)
+            cps.run(cycle)
             return self._stop("jam" if self.m.jammed else "step")
-        if cycle <= self.origin.cycle:
-            return self._restart()
-        if cycle < self.cps.saved[0].cycle:
-            self._restart()
-            self.cps.run(cycle)
-        else:
-            self._replay(self.cps.seek, cycle)
+        if cycle <= cps.start:
+            self._replay(cps.seek, cps.start)
+            return self._stop("start")
+        self._replay(cps.seek, cycle)
         return self._stop("back")
 
     def _replay(self, how, arg):
@@ -509,18 +502,13 @@ class Session:
             raise SessionError("replay diverged from the run: %s" % e) from e
         self._shadow = None
 
-    def _restart(self):
-        """Back to the session's start, its checkpoints dropped."""
-        self.cps, self._shadow = self._checkpoints(self.origin.clone()), None
-        return self._stop("start")
-
     # Who wrote this
 
     def who(self, addr, keep=16):
         """The last writer of ``addr`` and its latest ``keep`` writes since the session's
         start: a clone of the start replayed to now under an SMC recorder."""
         addr &= 0xFFFF
-        tap = _recorder(self._origin("who").clone(), [(addr, addr)], self.interval + MARGIN)
+        tap = _recorder(self._reverse("who").first(), [(addr, addr)], self.interval + MARGIN)
         log, n = np.zeros(0, smc.WRITE_FIELDS), 0
         for (got,) in _takes(tap, self.m.cycle, self.interval):
             n += len(got)
