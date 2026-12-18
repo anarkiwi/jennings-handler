@@ -168,7 +168,7 @@ def test_reverse_steps_land_on_the_digest_seen_going_forward():
     for _ in range(40):
         s.step()
         seen.append((s.cycle, s.m.digest()))
-    assert len(s.ring) > 3
+    assert len(s.cps.saved) > 4
     stop = s.back()
     assert (stop.reason, (s.cycle, s.m.digest())) == ("back", seen[-2])
     s.back(17)
@@ -194,10 +194,34 @@ def test_reverse_after_a_run_with_watches_and_breaks():
     s.step(3)
     s.back(3)
     assert (s.cycle, s.m.digest()) == here
-    s.seen[s.cycle] = b"x"
-    s.step()
+    s.cps.checkpoint()
+    s.cps.saved[-1] = s.cps.saved[-1]._replace(digest=b"x")
     with pytest.raises(SessionError, match="diverged"):
         s.back()
+
+
+def test_reverse_past_the_kept_checkpoints_goes_by_the_start():
+    s = stub(interval=20, keep=2)
+    seen = [(s.cycle, s.m.digest())]
+    for _ in range(30):
+        s.step()
+        seen.append((s.cycle, s.m.digest()))
+    assert s.cps.saved[0].cycle > seen[0][0]
+    stop = s.seek(seen[2][0])
+    assert (stop.reason, (s.cycle, s.m.digest())) == ("back", seen[2])
+    s.step(28)
+    assert s.back(31).reason == "start" and s.cycle == seen[0][0]
+
+
+def test_a_machine_with_drives_attached_runs_forward_only():
+    m = stub().m
+    m.attach_drive(8, "1541", None, rom=bytes(0x4000))
+    s = Session(m, interval=40)
+    s.break_at(LEAF_RTS)
+    assert s.cont(limit=10**6).reason == "break" and s.step(3).reason == "step"
+    for refused in (s.back, lambda: s.seek(0), lambda: s.who(0x401), lambda: s.watch(0x401)):
+        with pytest.raises(SessionError, match="refuses clone.*drives attached"):
+            refused()
 
 
 def test_bank_views():
@@ -240,6 +264,8 @@ def test_a_jam_stops_every_command():
     assert stub(JAM).step(3).reason == "jam"
     assert stub(JAM).cont().reason == "jam"
     assert stub(JAM).finish().reason == "jam"
+    s = stub(JAM)
+    assert s.seek(s.cycle + 500).reason == "jam" and s.pc == 0x1001
 
 
 def test_a_prg_sid_and_snapshot_on_the_stub():

@@ -135,9 +135,10 @@ How it works, each part a library call:
   with a `watch` per range, run ahead of the session; the session runs to the instruction that
   wrote and executes it. `who` replays a clone of the start under a recorder to now (`writer`,
   `writes`). An I/O register has no owner, and its rows carry the RAM byte under it.
-- Reverse execution: a ring of `Machine.clone()` checkpoints every interval; `back` and `seek`
-  replay from the latest one before the target and check `Machine.digest()` against the state
-  seen there going forward.
+- Reverse execution: jennings `replay.Checkpoints` of the machine every interval (256 kept
+  besides the start); `back` and `seek` replay from the latest one before the target, and a
+  replay passing a checkpoint whose `Machine.digest()` differs is an error. A machine with
+  drives attached refuses `clone()`, so it has no reverse execution, watchpoints or `who`.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
