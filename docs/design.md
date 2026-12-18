@@ -8,6 +8,7 @@ of its own. Each capability it presents belongs to a library:
 | Open containers | vagrant-moses `media.iter_prgs` |
 | Read a `.sid` | pypsid `SidFile.parse` |
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
+| A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
 | Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` on vagrant-moses' machine and ROMs |
 | Start states, certified facts | awhbitahl `provenance.starts`, `facts.certify` |
@@ -31,7 +32,6 @@ the run's facts and darc-cyty's extents, after `--entry` and `--overlay` apply.
 
 | Library | Hook | Why |
 |---|---|---|
-| pysidtracker | a player's `JMP` slot table at the load address as entries | dejennings 0.1.1 moved them to SID-specific tooling; the app doesn't take them |
 | vagrant-moses | read watchpoints on `Machine` (stop after an instruction reading an address, with a value condition) | jennings' `Breakpoints` take a jennings MPU, not the machine; `debug` has execute and write stops only |
 | vagrant-moses | `clone()` with drives attached | `Machine.clone()` refuses a machine with drives, so a session on one has no reverse execution, watchpoints or `who` |
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |

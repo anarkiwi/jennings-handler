@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import BASIC, SYS, TABLE, d64, prg, sid
+from conftest import BASIC, SLOTS, SYS, TABLE, d64, prg, sid
 
 from jennings_handler.cli import main
 
@@ -82,3 +82,13 @@ def test_console_script_entry(write):
         check=True,
     )
     assert "psid" in got.stdout
+
+
+def test_info_and_dis_show_slots(capsys, write):
+    path = write("t.sid", sid(image=SLOTS, init=0x1000, play=0x1003))
+    code, out, _ = run_main(capsys, "info", path, "--json")
+    assert code == 0
+    assert json.loads(out)["entries"] == {"$1000": "init", "$1003": "play", "$1006": "slot"}
+    code, out, _ = run_main(capsys, "dis", path, "--source", "--check")
+    assert code == 0
+    assert "L1006\n        jmp L100D\n" in out and "L100D\n        nop\n" in out

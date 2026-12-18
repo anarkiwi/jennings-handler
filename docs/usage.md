@@ -9,7 +9,7 @@ app's own command ([below](#debug)).
 
 | Input | Read by | Entries and banks |
 |---|---|---|
-| `.sid` (PSID/RSID, v1-v5) | pypsid `SidFile` | init (the load address when 0) and play (when not 0). A PSID takes the `$01` sidplayfp's driver banks in at each address (vagrant-moses `c64.psid_iomap`). An RSID takes `$37`. An RSID at `$0801` without init is a BASIC program entered at its `SYS` line |
+| `.sid` (PSID/RSID, v1-v5) | pypsid `SidFile` | init (the load address when 0) and play (when not 0). With the `[sid]` extra, each `JMP` of the slot table at the load address is a `slot` entry (pysidtracker `slots.add_slots`). A PSID takes the `$01` sidplayfp's driver banks in at each address (vagrant-moses `c64.psid_iomap`). An RSID takes `$37`, its slots too. An RSID at `$0801` without init is a BASIC program entered at its `SYS` line |
 | PRG, VICE snapshot (`.vsf`), 64 KiB dump, `PATH@ADDR` | dejennings `load` | the BASIC `SYS` target, or the snapshot's PC |
 | zip, gzip, D64/D71/D81, T64, PC64 `.p00`, nested in any order | vagrant-moses `media.iter_prgs` | those of the file inside |
 
