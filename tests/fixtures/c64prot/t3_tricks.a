@@ -1,0 +1,54 @@
+!cpu 6510
+        sei
+        ldx #$ff
+        txs
+        ldx #scrlen-1
+-       lda scr,x          ; copy routine into screen RAM
+        sta $0400,x
+        dex
+        bpl -
+        jsr $0400
+        lda #$34           ; RAM under I/O
+        sta $01
+        ldx #iolen-1
+-       lda io,x
+        sta $d000,x
+        dex
+        bpl -
+        jsr $d000
+        lda #$37
+        sta $01
+        jsr decr
+        jsr enc
+        jmp ill
+decr    tsx                ; stack-keyed decrypt of a block
+        stx $fb
+        ldy #enclen-1
+-       lda enc,y
+        eor $fb
+        sta enc,y
+        dey
+        bpl -
+        rts
+ill     lax $c100          ; illegal opcodes
+        sax $c101
+        dcp $c102
+        anc #$0f
+        sta $c103
+        lda #$aa
+        sta $c104
+        cli
+-       jmp -
+scr     inc $d020
+        lda #$01
+        sta $c105
+        rts
+scrlen = * - scr
+io      lda #$02
+        sta $c106
+        rts
+iolen = * - io
+enc     lda #$03
+        sta $c107
+        rts
+enclen = * - enc

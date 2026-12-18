@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Software Development :: Disassemblers",
 ]
 dependencies = [
-    "dejennings>=0.1.3",
+    "dejennings>=0.2.0",
     "pypsid>=0.1.1",
     "vagrant-moses>=0.33.1",
     "awhbitahl>=0.7.5",

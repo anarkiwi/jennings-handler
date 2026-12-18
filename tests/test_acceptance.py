@@ -1,0 +1,238 @@
+"""The copy-protection acceptance programs (docs/acceptance.md) through the app. A test a gap
+still blocks is a strict expected failure naming the gap (docs/gaps.md)."""
+
+import contextlib
+import functools
+import io
+import json
+
+import c64prot
+import pytest
+from conftest import d64
+from vagrant_moses import roms
+
+import jennings_handler as jh
+from jennings_handler import run
+from jennings_handler.cli import main
+
+pytestmark = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
+needs_exomizer = pytest.mark.skipif(
+    c64prot.exomizer() is None, reason="no exomizer (docker/Dockerfile builds it)"
+)
+#: Frames the exomizer SFX needs to decrunch, RUN its BASIC line and reach the payload's IRQ.
+EXO_FRAMES = 100
+FRAMES = 20
+ROM_RANGES = ((0xA000, 0xBFFF), (0xE000, 0xFFFF))
+
+
+def gap(gid, why):
+    return pytest.mark.xfail(strict=True, raises=AssertionError, reason="%s: %s" % (gid, why))
+
+
+@pytest.fixture(scope="module", name="progs")
+def fixture_progs(tmp_path_factory):
+    """``{name: path}`` of the built acceptance programs."""
+    tmp = tmp_path_factory.mktemp("c64prot")
+    built = {
+        "t1_xor": c64prot.t1_xor()[0],
+        "t2_iec": c64prot.t2_iec()[0],
+        "t3_tricks": c64prot.t3_tricks()[0],
+        "t4_raster": c64prot.t4_raster()[0],
+        "jam": c64prot.assemble("jam.a")[0],
+    }
+    built["t2_disk"] = d64([("T2", built["t2_iec"])])
+    if c64prot.exomizer():
+        built["t1_exo"] = c64prot.sfx(built["t1_xor"], tmp)
+    paths = {}
+    for name, data in built.items():
+        paths[name] = tmp / (name + (".d64" if name.endswith("disk") else ".prg"))
+        paths[name].write_bytes(data)
+    return {k: str(v) for k, v in paths.items()}
+
+
+@functools.cache
+def cli(*argv):
+    """``(exit code, stdout, stderr)`` of the app's command line."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+@functools.cache
+def observed(path, frames=FRAMES):
+    return run.observe(jh.load(path), frames)
+
+
+def listing(path, *opts, frames=FRAMES):
+    code, out, _ = cli("dis", path, "--run", "--frames", str(frames), *opts)
+    assert code == 0
+    return out
+
+
+def row(text, addr):
+    """The listing row at ``addr``, or ``""``."""
+    head = "%04X " % addr
+    return next((line for line in text.splitlines() if line.startswith(head)), "")
+
+
+def insn(text, addr):
+    """The instruction of the listing row at ``addr``, without its label and comment."""
+    return row(text, addr)[23:].split(";")[0].strip()
+
+
+def info(path, *opts):
+    code, out, err = cli("info", path, "--json", *opts)
+    assert code == 0
+    return json.loads(out), err
+
+
+T1 = [
+    pytest.param("t1_xor", FRAMES, id="xor"),
+    pytest.param("t1_exo", EXO_FRAMES, id="exo", marks=needs_exomizer),
+]
+
+
+@pytest.mark.parametrize("name,frames", T1)
+def test_t1_run_decrypts_the_payload_and_takes_its_irq(progs, name, frames):
+    facts = observed(progs[name], frames)
+    sym = c64prot.t1_xor()[1]
+    assert {sym["pay"], sym["loop"], sym["irq"]} <= set(facts.starts)
+    assert facts.writes[sym["pay"]] == [0xA9]
+    assert facts.accesses[(sym["irq"], True)] == [0xD020]
+
+
+@pytest.mark.parametrize("name,frames", T1)
+@gap("P1", "the listing is the load image, not the run's end state")
+def test_t1_payload_listed_decoded_at_its_run_address(progs, name, frames):
+    got = row(listing(progs[name], frames=frames), 0xC000)
+    assert got.startswith("C000  A9 25") and "LDA #$25" in got
+
+
+@needs_exomizer
+@gap("P2", "one listing mixes the cruncher's and the decrypt stage's bytes at one address")
+def test_t1_exo_decrypt_stage_listed_as_its_own_generation(progs):
+    got = row(listing(progs["t1_exo"], frames=EXO_FRAMES), 0x080D)
+    assert got.startswith("080D  78") and "SEI" in got and "forms" not in got
+
+
+def test_rom_code_is_named_not_listed_as_brk(progs):
+    got, _ = info(progs["t1_xor"], "--run", "--frames", str(FRAMES))
+    assert got["rom"]["$FF48"] == "PULS" and "$EA81" in got["rom"]
+    rows = [r for r in listing(progs["t1_xor"]).splitlines() if r[:4].strip()]
+    in_rom = [r for r in rows if any(lo <= int(r[:4], 16) <= hi for lo, hi in ROM_RANGES)]
+    assert not in_rom
+
+
+def test_rom_code_listed_from_verified_roms(progs):
+    got = listing(progs["t1_xor"], "--roms")
+    assert row(got, 0xFF48).startswith("FF48  48") and "PHA" in row(got, 0xFF48)
+    assert "BRK" not in row(got, 0xEA81)
+
+
+def test_t2_open_without_a_drive_reports_device_not_present(progs):
+    facts = observed(progs["t2_iec"])
+    assert facts.writes[0xC100] == [0x80]
+    assert facts.writes[0xC102] == [0xAA]
+
+
+@gap("P6", "a run from a disk image has no drive on the serial bus")
+def test_t2_open_from_a_disk_image_finds_its_drive(progs):
+    facts = observed(progs["t2_disk"])
+    assert facts.writes[0xC102] == [0xAA]
+    assert facts.writes[0xC100] == [0x00]
+
+
+def test_t3_run_executes_copied_under_io_and_decrypted_code(progs):
+    facts = observed(progs["t3_tricks"])
+    assert {0x0400, 0xD000, c64prot.t3_tricks()[1]["enc"]} <= set(facts.starts)
+    assert {a: facts.writes[a] for a in range(0xC104, 0xC108)} == {
+        0xC104: [0xAA],
+        0xC105: [0x01],
+        0xC106: [0x02],
+        0xC107: [0x03],
+    }
+
+
+def test_t3_illegal_opcodes_and_ram_under_io(progs):
+    got = listing(progs["t3_tricks"])
+    expect = {
+        0x084F: "LAX $C100",
+        0x0852: "SAX $C101",
+        0x0855: "DCP $C102",
+        0x0858: "ANC #$0F",
+        0x0828: "STA DD000,X",
+    }
+    assert {a: insn(got, a) for a in expect} == expect
+
+
+def test_t3_declared_copies_list_code_at_its_run_address(progs):
+    got = listing(progs["t3_tricks"], "--copy", "0866:0400+9", "--copy", "086F:D000+6")
+    assert "INC VIC_EXTCOL" in row(got, 0x0400) and "loaded at $0866" in row(got, 0x0400)
+    assert "LDA #$02" in row(got, 0xD000) and "loaded at $086F" in row(got, 0xD000)
+
+
+@gap("P1", "code the run wrote is listed from the load image")
+def test_t3_copied_code_decoded_at_its_run_address(progs):
+    got = listing(progs["t3_tricks"])
+    assert "INC VIC_EXTCOL" in row(got, 0x0400) and "LDA #$02" in row(got, 0xD000)
+
+
+@gap("P4", "copy provenance is not taken from the run")
+def test_t3_copy_sources_linked_from_the_run(progs):
+    got = listing(progs["t3_tricks"])
+    assert "loaded at $0866" in row(got, 0x0400) and "loaded at $086F" in row(got, 0xD000)
+
+
+@gap("P2", "the decrypted block is listed with its encrypted bytes")
+def test_t3_decrypted_block_listed_decrypted(progs):
+    enc = c64prot.t3_tricks()[1]["enc"]
+    assert "LDA #$03" in row(listing(progs["t3_tricks"]), enc)
+
+
+@pytest.mark.parametrize(
+    "opts",
+    [
+        pytest.param((), id="static"),
+        pytest.param(
+            ("--run", "--frames", str(FRAMES)),
+            id="run",
+            marks=gap(
+                "P5", "run entries come from the vectors' final values, not the entry events"
+            ),
+        ),
+    ],
+)
+def test_t5_entries_name_the_vector_handlers_irq_and_nmi(progs, opts):
+    got, _ = info(progs["t4_raster"], *opts)
+    sym = c64prot.t4_raster()[1]
+    want = {sym["irq1"]: "irq", sym["irq2"]: "irq", sym["nmi"]: "nmi"}
+    assert {a: got["entries"]["$%04X" % a] for a in want} == want
+
+
+def test_t5_run_takes_both_irqs_the_stabiliser_and_the_nmi(progs):
+    facts = observed(progs["t4_raster"])
+    sym = c64prot.t4_raster()[1]
+    assert {sym["irq1"], sym["irq2"], sym["nmi"]} <= set(facts.starts)
+    code, out, _ = cli("xref", progs["t4_raster"], "--io", "--run", "--frames", str(FRAMES))
+    lines = {" ".join(line.split()) for line in out.splitlines()}
+    assert code == 0
+    assert {
+        "D012 08A6 read VIC_RASTER fact",
+        "D020 08CF rmw VIC_EXTCOL fact",
+        "DD0D 08D2 read CIA2_ICR fact",
+    } <= lines
+
+
+def test_jam_ends_the_run_at_the_jam(progs):
+    facts = observed(progs["jam"])
+    assert max(s for s in facts.starts if s < 0xA000) == 0x0812
+    assert facts.writes[0xC100] == [0x01] and 0xC101 not in facts.writes
+    got = listing(progs["jam"])
+    assert "JAM" in row(got, 0x0812) and ".byte" in row(got, 0x0813)
+
+
+@gap("P1", "a jammed CPU and its PC are not reported")
+def test_jam_is_reported_with_its_pc(progs):
+    _, err = info(progs["jam"], "--run", "--frames", str(FRAMES))
+    assert "jam" in err.lower() and "$0812" in err
