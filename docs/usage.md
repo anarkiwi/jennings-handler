@@ -2,7 +2,8 @@
 
 `jennings-handler COMMAND IMAGE [options]` runs a dejennings command on any input. The commands
 are `dis`, `xref`, `find`, `info`, `hex` and `trace`, with every dejennings option (dejennings
-docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets.
+docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `debug` is the
+app's own command ([below](#debug)).
 
 ## Inputs
 
@@ -81,3 +82,63 @@ the sidecar built from its rows. `listing.descended` gives the dejennings `Listi
 `python -m jennings_handler.sites STATE --pc ENTRY ADDR... [--calls N] [--around BYTES]` lists,
 for a RAM dump, the instructions of an entry's calls that load or store each address (awhbitahl
 `segments.cut`), each disassembled with the bytes after it.
+
+## `debug`
+
+`jennings-handler debug IMAGE [options] --do "CMDS"` (or `--script FILE`; commands from stdin
+without either) runs a debugger session (`jennings_handler.session.Session`) on any input the
+app loads:
+
+```
+jennings-handler debug game.prg --do "break 0810; run; regs; mem 0400 16; back; step 3; who d020; profile"
+```
+
+The program is placed in a C64 booted with the real ROMs (vagrant-moses `kernal.boot`; a PRG
+as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it: a PRG at its
+`SYS` target with a return to BASIC's idle loop pushed, a snapshot with its RAM, registers and
+`$00`/`$01`, a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses
+vagrant-moses' ROM-less KERNAL stub instead (no boot). Options: `--file`, `--base`, `--kind`,
+`--entry ADDR`, `--frames N` (the most `run`, `next`, `finish` and `until` run; default 100),
+`--interval CYCLES` (between checkpoints; default a frame).
+
+Commands are separated by `;` or new lines; `#` starts a comment. Addresses are hex; counts are
+decimal, `Nf` is N frames. A script stops at its first error.
+
+| Command | Does |
+|---|---|
+| `break ADDR [if EXPR]`, `delete [ADDR]` | stop before executing ADDR when EXPR holds |
+| `watch LO[-HI] [if EXPR]`, `unwatch` | stop after an instruction writing LO..HI; EXPR also reads `value`, `old`, `addr`, `wpc` |
+| `breaks` | list them |
+| `run [N]` (`c`) | run until a stop, at most N |
+| `step [N]` (`s`), `next [N]` (`n`), `finish` (`out`), `until ADDR` (`to`) | step into, over a `JSR`, out (until the stack rises above its height now), run to |
+| `back [N]`, `seek CYCLE` | undo N instructions; go to the first instruction at or after CYCLE |
+| `regs` (`r`), `beam` | registers, `$00`/`$01`, cycle and beam (frame, line, line cycle) |
+| `mem ADDR [N] [cpu\|ram\|rom\|io]` (`m`) | memory as the CPU sees it under `$01`, RAM, ROM or the I/O chips (`--` where a view has no side-effect-free byte, as the SID) |
+| `dis [ADDR] [N]` (`d`) | dejennings `insn_text` over the CPU's view |
+| `who ADDR` | the byte's last writer since the start and its latest writes |
+| `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
+| `print EXPR` (`p`) | evaluate |
+
+A stop prints its reason (`step`, `break`, `watch`, `done`, `limit`, `jam`, `back`, `start`),
+the instruction at pc and the registers.
+
+Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port`
+and `cpu() ram() rom() io()` of an address, with `+ - * / % & | ^ << >> ~`, comparisons,
+`and or not` (or `&& || !`); `$` and `0x` are hex. They are parsed by Python's `ast` and walked,
+never `eval`ed.
+
+How it works, each part a library call:
+
+- Steps and runs are vagrant-moses driver programs (`Program.step`, `run_to`, budgets) and stop
+  at instruction boundaries; conditions are checked at each arrival.
+- Write watchpoints come from a shadow: a clone of the start under vagrant-moses' SMC `Recorder`
+  with a `watch` per range, run ahead of the session; the session runs to the instruction that
+  wrote and executes it. `who` replays a clone of the start under a recorder to now (`writer`,
+  `writes`). An I/O register has no owner, and its rows carry the RAM byte under it.
+- Reverse execution: a ring of `Machine.clone()` checkpoints every interval; `back` and `seek`
+  replay from the latest one before the target and check `Machine.digest()` against the state
+  seen there going forward.
+- The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
+  call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
+  the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
+  equal the run's cycles.

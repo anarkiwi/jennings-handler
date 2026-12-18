@@ -15,6 +15,13 @@ of its own. Each capability it presents belongs to a library:
 | BASIC RSID | pypsid `SidHeader.is_basic` |
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `segments.cut` |
 | Commands, descent, listing, source, round trip | dejennings `cli.main(loader=..., front=...)` |
+| Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
+| Step into, over, out, run to, breakpoints | vagrant-moses driver programs `Program.step`, `run_to`, budgets, `Machine.run_program` |
+| Write watchpoints, who wrote this | vagrant-moses SMC `Recorder.watch`, `writes`, `writer` on a clone |
+| Reverse step, seek | vagrant-moses `Machine.clone()` checkpoints, replayed and checked by `Machine.digest()` |
+| Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
+| Profile | vagrant-moses `set_decode_hook`, `beam`; routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
+| Disassembly in the session | dejennings `insn_text` |
 
 The app's `Front` is a dejennings `cli.FrontEnd`: it adds the app's options to dejennings'
 parser and help, loads with the app's loader, and with `--run` gives dejennings the oracle of
@@ -25,3 +32,7 @@ the run's facts and darc-cyty's extents, after `--entry` and `--overlay` apply.
 | Library | Hook | Why |
 |---|---|---|
 | pysidtracker | a player's `JMP` slot table at the load address as entries | dejennings 0.1.1 moved them to SID-specific tooling; the app doesn't take them |
+| vagrant-moses | read watchpoints on `Machine` (stop after an instruction reading an address, with a value condition) | jennings' `Breakpoints` take a jennings MPU, not the machine; `debug` has execute and write stops only |
+| vagrant-moses | a checkpoint ring on `Machine`: step back, seek, last write (jennings `replay.Recorder` for the machine) | the app keeps a ring of `clone()`s and replays to the target itself |
+| vagrant-moses | an SMC `Recorder` armed at a parked decode attributes that instruction's writes to the next one; a watch row for an I/O store carries the RAM byte under the register, not the value stored | the session arms its shadow recorder on a moved start, and `who` on I/O shows the store's pc and cycle only |
+| vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |

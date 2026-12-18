@@ -1,0 +1,294 @@
+import numpy as np
+import pytest
+from asm import assemble
+from conftest import BASIC, SYS, prg, sid, vsf
+from vagrant_moses import kernal, roms
+
+import jennings_handler as jh
+from jennings_handler.session import Session, SessionError, names
+
+needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
+
+#: X counts into $0400; $1100 bumps the border and calls $1200, which copies $0400 to $0401.
+LOOP = {
+    0x1000: ["LDX #$00", "INX", "STX $0400", "JSR $1100", "JMP $1002"],
+    0x1100: ["INC $D020", "JSR $1200", "RTS"],
+    0x1200: ["LDA $0400", "STA $0401", "RTS"],
+}
+MAIN, BODY, CALL, AFTER = 0x1000, 0x1002, 0x1006, 0x1009
+SUB, SUB_CALL, SUB_RTS, LEAF, LEAF_STORE, LEAF_RTS = 0x1100, 0x1103, 0x1106, 0x1200, 0x1203, 0x1206
+JAM = {0x1000: ["NOP", ".byte $02"]}
+
+
+def stub(blocks=None, entry=MAIN, **kw):
+    blocks = blocks or LOOP
+    img = jh.load_bytes(assemble(blocks), base=min(blocks))
+    img.entry(entry, "entry")
+    return Session.from_image(img, stub=True, **kw)
+
+
+def to(s, pc, limit=100):
+    for _ in range(limit):
+        if s.pc == pc:
+            return
+        s.step()
+    raise AssertionError("did not reach %04X" % pc)
+
+
+def test_starts_at_the_entry_with_a_return_pushed():
+    s = stub()
+    assert s.pc == MAIN
+    sp = s.regs()["sp"]
+    ret = s.peek(0x100 + sp + 1) | s.peek(0x100 + sp + 2) << 8
+    assert ret == kernal.READY - 1
+
+
+def test_step_into_follows_every_instruction():
+    s = stub()
+    pcs = [s.step().pc for _ in range(6)]
+    assert pcs == [BODY, 0x1003, CALL, SUB, SUB_CALL, LEAF]
+    assert s.regs()["x"] == 1 and s.peek(0x400) == 1
+    before = s.cycle
+    s.step(2)
+    assert s.pc == LEAF_RTS and s.cycle > before
+
+
+def test_step_over_runs_a_call_to_its_return():
+    s = stub()
+    to(s, CALL)
+    sp = s.regs()["sp"]
+    stop = s.next()
+    assert (stop.reason, stop.pc, s.regs()["sp"]) == ("step", AFTER, sp)
+    assert s.peek(0x401) == 1
+    assert s.next().pc == BODY
+
+
+def test_step_out_returns_to_the_caller():
+    s = stub()
+    to(s, LEAF)
+    assert s.finish().pc == SUB_RTS
+    assert s.finish().pc == AFTER
+    assert s.regs()["sp"] == stub().regs()["sp"]
+
+
+def test_run_to_an_address():
+    s = stub()
+    stop = s.run_to(LEAF_STORE)
+    assert (stop.reason, stop.pc, s.regs()["a"]) == ("done", LEAF_STORE, 1)
+
+
+def test_breakpoint_with_a_register_condition():
+    s = stub()
+    s.break_at(SUB, "x == 3")
+    stop = s.cont()
+    assert (stop.reason, stop.pc, s.regs()["x"]) == ("break", SUB, 3)
+    assert stop.detail == "$1100 if x == 3"
+    s.delete(SUB)
+    s.break_at(LEAF)
+    assert (s.cont().pc, s.regs()["x"]) == (LEAF, 3)
+    s.delete()
+    assert s.cont(5000).reason == "limit"
+    with pytest.raises(SessionError, match="no breakpoint"):
+        s.delete(LEAF)
+
+
+def test_conditions_over_memory_and_the_beam():
+    s = stub()
+    s.break_at(BODY, "cpu($0401) == 4 && ram(0x400) == 4")
+    s.cont()
+    assert s.peek(0x401) == 4 and s.pc == BODY
+    _, line, _ = s.beam()
+    s.delete()
+    s.break_at(SUB, "line != %d" % line)
+    s.cont()
+    assert s.beam()[1] != line
+    assert s.evaluate("io($D020) & 15") == s.peek(0xD020, "io") & 15
+
+
+def test_breakpoint_hit_while_stepping_out():
+    s = stub()
+    to(s, SUB)
+    s.break_at(LEAF_STORE)
+    stop = s.finish()
+    assert (stop.reason, stop.pc) == ("break", LEAF_STORE)
+
+
+def test_write_watchpoint_stops_after_the_store():
+    s = stub()
+    s.watch(0x0401, cond="value == 4")
+    stop = s.cont()
+    assert (stop.reason, stop.pc, s.peek(0x401)) == ("watch", LEAF_RTS, 4)
+    assert stop.detail == "$0401 = $04 (was $03) by $1203"
+
+
+def test_watching_an_io_register_and_a_range():
+    s = stub()
+    s.watch(0xD020)
+    assert (s.cont().pc, s.cont().pc) == (SUB_CALL, SUB_CALL)
+    s.unwatch()
+    s.watch(0x0400, 0x0401, "addr == $401 && old == 1")
+    assert (s.cont().pc, s.peek(0x401)) == (LEAF_RTS, 2)
+    with pytest.raises(SessionError, match="bad watch"):
+        s.watch(5, 4)
+
+
+def test_the_first_instruction_is_watched_and_owned():
+    s = stub({0x1000: ["INC $0400", "INC $0400", "JMP $1003"]}, interval=30)
+    assert s.who(0x400).writer is None
+    s.watch(0x400)
+    stop = s.cont()
+    assert (stop.reason, stop.pc) == ("watch", 0x1003)
+    assert s.who(0x400).writer.pc == 0x1000
+    s.step(20)
+    s.unwatch()
+    s.watch(0x400, cond="value == 3")
+    s.back(25)
+    assert s.cont().pc == 0x1006 and s.peek(0x400) == 3
+    s.unwatch()
+    s.watch(0x400)
+    assert s.cont().reason == "watch" and s.peek(0x400) == 4
+
+
+def test_who_wrote_a_byte():
+    s = stub()
+    s.break_at(LEAF_RTS, "a == 5")
+    s.cont()
+    got = s.who(0x401)
+    assert (got.writer.kind, got.writer.pc) == ("cpu", LEAF_STORE)
+    assert got.writes["value"].tolist() == [1, 2, 3, 4, 5]
+    assert got.writes["old"].tolist() == [0, 1, 2, 3, 4]
+    assert got.writer.cycle == int(got.writes["cycle"][-1]) and got.dropped == 0
+    assert s.who(0x402).writer is None and s.who(0x402).writes.size == 0
+    assert s.who(0x401, keep=2).dropped == 3
+
+
+def test_reverse_steps_land_on_the_digest_seen_going_forward():
+    s = stub(interval=40)
+    seen = [(s.cycle, s.m.digest())]
+    for _ in range(40):
+        s.step()
+        seen.append((s.cycle, s.m.digest()))
+    assert len(s.ring) > 3
+    stop = s.back()
+    assert (stop.reason, (s.cycle, s.m.digest())) == ("back", seen[-2])
+    s.back(17)
+    assert (s.cycle, s.m.digest()) == seen[-19]
+    s.step(5)
+    assert (s.cycle, s.m.digest()) == seen[-14]
+    s.seek(seen[3][0])
+    assert (s.cycle, s.m.digest()) == seen[3]
+    s.seek(seen[3][0] + 1)
+    assert (s.cycle, s.m.digest()) == seen[4]
+    s.seek(seen[30][0] - 1)
+    assert (s.cycle, s.m.digest()) == seen[30]
+    assert s.back(1000).reason == "start" and s.cycle == seen[0][0]
+    assert s.seek(0).reason == "start"
+    assert s.seek(s.cycle).cycle == seen[0][0]
+
+
+def test_reverse_after_a_run_with_watches_and_breaks():
+    s = stub(interval=200)
+    s.break_at(SUB, "x == 9")
+    s.cont()
+    here = (s.cycle, s.m.digest())
+    s.step(3)
+    s.back(3)
+    assert (s.cycle, s.m.digest()) == here
+    s.seen[s.cycle] = b"x"
+    s.step()
+    with pytest.raises(SessionError, match="diverged"):
+        s.back()
+
+
+def test_bank_views():
+    blocks = {0x1000: ["LDA #$35", "STA $01", "NOP", "JMP $1003"]}
+    s = stub(blocks)
+    s.m.ram[0xE000] = 0x42
+    s.m.ram[0xD020] = 0x99
+    assert s.peek(0xE000) == s.peek(0xE000, "rom") == roms.kernal_stub()[0]
+    assert s.peek(0xE000, "ram") == 0x42
+    assert s.peek(0xA000, "rom") == 0 and s.peek(0x1000, "rom") is None
+    border = s.peek(0xD020, "io")
+    assert s.peek(0xD020) == border and s.peek(0xD020, "ram") == 0x99
+    assert s.peek(0xD400) is None and s.peek(0xD400, "io") is None and s.peek(0x2000, "io") is None
+    assert s.peek(0, "cpu") == 0x2F and s.peek(1) == 0x37
+    s.step(2)
+    assert s.peek(1) == 0x35 and s.peek(0xE000) == 0x42 and s.peek(0xA000) == s.peek(0xA000, "ram")
+    assert s.image()[0xE000] == 0x42
+    assert s.mem(0xD020, 2, "ram") == [0x99, s.m.ram[0xD021]]
+    with pytest.raises(SessionError, match="no view"):
+        s.peek(0, "vram")
+
+
+def test_profile_totals_are_the_run_cycles():
+    s = stub()
+    start, count = s.cycle, s.peek(0x400)
+    p = s.profile(9000)
+    assert p.cycles == s.cycle - start >= 9000
+    assert sum(c for c, _ in p.routines.values()) == p.cycles
+    assert sum(sum(row.values()) for row in p.lines.values()) == p.cycles
+    calls = (s.peek(0x400) - count) & 0xFF
+    assert abs(p.routines[SUB][1] - calls) <= 1 and abs(p.routines[LEAF][1] - calls) <= 1
+    for entry, per in ((SUB, 6 + 6 + 6), (LEAF, 4 + 4 + 6)):
+        cycles, n = p.routines[entry]
+        assert abs(cycles - per * n) <= per
+    lines = s.m.beam(np.array([start, s.cycle]))[1]
+    assert set(p.lines) <= set(range(312)) and lines[0] in p.lines
+
+
+def test_a_jam_stops_every_command():
+    assert stub(JAM).step(3).reason == "jam"
+    assert stub(JAM).cont().reason == "jam"
+    assert stub(JAM).finish().reason == "jam"
+
+
+def test_a_prg_sid_and_snapshot_on_the_stub():
+    s = Session.from_image(jh.load_bytes(prg(0x0801, BASIC)), stub=True)
+    assert s.pc == SYS and s.peek(0x2D) | s.peek(0x2E) << 8 == 0x0801 + len(BASIC)
+    s = Session.from_image(jh.sid_image(sid(songs=3)), stub=True, song=2)
+    assert (s.pc, s.regs()["a"], s.peek(1)) == (0x1000, 1, 0x37)
+    assert s.peek(0xD01A, "io") & 15 == 0
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC003] = bytes([0x4C, 0x00, 0xC0])
+    s = Session.from_image(jh.load_bytes(vsf(mem, 0xC000, 0x36, (1, 2, 3, 0xF0, 0x21))), stub=True)
+    r = s.regs()
+    assert (r["pc"], r["a"], r["x"], r["y"], r["sp"], r["port"]) == (0xC000, 1, 2, 3, 0xF0, 0x36)
+    with pytest.raises(SessionError, match="debug needs"):
+        Session.from_image(jh.load_bytes(b"\x60", base=0x1000), stub=True)
+
+
+def test_rom_names():
+    assert names(0xF1CA) == "NBSOUT" and names(0x1000) is None
+
+
+def test_no_roms_is_a_session_error(monkeypatch):
+    def fail():
+        raise roms.RomFetchError("offline")
+
+    monkeypatch.setattr("jennings_handler.session.freerun.real_roms", fail)
+    with pytest.raises(SessionError, match="offline"):
+        Session.from_image(jh.load_bytes(prg(0x0801, BASIC)))
+
+
+@needs_roms
+def test_a_prg_on_a_booted_c64_returns_to_basic():
+    s = Session.from_image(jh.load_bytes(prg(0x0801, BASIC)))
+    assert s.pc == SYS and s.peek(0xE000) == s.peek(0xE000, "rom") != s.peek(0xE000, "ram")
+    border = s.peek(0xD020, "io")
+    s.step()
+    assert s.peek(0xD020, "io") & 15 == (border + 1) & 15
+    assert s.step().pc == kernal.READY
+    assert s.who(0xD020).writes["pc"].tolist() == [SYS]
+
+
+@needs_roms
+def test_a_snapshot_on_a_booted_c64():
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])
+    mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
+    s = Session.from_image(jh.load_bytes(vsf(mem, 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20))))
+    s.step()
+    assert s.peek(0x400) == 0x5A
+    s.break_at(0xEA31)
+    assert s.cont().pc == 0xEA31
+    assert s.run_to(0xC003).pc == 0xC003

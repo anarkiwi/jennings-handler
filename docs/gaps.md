@@ -29,16 +29,16 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| G1 | Session engine: load, boot, run, pause, step into/over/out, run to, registers and banked memory | app over vagrant-moses | open |
-| G2 | Breakpoints with conditions, memory watchpoints | jennings `Breakpoints`; app (expressions over registers, beam, banked memory) | library (jennings 0.42) |
-| G3 | Reverse stepping and who wrote this byte | jennings `replay.Recorder`, vagrant-moses `Recorder.writers` | library (jennings 0.42, vagrant-moses 0.35) |
+| G1 | Session engine: load, boot, run, pause, step into/over/out, run to, registers and banked memory | app over vagrant-moses `kernal.boot`, `Program`, `beam` | done (`debug`, `jennings_handler.session`) |
+| G2 | Breakpoints with conditions, memory watchpoints | vagrant-moses `Program.run_to`, SMC `Recorder.watch`; app (expressions over registers, beam, banked memory) | done for execute and write; read watchpoints wait on vagrant-moses ([hooks](design.md#library-hooks-wanted)) |
+| G3 | Reverse stepping and who wrote this byte | vagrant-moses `clone`, `digest`, `Recorder.writer`/`watch`; app (checkpoint ring) | done; jennings `replay.Recorder` takes a jennings MPU, not the machine, so the ring is the app's until vagrant-moses has one ([hooks](design.md#library-hooks-wanted)) |
 | G4 | Live listing fed by the session's facts | app, dejennings (incremental descent) | open |
 | G5 | VICE binary-monitor client (display, drives, real ROMs) | app | open |
 | G6 | VICE binary-monitor server on the machine | vagrant-moses or app | open |
 | G7 | DAP adapter for VS Code | app | open, after G1 |
 | G8 | Symbols in: KickAss `.dbg`, VICE labels, ld65 debug info | dejennings | open |
 | G9 | Proof-backed queries: is this side reachable, what can this cell hold here, does this routine repeat | app over cloudchaymber and awhbitahl | open |
-| G10 | Profiler: cycles per routine and per raster line | vagrant-moses `segment profile`, `beam`; app | library |
+| G10 | Profiler: cycles per routine and per raster line | vagrant-moses decode hook, `beam`; app (call-stack attribution) | done; a native profile is a vagrant-moses hook ([hooks](design.md#library-hooks-wanted)) |
 
 ## Protection and obfuscation
 
