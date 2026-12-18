@@ -23,7 +23,6 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D9 | Navigable output: HTML with linked labels and xrefs, CFG and call-graph `dot` | dejennings | open |
 | D10 | Identification of packers, crunchers and players | app, pysidtracker | open (see P15) |
 | D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | open PR (dejennings#5, see P9) |
-| D12 | An MCP server over the API | app | open |
 | D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | open PR for ROM code (dejennings#5, see P3); the rest open |
 
 ## Debugger
