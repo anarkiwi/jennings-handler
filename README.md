@@ -28,10 +28,10 @@ print(dj.text(dj.descend(img)))
 
 ## Documentation
 
-- [docs/usage.md](docs/usage.md): inputs, commands, options and `--run`.
+- [docs/usage.md](docs/usage.md): inputs, commands, options, `--run` and coverage listings.
 - [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is
   waiting for.
-- [docs/roadmap.md](docs/roadmap.md): what comes after 0.1.0.
+- [docs/roadmap.md](docs/roadmap.md): what comes next.
 - [docs/hvsc.md](docs/hvsc.md): the HVSC sample check.
 
 ## Development

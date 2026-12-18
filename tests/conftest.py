@@ -92,14 +92,15 @@ def gz(data):
     return gzip.compress(data)
 
 
-def vsf(mem, pc, port=0x37):
+def vsf(mem, pc, port=0x37, regs=(0, 0, 0, 0xF6, 0x24)):
     """A VICE snapshot with a ``C64MEM`` module holding ``mem`` and a ``MAINCPU`` module whose
-    PC is ``pc``."""
+    PC is ``pc`` and whose A, X, Y, SP and P are ``regs``."""
 
     def module(name, body):
         return name.ljust(16, b"\0") + bytes([1, 0]) + (22 + len(body)).to_bytes(4, "little") + body
 
-    cpu = bytes(8) + pc.to_bytes(2, "little")
+    a, x, y, sp, p = regs
+    cpu = bytes(4) + bytes([a, x, y, sp]) + pc.to_bytes(2, "little") + bytes([p])
     ram = bytes([port, 0x2F, 0, 0]) + bytes(mem)
     head = b"VICE Snapshot File\x1a" + bytes([1, 1]) + b"C64".ljust(16, b"\0")
     return head + module(b"MAINCPU", cpu) + module(b"C64MEM", ram)

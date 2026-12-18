@@ -13,10 +13,8 @@ from pypsid import PSID_MAGIC, RSID_MAGIC, SidFile, SidFormatError
 from vagrant_moses.c64 import psid_iomap
 from vagrant_moses.media import iter_prgs
 
-__all__ = ["BASIC_LOAD", "RSID_PORT", "load", "load_bytes", "members", "sid_image"]
+__all__ = ["RSID_PORT", "load", "load_bytes", "members", "sid_image"]
 
-#: Where a BASIC program loads: an RSID there without init starts at its ``SYS`` line.
-BASIC_LOAD = 0x0801
 #: The ``$01`` an RSID's code runs under (BASIC, KERNAL and I/O banked in).
 RSID_PORT = 0x37
 
@@ -24,8 +22,8 @@ RSID_PORT = 0x37
 def sid_image(data):
     """The dejennings ``Image`` of the PSID/RSID ``data``: its data at the load address, the
     header's fields, and entries init (the load address when 0) and play (when not 0), each
-    with the ``$01`` the driver banks in. An RSID at ``$0801`` without init is a BASIC program
-    entered at its ``SYS`` line.
+    with the ``$01`` the driver banks in. An RSID with the C64 BASIC flag (pypsid
+    ``is_basic``) is a BASIC program entered at its ``SYS`` line.
 
     Raises:
       dejennings.LoadError: ``data`` is not a SID file pypsid reads.
@@ -35,8 +33,7 @@ def sid_image(data):
     except SidFormatError as e:
         raise dejennings.LoadError(str(e)) from e
     head, at = sid.header, sid.load_address
-    rsid = head.is_rsid
-    basic = rsid and at == BASIC_LOAD and head.init_address == 0
+    rsid, basic = head.is_rsid, head.is_basic
     if basic:
         img = dejennings.load_bytes(at.to_bytes(2, "little") + sid.image, kind="prg")
     else:
