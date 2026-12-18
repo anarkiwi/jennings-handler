@@ -31,6 +31,7 @@ print(dj.text(dj.descend(img)))
 - [docs/usage.md](docs/usage.md): inputs, commands, options, `--run` and coverage listings.
 - [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is
   waiting for.
+- [docs/gaps.md](docs/gaps.md): the gaps to a first-choice RE tool, with owner and state.
 - [docs/roadmap.md](docs/roadmap.md): what comes next.
 - [docs/hvsc.md](docs/hvsc.md): the HVSC sample check.
 
