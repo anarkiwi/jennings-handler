@@ -10,7 +10,7 @@ awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in deity
 ## Quick start
 
 ```
-pip install jennings-handler
+pip install 'jennings-handler[sid]'               # [sid]: a player's JMP slot table as entries
 jennings-handler info tune.sid                    # header, entries, code/data, I/O, SMC
 jennings-handler dis game.prg --source --check    # ACME source, round trip proven
 jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
@@ -42,7 +42,7 @@ print(dj.text(dj.descend(img)))
 ## Development
 
 ```
-pip install -e '.[dev]'
+pip install -e '.[dev,sid]'
 ./check.sh
 ```
 

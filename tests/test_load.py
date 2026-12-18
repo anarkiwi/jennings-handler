@@ -1,6 +1,22 @@
+import sys
+
 import dejennings
 import pytest
-from conftest import BASIC, PLAYER, PLAYER_LOAD, SYS, d64, gz, p00, prg, sid, t64, vsf, zipped
+from conftest import (
+    BASIC,
+    PLAYER,
+    PLAYER_LOAD,
+    SLOTS,
+    SYS,
+    d64,
+    gz,
+    p00,
+    prg,
+    sid,
+    t64,
+    vsf,
+    zipped,
+)
 
 import jennings_handler as jh
 from jennings_handler.load import RSID_PORT
@@ -43,7 +59,7 @@ def test_rsid_basic_program_starts_at_its_sys_line():
 
 def test_psid_init_zero_is_the_load_address_and_no_play():
     img = jh.sid_image(sid(init=0, play=0))
-    assert img.entries == {PLAYER_LOAD: "init"}
+    assert img.entries == {PLAYER_LOAD: "init", PLAYER_LOAD + 3: "slot"}
 
 
 def test_bad_sid_is_a_load_error():
@@ -113,3 +129,44 @@ def test_load_from_paths(write):
 def test_unreadable_path_is_a_load_error(tmp_path):
     with pytest.raises(dejennings.LoadError):
         jh.load(str(tmp_path))
+
+
+def test_psid_slot_table_entries_keep_init_and_play():
+    img = jh.sid_image(sid(image=SLOTS, init=0x1000, play=0x1003))
+    assert img.entries == {0x1000: "init", 0x1003: "play", 0x1006: "slot"}
+    assert img.ports[0x1006] == 0x37
+
+
+def test_psid_slots_and_entries_at_their_targets():
+    img = jh.sid_image(
+        sid(load=0xE000, image=SLOTS.replace(b"\x10", b"\xe0"), init=0xE009, play=0xE00B)
+    )
+    assert img.entries == {
+        0xE000: "slot",
+        0xE003: "slot",
+        0xE006: "slot",
+        0xE009: "init",
+        0xE00B: "play",
+    }
+    assert img.ports[0xE006] == 0x35
+
+
+def test_rsid_slots_run_with_basic_kernal_and_io():
+    data = sid(
+        load=0xE000,
+        image=SLOTS.replace(b"\x10", b"\xe0"),
+        init=0xE000,
+        play=0xE003,
+        kind="RSID",
+        version=2,
+        embed_load=True,
+    )
+    img = jh.sid_image(data)
+    assert img.entries[0xE006] == "slot"
+    assert set(img.ports.values()) == {RSID_PORT}
+
+
+def test_no_slots_without_pysidtracker(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pysidtracker.slots", None)
+    img = jh.sid_image(sid(image=SLOTS, init=0x1000, play=0x1003))
+    assert img.entries == {0x1000: "init", 0x1003: "play"}
