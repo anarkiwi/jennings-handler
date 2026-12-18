@@ -249,10 +249,11 @@ def _who(d, args):
         d.say("who $%04X: no owner (I/O); the writes:" % got.addr)
     else:
         d.say("who $%04X: not written since the start" % got.addr)
-    for row in got.writes:
+    for row, io in zip(got.writes, got.io):
+        was = "--" if io else "$%02X" % row["old"]
         d.say(
-            "  cycle %d  $%04X  $%02X -> $%02X  %s"
-            % (row["cycle"], row["pc"], row["old"], row["value"], smc.WRITERS[row["kind"]])
+            "  cycle %d  $%04X  %s -> $%02X  %s"
+            % (row["cycle"], row["pc"], was, row["value"], smc.WRITERS[row["kind"]])
         )
     if got.dropped:
         d.say("  (%d earlier writes)" % got.dropped)

@@ -129,16 +129,21 @@ never `eval`ed.
 
 How it works, each part a library call:
 
-- Steps and runs are vagrant-moses driver programs (`Program.step`, `run_to`, budgets) and stop
-  at instruction boundaries; conditions are checked at each arrival.
+- A step is vagrant-moses' `Machine.run(cycle + 1, boundary=True)`; runs are its driver programs
+  (`Program.run_to`, budgets). Both stop at instruction boundaries; conditions are checked at
+  each arrival.
 - Write watchpoints come from a shadow: a clone of the start under vagrant-moses' SMC `Recorder`
   with a `watch` per range, run ahead of the session; the session runs to the instruction that
   wrote and executes it. `who` replays a clone of the start under a recorder to now (`writer`,
-  `writes`). An I/O register has no owner, and its rows carry the RAM byte under it.
+  `writes`). The recorder also logs the CPU port, so a write to `$D000-$DFFF` is known to reach
+  RAM or an I/O chip. An I/O register has no owner; a store to it shows the value stored and
+  `--` for the old value (`was --` at a watch stop), and a watch condition reading `old` does not
+  hold there.
 - Reverse execution: jennings `replay.Checkpoints` of the machine every interval (256 kept
-  besides the start); `back` and `seek` replay from the latest one before the target, and a
-  replay passing a checkpoint whose `Machine.digest()` differs is an error. A machine with
-  drives attached refuses `clone()`, so it has no reverse execution, watchpoints or `who`.
+  besides the start), run by `Machine.run(limit, boundary=True)`; `back` and `seek` replay from
+  the latest one before the target, and a replay passing a checkpoint whose `Machine.digest()`
+  differs is an error. A machine with drives attached refuses `clone()`, so it has no reverse
+  execution, watchpoints or `who`.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both

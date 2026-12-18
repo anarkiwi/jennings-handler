@@ -65,12 +65,14 @@ class Stop(NamedTuple):
 class Who(NamedTuple):
     """The owner of RAM byte ``addr`` since the session's start (``smc.Writer``, None for
     none or an I/O register) and the latest writes to it (``smc.WRITE_FIELDS`` rows),
-    ``dropped`` the older ones not kept."""
+    ``dropped`` the older ones not kept. ``io`` marks the rows that reached an I/O chip: their
+    ``value`` is the one stored and their ``old`` the RAM byte under the register."""
 
     addr: int
     writer: object
     writes: np.ndarray
     dropped: int
+    io: np.ndarray
 
 
 class Profile(NamedTuple):
@@ -108,8 +110,7 @@ def condition(text, write=False):
 class Session:
     """A machine under debug. ``roms`` (``{base: bytes}``) answers the ROM view; checkpoints
     (jennings ``Checkpoints``) are taken every ``interval`` cycles (default a frame), ``keep``
-    of them besides the start. A machine whose pc the host moved is kept so as the start, so a
-    recorder sees its decode. A machine that refuses ``clone()`` (vagrant-moses, with drives
+    of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with drives
     attached) runs forward only: reverse execution, watchpoints and ``who`` raise."""
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
@@ -124,7 +125,6 @@ class Session:
             self.origin = machine.clone()
         except RuntimeError as e:
             self.origin, self.refused = None, str(e)
-        _settle(machine)
         if self.origin is not None:
             self.cps = self._checkpoints(machine)
         self._shadow, self._rows = None, []
@@ -132,7 +132,7 @@ class Session:
     @property
     def m(self):
         """The live machine (a replay replaces it)."""
-        return self._live if self.cps is None else self.cps.machine.m
+        return self._live if self.cps is None else self.cps.machine
 
     # Building
 
@@ -282,7 +282,8 @@ class Session:
 
     def watch(self, lo, hi=None, cond=None):
         """Stop after an instruction that writes ``lo..hi`` (inclusive) when ``cond`` holds;
-        ``value``, ``old``, ``addr`` and ``wpc`` are the write's."""
+        ``value``, ``old``, ``addr`` and ``wpc`` are the write's. A store that reaches an I/O
+        chip has no ``old``: a condition reading it does not hold there."""
         hi = lo if hi is None else hi
         if not 0 <= lo <= hi <= 0xFFFF:
             raise SessionError("bad watch range $%04X-$%04X" % (lo, hi))
@@ -297,7 +298,9 @@ class Session:
     # Checkpoints
 
     def _checkpoints(self, machine):
-        return Checkpoints(_Stepped(machine), self.interval, self.keep + 1, self.progress or None)
+        return Checkpoints(
+            machine, self.interval, self.keep + 1, self.progress or None, run=_boundary
+        )
 
     def _origin(self, what):
         """The start's clone, for ``what``; a machine that refuses ``clone()`` has none."""
@@ -313,18 +316,17 @@ class Session:
         self._mark()
         return Stop(reason, self.m.cycle, self.m.mpu.pc, detail)
 
-    def _program(self, prog):
-        out = self.m.run_program(prog)
-        if out.status == "jam" or self.m.jammed:
-            return False
-        return True
+    def _step1(self):
+        """Execute one instruction; False when the CPU jams."""
+        self.m.run(self.m.cycle + 1, boundary=True)
+        return not self.m.jammed
 
     # Forward
 
     def step(self, n=1):
         """Execute ``n`` instructions (an interrupt entry is not one)."""
         for _ in range(n):
-            if not self._program(Program(STEP_BUDGET).step(1)):
+            if not self._step1():
                 return self._stop("jam")
             self._mark()
         return self._stop("step")
@@ -372,7 +374,7 @@ class Session:
                     return stop
         finally:
             pbar.close()
-        if not self._program(Program(STEP_BUDGET).step(1)):
+        if not self._step1():
             return self._stop("jam")
         return self._stop("limit")
 
@@ -383,25 +385,19 @@ class Session:
         if not self.watches:
             return []
         if self._shadow is None:
-            sm = self.origin.clone()
-            rec = smc.Recorder(sm, bytes(sm.ram))
-            ids = [rec.watch(w.lo, w.hi, self.interval + MARGIN) for w in self.watches]
-            rec.begin()
-            self._shadow, self._rows = (sm, rec, ids), []
-            while sm.cycle < self.m.cycle:
-                sm.run(min(self.m.cycle, sm.cycle + self.interval))
-                for i in ids:
-                    rec.writes(i)
-        sm, rec, ids = self._shadow
-        while sm.cycle < end + MARGIN:
-            sm.run(min(end + MARGIN, sm.cycle + self.interval))
-            for i, w in zip(ids, self.watches):
-                self._rows += [(int(row["cycle"]), w, row) for row in rec.writes(i).log]
+            spans = [(w.lo, w.hi) for w in self.watches]
+            self._shadow = _Tap(self.origin.clone(), spans, self.interval + MARGIN)
+            self._rows = []
+            for _ in self._shadow.run(self.m.cycle, self.interval):
+                pass
+        for got in self._shadow.run(end + MARGIN, self.interval):
+            for w, (log, io) in zip(self.watches, got):
+                self._rows += [(int(row["cycle"]), w, row, k) for row, k in zip(log, io)]
         self._rows = sorted((r for r in self._rows if r[0] + 1 >= self.m.cycle), key=_first)
         found = {}
-        for cycle, w, row in self._rows:
+        for cycle, w, row, io in self._rows:
             if cycle < end:
-                found.setdefault(cycle, []).append((w, row))
+                found.setdefault(cycle, []).append((w, row, io))
         return sorted(found.items())
 
     def _chunk(self, end, pending, extra, until, done):
@@ -412,7 +408,7 @@ class Session:
             while i < len(pending) and pending[i][0] + 1 < m.cycle:
                 i += 1
             if i < len(pending) and pending[i][0] + 1 == m.cycle:
-                if not self._program(Program(STEP_BUDGET).step(1)):
+                if not self._step1():
                     return self._stop("jam")
                 hit = self._watched(pending[i][1])
                 i += 1
@@ -425,7 +421,7 @@ class Session:
             if m.cycle >= target:
                 return None
             if until is not None:
-                if not self._program(Program(STEP_BUDGET).step(1)):
+                if not self._step1():
                     return self._stop("jam")
                 if until():
                     return self._stop(done)
@@ -452,18 +448,18 @@ class Session:
         return self._stop("break", "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
 
     def _watched(self, rows):
-        for w, row in reversed(rows):
-            got = {
-                "value": int(row["value"]),
-                "old": int(row["old"]),
-                "addr": int(row["addr"]),
-                "wpc": int(row["pc"]),
-            }
+        for w, row, io in reversed(rows):
+            got = {"value": int(row["value"]), "addr": int(row["addr"]), "wpc": int(row["pc"])}
+            if not io:
+                got["old"] = int(row["old"])
+            elif w.cond is not None and "old" in w.cond.reads:
+                continue
             if w.cond is None or self.evaluate(w.cond, got):
+                was = "--" if io else "$%02X" % got["old"]
                 return self._stop(
                     "watch",
-                    "$%04X = $%02X (was $%02X) by $%04X"
-                    % (got["addr"], got["value"], got["old"], got["wpc"]),
+                    "$%04X = $%02X (was %s) by $%04X"
+                    % (got["addr"], got["value"], was, got["wpc"]),
                 )
         return None
 
@@ -506,9 +502,7 @@ class Session:
 
     def _restart(self):
         """Back to the session's start, its checkpoints dropped."""
-        r = self.origin.clone()
-        _settle(r)
-        self.cps, self._shadow = self._checkpoints(r), None
+        self.cps, self._shadow = self._checkpoints(self.origin.clone()), None
         return self._stop("start")
 
     # Who wrote this
@@ -517,13 +511,12 @@ class Session:
         """The last writer of ``addr`` and its latest ``keep`` writes since the session's
         start: a clone of the start replayed to now under an SMC recorder."""
         addr &= 0xFFFF
-        r = self._origin("who").clone()
-        rec = smc.Recorder(r, bytes(r.ram))
-        i = rec.watch(addr, addr, keep)
-        rec.begin()
-        r.run(self.m.cycle)
-        got = rec.writes(i)
-        return Who(addr, rec.writer(addr), got.log, int(got.dropped))
+        tap = _Tap(self._origin("who").clone(), [(addr, addr)], self.interval + MARGIN)
+        log, io, n = tap.empty, tap.no_io, 0
+        for ((got, k),) in tap.run(self.m.cycle, self.interval):
+            n += len(got)
+            log, io = _last(np.concatenate([log, got]), keep), _last(np.concatenate([io, k]), keep)
+        return Who(addr, tap.rec.writer(addr), log, n - len(log), io)
 
     # Profile
 
@@ -546,13 +539,12 @@ class Session:
         try:
             while m.cycle < end and not m.jammed:
                 before = m.cycle
-                m.run(min(end, before + self.interval))
+                m.run(min(end, before + self.interval), boundary=True)
                 self._mark()
                 pbar.update(m.cycle - before)
         finally:
             m.set_decode_hook(None)
             pbar.close()
-        self._program(Program(STEP_BUDGET).step(1))
         self._stop("step")
         a = np.array(rows, np.int64)
         cyc = np.append(a[:, 0], m.cycle - 1)
@@ -562,30 +554,58 @@ class Session:
         return _tally(spent, frames, calls, line, int(cyc[-1] - cyc[0]))
 
 
-class _Stepped:
-    """A vagrant-moses ``Machine`` under jennings' snapshot protocol: its ``run(limit)`` stops
-    at cycle ``limit``, this one at the first instruction boundary at or after it."""
+class _Tap:
+    """An SMC recorder on ``m`` (a clone of the start) logging the writes to each of ``spans``
+    and to the CPU port, so each write is known to reach RAM or an I/O chip; ``limit`` writes
+    a watch keeps between takes."""
 
-    def __init__(self, m):
+    empty = np.zeros(0, smc.WRITE_FIELDS)
+    no_io = np.zeros(0, bool)
+
+    def __init__(self, m, spans, limit):
         self.m = m
+        self.rec = smc.Recorder(m, bytes(m.ram))
+        self.port = self.rec.watch(0, 1, limit)
+        self.ids = [self.rec.watch(lo, hi, limit) for lo, hi in spans]
+        self.dir, self.data = m.port_dir, m.port_data
+        self.rec.begin()
 
-    @property
-    def cycle(self):
-        return self.m.cycle
+    def run(self, end, step):
+        """Run to cycle ``end``, ``step`` cycles at a time, yielding after each step the
+        ``(rows, io)`` per span (``io`` true where a row reached an I/O chip)."""
+        while self.m.cycle < end:
+            self.m.run(min(end, self.m.cycle + step))
+            yield self.take()
 
-    def clone(self):
-        return _Stepped(self.m.clone())
+    def take(self):
+        ports = self.rec.writes(self.port).log
+        bits = [(self.data | ~self.dir) & 7]
+        for row in ports:
+            if row["addr"]:
+                self.data = int(row["value"])
+            else:
+                self.dir = int(row["value"])
+            bits.append((self.data | ~self.dir) & 7)
+        out = []
+        for i in self.ids:
+            log = self.rec.writes(i).log
+            at = np.searchsorted(ports["cycle"], log["cycle"])
+            io = (log["addr"] >> 12 == mm.IO_BASE >> 12) & _IO_MAPPED[np.asarray(bits)[at]]
+            out.append((log, io))
+        return out
 
-    def digest(self):
-        return self.m.digest()
 
-    def run(self, limit):
-        m = self.m
-        if m.cycle < limit - 1:
-            m.run(limit - 1)
-        if m.cycle < limit:
-            m.run_program(Program(STEP_BUDGET).step(1))
-        return m.cycle
+#: Whether the I/O chips are mapped at ``$D000`` under each of the port's bank bits.
+_IO_MAPPED = np.array([mm.region(mm.IO_BASE, b) == mm.IO for b in range(8)])
+
+
+def _boundary(m, limit):
+    """``Machine.run`` to the first instruction boundary at or after ``limit``."""
+    m.run(limit, boundary=True)
+
+
+def _last(a, keep):
+    return a[max(0, len(a) - keep) :]
 
 
 def _at_or_above(m, sp):
@@ -594,12 +614,6 @@ def _at_or_above(m, sp):
 
 def _first(row):
     return row[0]
-
-
-def _settle(m):
-    """Decode again at a pc the host moved (no cycle passes)."""
-    if m.moved():
-        m.run_program(Program(STEP_BUDGET).step(1))
 
 
 def _frames(pc, sp, pushed):

@@ -3,7 +3,7 @@ import io
 import pytest
 from asm import assemble
 from conftest import BASIC, SYS, prg
-from test_session import LEAF, LEAF_RTS, LOOP, SUB, SUB_RTS, needs_roms
+from test_session import BANKED, LEAF, LEAF_RTS, LOOP, SUB, SUB_RTS, needs_roms
 
 from jennings_handler import debug
 from jennings_handler.cli import main
@@ -121,6 +121,15 @@ def test_help_lists_debug(capsys):
         main(["debug", "--help"])
     assert "--stub" in capsys.readouterr().out
     assert debug.commands("a; b # c\n\n d") == ["a", "b", "d"]
+
+
+def test_who_shows_the_value_an_io_store_stored(capsys, write):
+    path = write("banked.bin", assemble(BANKED))
+    code, out, err = debugs(capsys, path, "step 10; who d020")
+    assert code == 0, err
+    assert "who $D020: cpu at $100B (op $8D)" in out
+    assert "$1002  -- -> $05  cpu" in out and "$100B  $FF -> $09  cpu" in out
+    assert "$1014  -- -> $0E  cpu" in out
 
 
 @needs_roms
