@@ -2,11 +2,9 @@
 
 Gap numbers refer to the dejennings survey (D1-D13 are disassembler gaps, G1-G10 debugger gaps).
 
-## After 0.1.0
+## After 0.1.1
 
 - **Library hooks** ([design](design.md#library-hooks-wanted)): adopt each one as it lands.
-  Free-running observed facts with interrupts are D3.
-- **Coverage listings:** awhbitahl's `Listing` and `cover_sites` move here.
 - **Debugger (G1-G4, G9, G10):** a session engine over the vagrant-moses machine: breakpoints,
   watchpoints with conditions, clone-based reverse stepping, a live listing fed by observed
   facts, proof-backed queries and a profiler.

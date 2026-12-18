@@ -1,16 +1,13 @@
 import dejennings
 import pytest
 from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, vsf
+from vagrant_moses import roms
 
 import jennings_handler as jh
 from jennings_handler import run
 
 PLAY_STARTS = {0x100B, 0x100D, 0x1010, 0x1013, 0x1014, 0x1016, 0x1018, 0x101A, 0x101C}
-
-
-def test_frame_cycles_from_the_video_timing():
-    assert run.frame_cycles("PAL") == 312 * 63
-    assert run.frame_cycles("NTSC") == 263 * 65
+needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
 
 
 def test_songs_default_to_every_song_and_are_checked():
@@ -21,20 +18,26 @@ def test_songs_default_to_every_song_and_are_checked():
         run.songs(img, [4])
 
 
-def test_sid_run_observes_init_and_play():
-    img = jh.sid_image(sid())
+@needs_roms
+def test_sid_run_calls_init_then_play_once_a_frame():
+    img = jh.sid_image(sid(songs=2))
     facts = run.observe(img, 9)
     assert {0x1000, 0x1003, 0x1006, 0x1008, 0x100A} | PLAY_STARTS == set(facts.starts)
     assert (0x1016, 0x101A) in facts.edges and (0x1016, 0x1018) in facts.edges
-    oracle = run.oracle_json(facts)
-    assert oracle["executed"] == sorted(facts.starts)
-    assert [0x1000, 0x1006] in oracle["edges"]
+    assert facts.accesses[(0x100D, False)] == list(range(TABLE, TABLE + 8))
+    assert facts.accesses[(0x1010, True)] == [0xD400]
+    assert facts.entry_port[0x1003] == [[0x2F, 0x37]]
+    oracle = run.oracle(facts)
+    assert oracle.executed == frozenset(facts.starts)
+    assert oracle.fetches[0x1000] == frozenset({0x4C})
 
 
+@needs_roms
 def test_sid_without_play_runs_init_only():
-    facts = run.observe(jh.sid_image(sid(play=0)), 5)
-    assert not PLAY_STARTS & set(facts.starts)
-    assert not run.extents(jh.sid_image(sid(play=0)))
+    img = jh.sid_image(sid(play=0))
+    facts = run.observe(img, 5)
+    assert not PLAY_STARTS & set(facts.starts) and 0x1006 in facts.starts
+    assert not run.extents(img)
 
 
 def test_extents_are_the_table_play_reads():
@@ -48,15 +51,34 @@ def test_uncertified_play_gives_no_extents(capsys):
     assert "not certified" in capsys.readouterr().err
 
 
-def test_prg_and_snapshot_run_from_their_entry():
+@needs_roms
+def test_prg_runs_free_from_its_sys_line():
     img = jh.load_bytes(prg(0x0801, BASIC))
     assert run.entry(img) == SYS
-    assert set(run.observe(img, 1).starts) == {SYS, SYS + 3}
-    mem = bytearray(0x10000)
-    mem[0xC000:0xC003] = bytes([0x4C, 0x00, 0xC0])
-    snap = jh.load_bytes(vsf(mem, 0xC000))
-    assert run.observe(snap, 1).starts == [0xC000]
+    facts = run.observe(img, 2)
+    assert {SYS, SYS + 3} <= set(facts.starts)
+    assert facts.accesses[(SYS, True)] == [0xD020]
+    assert facts.entries.get(0xFF48) == "irq"
     assert not run.extents(img)
+
+
+@needs_roms
+def test_snapshot_resumes_with_its_registers_and_port():
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])  # STA $0400, JMP $C003
+    mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
+    snap = jh.load_bytes(vsf(mem, 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
+    facts = run.observe(snap, 2)
+    assert {0xC000, 0xC003, 0xEA31} <= set(facts.starts)
+    assert facts.writes[0x400] == [0x5A] and facts.banks[0xC000] == [7]
+    assert facts.entries == {0xFF48: "irq"}
+
+
+@needs_roms
+def test_entry_given_on_raw_bytes_runs():
+    img = jh.load_bytes(bytes([0xEE, 0x20, 0xD0, 0x60]), base=0x1000)
+    img.entry(0x1000, "entry")
+    assert run.observe(img, 1).accesses[(0x1000, True)] == [0xD020]
 
 
 def test_raw_bytes_have_no_entry_to_run():

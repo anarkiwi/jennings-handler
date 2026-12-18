@@ -4,4 +4,4 @@ and disassembles it, composing dejennings, pypsid, vagrant-moses, awhbitahl and 
 from .load import load, load_bytes, members, sid_image
 
 __all__ = ["load", "load_bytes", "members", "sid_image"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"

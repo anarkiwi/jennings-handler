@@ -42,13 +42,21 @@ def test_xref_and_find_over_a_disk_file(capsys, write):
     path = write("d.d64", d64([("ONE", prg(0x0801, BASIC)), ("TWO", prg(0x1000, b"\x60"))]))
     code, out, _ = run_main(capsys, "xref", path, "--file", "ONE", "--io")
     assert code == 0 and "D020" in out and "%04X" % SYS in out
-    code, out, _ = run_main(capsys, "find", path, "--file", "ONE", "EE 20 D0")
+    code, out, _ = run_main(capsys, "find", path, "EE 20 D0", "--file", "ONE")
     assert (code, out.split()) == (0, ["%04X" % SYS])
+
+
+def test_entry_on_raw_bytes_runs(capsys, write):
+    path = write("r.bin", bytes([0xEE, 0x20, 0xD0, 0x60]))
+    code, out, _ = run_main(
+        capsys, "xref", path, "--base", "1000", "--entry", "1000", "--run", "--frames", "1"
+    )
+    assert code == 0 and "D020  1000  rmw" in out and "fact" in out
 
 
 def test_errors(capsys, write):
     path = write("t.sid", sid())
-    code, _, err = run_main(capsys, "dis", path, "--run", "--facts", "f.json")
+    code, _, err = run_main(capsys, "dis", path, "--run", "--facts", write("f.json", b"{}"))
     assert code == 1 and "drop --facts" in err
     code, _, err = run_main(capsys, "dis", path, "--run", "--frames", "0")
     assert code == 1 and "at least 1" in err
@@ -63,7 +71,7 @@ def test_help_lists_both_option_sets(capsys):
     with pytest.raises(SystemExit):
         main(["dis", "--help"])
     out = capsys.readouterr().out
-    assert "--run" in out and "--linear" in out
+    assert "--run" in out and "--linear" in out and "jennings-handler options" in out
 
 
 def test_console_script_entry(write):
