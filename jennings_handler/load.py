@@ -61,22 +61,18 @@ def sid_image(data):
     if head.play_address:
         play = head.play_address
         img.entry(play, "play", RSID_PORT if rsid else psid_iomap(play))
-    _add_slots(img, rsid)
+    _add_slots(img)
     return img
 
 
-def _add_slots(img, rsid):
+def _add_slots(img):
     try:
         from pysidtracker.slots import (  # pylint: disable=import-outside-toplevel
             add_slots,
         )
     except ImportError:
         return
-    held = set(img.entries)
     add_slots(img)
-    if rsid:
-        for addr in img.entries.keys() - held:
-            img.ports[addr] = RSID_PORT
 
 
 def members(name, data):
