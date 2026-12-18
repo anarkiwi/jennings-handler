@@ -11,7 +11,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | open (cloudchaymber `unreachable(only=)` exists; dejennings asks about every side) |
+| D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | in progress (dejennings 0.2.1 `only=`, then a cloudchaymber flags-only tier, then a native `semantics.image` if still needed) |
 | D2 | Containers: zip, gz, D64/D71/D81, T64, P00 | vagrant-moses `media`, app | done |
 | D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses | open (see P13) |
 | D3 | Run, then disassemble with the observed facts | awhbitahl `freerun`, app `--run` | done |
@@ -22,8 +22,8 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D8 | Data typing: text, sprites, charsets, bitmaps, word and lo/hi tables | darc-cyty, dejennings | open (see P19) |
 | D9 | Navigable output: HTML with linked labels and xrefs, CFG and call-graph `dot` | dejennings | open |
 | D10 | Identification of packers, crunchers and players | app, pysidtracker | open (see P15) |
-| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | open PR (dejennings#5, see P9) |
-| D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | open PR for ROM code (dejennings#5, see P3); the rest open |
+| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | library (dejennings 0.2.0 `--space`, see P9) |
+| D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | done for ROM code (see P3); the rest open |
 
 ## Debugger
 
@@ -46,13 +46,13 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 |---|---|---|---|
 | P1 | Run state out of `freerun`: memory, CPU and chips at cuts and at the end; a jammed CPU and its PC | awhbitahl | open PR (awhbitahl#20) |
 | P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | open PRs (awhbitahl#20, dejennings#5) |
-| P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | open PR (dejennings#5) |
-| P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), awhbitahl (copy provenance from a run) | open PR (dejennings#5) for presentation; provenance open |
+| P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | done (dejennings 0.2.0, `--roms`) |
+| P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), awhbitahl (copy provenance from a run) | done for presentation (`--copy`); provenance from a run open |
 | P5 | Interrupt entries from entry events, not final vector values | awhbitahl | open PR (awhbitahl#20) |
 | P6 | Disk I/O on the machine: KERNAL serial to a drive, `M-W`/`M-E` uploads captured as drive memory | vagrant-moses | library (drives on the serial bus, vagrant-moses 0.36); upload capture open |
 | P7 | 1541/1571/1581 emulation | vagrant-moses | library (1541/1571, 0.36); branch (1581) |
 | P8 | Track-level media: G64, NIB/NBZ, P64, GCR decode, track statistics; a track map in `info` | vagrant-moses, app | branch (vagrant-moses `images`) |
-| P9 | Drive address space in listings | dejennings | open PR (dejennings#5) |
+| P9 | Drive address space in listings | dejennings | library (dejennings 0.2.0 `--space`); drive facts wait on P6 |
 | P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | open |
 | P11 | VSF chip state on resume | vagrant-moses, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20) |
 | P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | library (vagrant-moses 0.35); app options open |
@@ -60,6 +60,6 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | open PR (awhbitahl#20) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
 | P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20) |
-| P17 | `--run` descent cost | dejennings, cloudchaymber | open (with D1; P3 removes the ROM part) |
+| P17 | `--run` descent cost | dejennings, cloudchaymber | in progress (with D1; P3 removed the ROM part) |
 | P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty | open |
