@@ -31,7 +31,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 |---|---|---|---|
 | G1 | Session engine: load, boot, run, pause, step into/over/out, run to, registers and banked memory | app over vagrant-moses `kernal.boot`, `Program`, `beam` | done (`debug`, `jennings_handler.session`) |
 | G2 | Breakpoints with conditions, memory watchpoints | vagrant-moses `Program.run_to`, SMC `Recorder.watch`; app (expressions over registers, beam, banked memory) | done for execute and write; read watchpoints wait on vagrant-moses ([hooks](design.md#library-hooks-wanted)) |
-| G3 | Reverse stepping and who wrote this byte | jennings `replay.Checkpoints`; vagrant-moses `clone`, `digest`, `run(limit, boundary=True)`, `Recorder.writer`/`watch` | done; not with drives attached, where vagrant-moses refuses `clone()` ([hooks](design.md#library-hooks-wanted)) |
+| G3 | Reverse stepping and who wrote this byte | jennings `replay.Checkpoints` (`pin_first`: replays reach back to the session's start); vagrant-moses `clone`, `digest`, `run(limit, boundary=True)`, `Recorder.writer`/`watch` | done; not with drives attached, where vagrant-moses refuses `clone()` ([hooks](design.md#library-hooks-wanted)) |
 | G4 | Live listing fed by the session's facts | app, dejennings (incremental descent) | open |
 | G5 | VICE binary-monitor client (display, drives, real ROMs) | app | open |
 | G6 | VICE binary-monitor server on the machine | vagrant-moses or app | open |

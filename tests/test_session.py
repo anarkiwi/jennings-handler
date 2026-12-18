@@ -251,17 +251,30 @@ def test_reverse_after_a_run_with_watches_and_breaks():
         s.back()
 
 
-def test_reverse_past_the_kept_checkpoints_goes_by_the_start():
+def test_reverse_past_the_kept_checkpoints_replays_from_the_start():
     s = stub(interval=20, keep=2)
     seen = [(s.cycle, s.m.digest())]
     for _ in range(30):
         s.step()
         seen.append((s.cycle, s.m.digest()))
-    assert s.cps.saved[0].cycle > seen[0][0]
+    assert s.cps.saved[0].cycle == seen[0][0] and s.cps.saved[1].cycle > seen[2][0]
     stop = s.seek(seen[2][0])
     assert (stop.reason, (s.cycle, s.m.digest())) == ("back", seen[2])
     s.step(28)
-    assert s.back(31).reason == "start" and s.cycle == seen[0][0]
+    stop = s.back(29)
+    assert (stop.reason, (s.cycle, s.m.digest())) == ("back", seen[1])
+    s.step(29)
+    assert s.back(31).reason == "start" and (s.cycle, s.m.digest()) == seen[0]
+
+
+def test_who_after_a_long_run_reaches_back_to_the_start():
+    s = stub(interval=20, keep=1)
+    s.break_at(LEAF_RTS, "a == 40")
+    s.cont()
+    assert s.cps.start == stub().cycle and len(s.cps.saved) == 2
+    got = s.who(0x401, keep=64)
+    assert got.writes["value"].tolist() == list(range(1, 41)) and got.dropped == 0
+    assert (got.writer.kind, got.writer.pc) == ("cpu", LEAF_STORE)
 
 
 def test_a_machine_with_drives_attached_runs_forward_only():

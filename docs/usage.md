@@ -111,7 +111,7 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `breaks` | list them |
 | `run [N]` (`c`) | run until a stop, at most N |
 | `step [N]` (`s`), `next [N]` (`n`), `finish` (`out`), `until ADDR` (`to`) | step into, over a `JSR`, out (until the stack rises above its height now), run to |
-| `back [N]`, `seek CYCLE` | undo N instructions; go to the first instruction at or after CYCLE |
+| `back [N]`, `seek CYCLE` | undo N instructions (to the start when fewer ran); go to the first instruction at or after CYCLE |
 | `regs` (`r`), `beam` | registers, `$00`/`$01`, cycle and beam (frame, line, line cycle) |
 | `mem ADDR [N] [cpu\|ram\|rom\|io]` (`m`) | memory as the CPU sees it under `$01`, RAM, ROM or the I/O chips (`--` where a view has no side-effect-free byte, as the SID) |
 | `dis [ADDR] [N]` (`d`) | dejennings `insn_text` over the CPU's view |
@@ -132,22 +132,24 @@ How it works, each part a library call:
 - A step is vagrant-moses' `Machine.run(cycle + 1, boundary=True)`; runs are its driver programs
   (`Program.run_to`, budgets). Both stop at instruction boundaries; conditions are checked at
   each arrival.
-- Write watchpoints come from a shadow: a clone of the start under vagrant-moses' SMC `Recorder`
-  with a `watch` per range, run ahead of the session; the session runs to the instruction that
-  wrote and executes it. `who` replays a clone of the start under a recorder to now (`writer`,
-  `writes`). Each write row carries its `target` (`smc.TARGETS`: `ram`, `vic`, `sid`, `colour`,
-  `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent the store; `Who.target` holds
-  the names and `who` prints each next to its row (`cycle N  $PC  $F0 -> $05  vic    cpu`). An
-  I/O register has no owner. A store to RAM, the VIC, colour RAM or a CIA has its `old`: the RAM
-  byte, or the register as a side-effect-free read returned it before the store (a
-  read-modify-write's double store shows the last value stored and the register before the
-  first). SID and the I/O expansion areas have no such read: their rows show `--` for the old
-  value (`was --` at a watch stop), and a watch condition reading `old` does not hold there.
-- Reverse execution: jennings `replay.Checkpoints` of the machine every interval (256 kept
-  besides the start), run by `Machine.run(limit, boundary=True)`; `back` and `seek` replay from
-  the latest one before the target, and a replay passing a checkpoint whose `Machine.digest()`
-  differs is an error. A machine with drives attached refuses `clone()`, so it has no reverse
-  execution, watchpoints or `who`.
+- Write watchpoints come from a shadow: a clone of the start (`Checkpoints.first()`) under
+  vagrant-moses' SMC `Recorder` with a `watch` per range, run ahead of the session; the session
+  runs to the instruction that wrote and executes it. `who` replays a clone of the start under a
+  recorder to now (`writer`, `writes`). Each write row carries its `target` (`smc.TARGETS`:
+  `ram`, `vic`, `sid`, `colour`, `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent
+  the store; `Who.target` holds the names and `who` prints each next to its row
+  (`cycle N  $PC  $F0 -> $05  vic    cpu`). An I/O register has no owner. A store to RAM, the
+  VIC, colour RAM or a CIA has its `old`: the RAM byte, or the register as a side-effect-free
+  read returned it before the store (a read-modify-write's double store shows the last value
+  stored and the register before the first). SID and the I/O expansion areas have no such read:
+  their rows show `--` for the old value (`was --` at a watch stop), and a watch condition
+  reading `old` does not hold there.
+- Reverse execution: jennings `replay.Checkpoints(pin_first=True)` of the machine every interval
+  (256 kept besides the start, which is never dropped), run by `Machine.run(limit, boundary=True)`;
+  `back` and `seek` replay from the latest one before the target, the start when the target is older
+  than the kept ones, and a replay passing a checkpoint whose `Machine.digest()` differs is an
+  error. A machine with drives attached refuses `clone()`, so it has no reverse execution,
+  watchpoints or `who`.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
