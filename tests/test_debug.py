@@ -3,7 +3,17 @@ import io
 import pytest
 from asm import assemble
 from conftest import BASIC, SYS, prg
-from test_session import BANKED, LEAF, LEAF_RTS, LOOP, SID_STORES, SUB, SUB_RTS, needs_roms
+from test_session import (
+    BANKED,
+    LEAF,
+    LEAF_RTS,
+    LEAF_STORE,
+    LOOP,
+    SID_STORES,
+    SUB,
+    SUB_RTS,
+    needs_roms,
+)
 
 from jennings_handler import debug
 from jennings_handler.cli import main
@@ -59,7 +69,7 @@ def test_views_disassembly_profile_and_print(capsys, loop):
     prof = out.split("> profile 300\n")[1]
     assert prof.startswith("profile 30") and "$%04X" % SUB in prof and "calls" in prof
     assert "lines (the routine" in prof and "(start)" in prof
-    assert "watch LO[-HI] [if EXPR]" in out
+    assert "watch LO[-HI] [r|w|rw] [if EXPR]" in out
 
 
 def test_a_script_file_and_errors(capsys, loop, write):
@@ -74,6 +84,8 @@ def test_a_script_file_and_errors(capsys, loop, write):
         ("break zz", "bad address"),
         ("break 10000", "out of range"),
         ("watch", "watch LO"),
+        ("watch 0400 x", "watch LO[-HI] [r|w|rw]"),
+        ("watch 0400 r w", "watch LO[-HI] [r|w|rw]"),
         ("watch 0400 if q", "unknown name"),
         ("until", "until ADDR"),
         ("seek", "seek CYCLE"),
@@ -85,6 +97,21 @@ def test_a_script_file_and_errors(capsys, loop, write):
     ]:
         code, _, err = debugs(capsys, loop, bad)
         assert code == 1 and msg in err, (bad, err)
+
+
+def test_read_and_read_write_watches(capsys, loop):
+    code, out, err = debugs(
+        capsys,
+        loop,
+        "watch 0400 r; breaks; c; unwatch",
+        "watch 0400-0401 RW if value == 2 && addr == $401; w 0400 w; breaks; c; c",
+    )
+    assert code == 0, err
+    assert "> breaks\nwatch $0400 r\n" in out
+    assert "watch $0400 read $01 by $1200\n  %04X  8D 01 04" % LEAF_STORE in out
+    assert "watch $0400-$0401 rw if value == 2 && addr == $401\nwatch $0400 w\n" in out
+    assert "watch $0400 = $02 (was $01) by $1003\n" in out
+    assert "watch $0401 = $02 (was $01) by $1203\n" in out
 
 
 def test_seek_and_back_print_where_they_land(capsys, loop):

@@ -107,7 +107,7 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | Command | Does |
 |---|---|
 | `break ADDR [if EXPR]`, `delete [ADDR]` | stop before executing ADDR when EXPR holds |
-| `watch LO[-HI] [if EXPR]`, `unwatch` | stop after an instruction writing LO..HI; EXPR also reads `value`, `old`, `addr`, `wpc` |
+| `watch LO[-HI] [r\|w\|rw] [if EXPR]` (`w`), `unwatch` | stop after an instruction reading (`r`), writing (`w`, the default) or either (`rw`) LO..HI; EXPR also reads `value`, `old`, `addr`, `wpc` |
 | `breaks` | list them |
 | `run [N]` (`c`) | run until a stop, at most N |
 | `step [N]` (`s`), `next [N]` (`n`), `finish` (`out`), `until ADDR` (`to`) | step into, over a `JSR`, out (until the stack rises above its height now), run to |
@@ -120,7 +120,8 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `print EXPR` (`p`) | evaluate |
 
 A stop prints its reason (`step`, `break`, `watch`, `done`, `limit`, `jam`, `back`, `start`),
-the instruction at pc and the registers.
+the instruction at pc and the registers. A watch stop names the access: `$0401 = $03 (was $02)
+by $1203` for a write, `$0400 read $01 by $1200` for a read.
 
 Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port`
 and `cpu() ram() rom() io()` of an address, with `+ - * / % & | ^ << >> ~`, comparisons,
@@ -129,27 +130,36 @@ never `eval`ed.
 
 How it works, each part a library call:
 
-- A step is vagrant-moses' `Machine.run(cycle + 1, boundary=True)`; runs are its driver programs
-  (`Program.run_to`, budgets). Both stop at instruction boundaries; conditions are checked at
-  each arrival.
-- Write watchpoints come from a shadow: a clone of the start (`Checkpoints.first()`) under
-  vagrant-moses' SMC `Recorder` with a `watch` per range, run ahead of the session; the session
-  runs to the instruction that wrote and executes it. `who` replays a clone of the start under a
-  recorder to now (`writer`, `writes`). Each write row carries its `target` (`smc.TARGETS`:
+- A step is vagrant-moses' `Machine.run(cycle + 1, boundary=True)`; a run is `Machine.run` to
+  an instruction boundary with a trap (`set_trap`) on the breakpoints' pcs that stops at their
+  decode. Both stop at instruction boundaries; conditions are checked at each arrival.
+- Watchpoints are the machine's native data watchpoints (`Machine.watchpoint`, one per
+  `watch`), checked on the CPU's own loads, stores, read-modify-writes, pointer reads and stack
+  accesses (not opcode or operand fetches, nor the host). A hit stops the run at the next decode
+  after the access (the handler's first decode when an interrupt is taken first) and its
+  condition is evaluated there over the access (`Machine.last_stop`); a false one runs on. An
+  instruction with several watched accesses (`INC` under `rw`, a `JSR`'s two pushes) stops once
+  per access at the same decode, oldest first. A read has no `old`. Dummy accesses (an indexed
+  mode's access at the uncarried address, an I/O read-modify-write's write of the old byte)
+  are passed over; `Session.watch(..., dummy=True)` stops at them too (`(dummy)` in the stop).
+  Steps, `profile` and `seek` pass over watch hits. A replay's machine is a clone, which
+  carries no watchpoints: the session sets them again on the machine it runs next.
+- `who` replays a clone of the start under vagrant-moses' SMC `Recorder` to now (`writer`,
+  `writes`). Each write row carries its `target` (`smc.TARGETS`:
   `ram`, `vic`, `sid`, `colour`, `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent
   the store; `Who.target` holds the names and `who` prints each next to its row
   (`cycle N  $PC  $F0 -> $05  vic    cpu`). An I/O register has no owner. A store to RAM, the
   VIC, colour RAM or a CIA has its `old`: the RAM byte, or the register as a side-effect-free
   read returned it before the store (a read-modify-write's double store shows the last value
   stored and the register before the first). SID and the I/O expansion areas have no such read:
-  their rows show `--` for the old value (`was --` at a watch stop), and a watch condition
-  reading `old` does not hold there.
+  their rows show `--` for the old value, as a watch stop does (`was --`; the machine's `old`
+  there is the RAM byte under the chip), and a watch condition reading `old` does not hold there.
 - Reverse execution: jennings `replay.Checkpoints(pin_first=True)` of the machine every interval
   (256 kept besides the start, which is never dropped), run by `Machine.run(limit, boundary=True)`;
   `back` and `seek` replay from the latest one before the target, the start when the target is older
   than the kept ones, and a replay passing a checkpoint whose `Machine.digest()` differs is an
-  error. A machine with drives attached refuses `clone()`, so it has no reverse execution,
-  watchpoints or `who`.
+  error. A machine with drives attached refuses `clone()`, so it has no reverse execution or
+  `who`; its watchpoints and breakpoints work.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both

@@ -149,6 +149,112 @@ def test_the_first_instruction_is_watched_and_owned():
     assert s.cont().reason == "watch" and s.peek(0x400) == 4
 
 
+def test_read_watchpoint_stops_after_the_load():
+    s = stub()
+    s.watch(0x0400, kind="r")
+    stop = s.cont()
+    assert (stop.reason, stop.pc, stop.detail) == ("watch", LEAF_STORE, "$0400 read $01 by $1200")
+    s.unwatch()
+    s.watch(0x0400, kind="r", cond="value == 3 && old == 0")
+    assert s.cont(2000).reason == "limit"
+    s.unwatch()
+    s.watch(0x0400, 0x0400, "value == 3", "r")
+    assert (s.cont().pc, s.regs()["a"]) == (LEAF_STORE, 3)
+    with pytest.raises(SessionError, match="bad watch kind"):
+        s.watch(0x400, kind="x")
+
+
+def test_read_and_write_watchpoint_stops_at_both():
+    s = stub()
+    s.watch(0x0400, kind="rw")
+    got = [s.cont() for _ in range(4)]
+    assert [(g.pc, g.detail) for g in got] == [
+        (CALL, "$0400 = $01 (was $00) by $1003"),
+        (LEAF_STORE, "$0400 read $01 by $1200"),
+        (CALL, "$0400 = $02 (was $01) by $1003"),
+        (LEAF_STORE, "$0400 read $02 by $1200"),
+    ]
+
+
+def test_an_instruction_with_two_hits_stops_twice_at_one_decode():
+    s = stub({0x1000: ["INC $0400", "INC $0400", "JMP $1003"]})
+    s.watch(0x400, kind="rw")
+    first, second = s.cont(), s.cont()
+    assert (first.pc, first.cycle) == (second.pc, second.cycle) == (0x1003, first.cycle)
+    assert first.detail == "$0400 read $00 by $1000"
+    assert second.detail == "$0400 = $01 (was $00) by $1000"
+    assert s.cont().detail == "$0400 read $01 by $1003"
+    assert s.step().pc == 0x1003 and s.peek(0x400) == 2
+    s.unwatch()
+    s.watch(0x400, kind="rw", cond="old == 2")
+    assert s.cont().detail == "$0400 = $03 (was $02) by $1003"
+
+
+def test_step_out_passes_over_every_hit_of_an_instruction():
+    s = stub({0x1000: ["JSR $1100", "JMP $1000"], 0x1100: ["INC $0400", "RTS"]}, entry=0x1100)
+    s.watch(0x400, kind="rw", cond="value == 99")
+    stop = s.finish()
+    assert (stop.reason, s.peek(0x400)) == ("step", 1)
+    assert s.pc == kernal.READY
+
+
+def test_a_write_condition_on_a_change():
+    blocks = {0x1000: ["LDA #$01", "STA $0400", "STA $0400", "LDA #$02", "STA $0400"]}
+    blocks[0x100D] = ["JMP $100D"]
+    s = stub(blocks)
+    s.watch(0x400, cond="value != old")
+    assert s.cont().detail == "$0400 = $01 (was $00) by $1002"
+    assert s.cont().detail == "$0400 = $02 (was $01) by $100A"
+    assert s.cont(2000).reason == "limit"
+
+
+#: X = 1; a load at $04FF,X crosses a page: a dummy read of $0400, the real read of $0500.
+CROSS = {0x1000: ["LDX #$01", "LDA $04FF,X", "JMP $1005"]}
+
+
+def test_dummy_accesses_are_passed_over_unless_asked_for():
+    s = stub(CROSS)
+    s.watch(0x400, kind="r")
+    assert s.cont(2000).reason == "limit"
+    s = stub(CROSS)
+    s.watch(0x400, kind="r", dummy=True)
+    stop = s.cont()
+    assert (stop.pc, stop.detail) == (0x1005, "$0400 read $00 by $1002 (dummy)")
+
+
+def test_a_watch_whose_condition_fails_lets_a_breakpoint_at_its_stop_through():
+    s = stub()
+    s.watch(0x401, cond="value == 99")
+    s.break_at(LEAF_RTS, "a == 2")
+    stop = s.cont()
+    assert (stop.reason, stop.pc, s.regs()["a"]) == ("break", LEAF_RTS, 2)
+    s.delete()
+    s.unwatch()
+    s.watch(0x400, kind="r")
+    to(s, CALL)
+    assert (s.next().pc, s.next().pc) == (LEAF_STORE, LEAF_RTS)
+    to(s, SUB)
+    stop = s.finish()
+    assert (stop.reason, stop.pc) == ("watch", LEAF_STORE)
+    assert (s.finish().reason, s.pc) == ("step", SUB_RTS)
+
+
+def test_watchpoints_survive_back_and_seek():
+    s = stub(interval=60)
+    s.watch(0x401, cond="value == 3")
+    stop = s.cont()
+    here = (stop.cycle, stop.detail)
+    s.back(20)
+    stop = s.cont()
+    assert (stop.cycle, stop.detail) == here
+    s.seek(0)
+    stop = s.cont()
+    assert (stop.cycle, stop.detail) == here
+    assert s.seek(here[0] + 500).reason == "step" and s.cycle >= here[0] + 500
+    stop = s.cont(10**5)
+    assert stop.detail == here[1] and stop.cycle > here[0] + 500
+
+
 #: Stores to $D020 with I/O mapped, then with RAM there ($01 = $34), then I/O again.
 BANKED = {
     0x1000: ["LDA #$05", "STA $D020", "LDA #$34", "STA $01", "LDA #$09", "STA $D020"],
@@ -283,9 +389,13 @@ def test_a_machine_with_drives_attached_runs_forward_only():
     s = Session(m, interval=40)
     s.break_at(LEAF_RTS)
     assert s.cont(limit=10**6).reason == "break" and s.step(3).reason == "step"
-    for refused in (s.back, lambda: s.seek(0), lambda: s.who(0x401), lambda: s.watch(0x401)):
+    for refused in (s.back, lambda: s.seek(0), lambda: s.who(0x401)):
         with pytest.raises(SessionError, match="refuses clone.*drives attached"):
             refused()
+    s.delete()
+    s.watch(0x401, cond="value == 8")
+    stop = s.cont(limit=10**6)
+    assert (stop.reason, stop.pc, s.peek(0x401)) == ("watch", LEAF_RTS, 8)
 
 
 def test_bank_views():
