@@ -167,8 +167,22 @@ the run or the session; without `--run`, `dis`, `xref` and `info` refuse both op
 
 What each drive's CPU ran over the run, code a program uploads with `M-W` and runs with `M-E`
 included, is in `run.observe(...).drives[UNIT]` (awhbitahl `Facts.drives`, in the drive's own
-address space). The listing does not have a drive's space yet: awhbitahl gives what the drive
-ran, not the drive's memory to list it from ([gaps.md](gaps.md), P6b).
+address space). With `--run`, `dis`, `xref` and `info` list each drive that ran code outside
+its DOS ROM in its own address space, under `; ==== driveUNIT (MODEL) ====` after the C64's
+listing (or its stages): the drive's RAM at the run's end (awhbitahl `RunState.drives`) from
+`$0000` with what the drive ran as the oracle, its I/O registers and job queue named. With
+`--stages` it is listed once, from the end of the run. A `.sid`'s drives are listed from each
+song's end, as `driveUNIT.songN` when several songs run. `--roms` adds the DOS ROM code the drive
+ran as `driveUNIT.rom`. A drive that ran only its DOS is not listed.
+
+```
+jennings-handler dis loader.d64 500-506 --run
+; ==== c64 (c64) ====
+; ==== drive8 (1541) ====
+0500  A9 5A            LDA #$5A
+0502  8D 10 05         STA D0510
+0505  60               RTS  ; -> $EBFF
+```
 
 ## Queries over the run
 

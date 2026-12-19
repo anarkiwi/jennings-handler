@@ -18,13 +18,10 @@ tests build them with jennings' ACME (`tests/c64prot.py`), each after the BASIC 
 ## Expected failures
 
 An assertion a gap still blocks is marked
-`pytest.mark.xfail(strict=True, raises=AssertionError, reason="P<n>: ...")`, with the gap id from
-[gaps.md](gaps.md). When the library release that closes the gap is adopted, the test passes,
-strict mode fails the run, and the mark is removed in the same change.
-
-| Gap | Blocked assertion |
-|---|---|
-| P6 | `drive_mw`'s uploaded code is listed in drive 8's address space at `$0500` (its run in `Facts.drives` already passes) |
+`pytest.mark.xfail(strict=True, raises=AssertionError, reason="P<n>: ...")` (`gap` in the test
+module), with the gap id from [gaps.md](gaps.md). When the library release that closes the gap
+is adopted, the test passes, strict mode fails the run, and the mark is removed in the same
+change. No assertion is expected to fail now.
 
 ## Requirements
 

@@ -22,7 +22,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D8 | Data typing: text, sprites, charsets, bitmaps, word and lo/hi tables | darc-cyty, dejennings | open (see P19) |
 | D9 | Navigable output: HTML with linked labels and xrefs, CFG and call-graph `dot` | dejennings | open |
 | D10 | Identification of packers, crunchers and players | app, pysidtracker | open (see P15) |
-| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | library (dejennings 0.2.0 `--space`, see P9) |
+| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | done for drive code (dejennings 0.2.0 `--space`, a run's drives listed, see P9); REU and cartridge banks open |
 | D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | done for ROM code (see P3); the rest open |
 
 ## Debugger
@@ -49,10 +49,10 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | done (dejennings 0.2.0, `--roms`) |
 | P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), vagrant-moses (a native origin recorder), then awhbitahl (`Facts.copies`) | done (awhbitahl 0.8.4 `Facts.copies` over vagrant-moses 0.42.0's copy provenance recorder, as dejennings `Copy`s through `FrontEnd.copies`: `--run` lists a copied block at its run address, `loaded at $XXXX`, in the end state and every stage) |
 | P5 | Interrupt entries from entry events, not final vector values | awhbitahl, app | done for `--run` and `--stages` (awhbitahl 0.8.0 `Facts.entries` from the entry events, `irq` or `nmi`, as dejennings 0.3.5 `Oracle.entry_kinds`: `IRQ_XXXX`/`NMI_XXXX` in every stage and the end state) |
-| P6 | Disk I/O on the machine: KERNAL serial to a drive, `M-W`/`M-E` uploads captured as drive memory | vagrant-moses, awhbitahl, app | done for the run (P6a: awhbitahl 0.8.3 `drives=` on `freerun`'s runs, vagrant-moses `Machine.attach_drive` for `debug`: a program from a disk image runs with that disk in drive 8, `--drive` and `--no-drive` on `--run`, `--stages`, `where`, `who-writes` and `debug`); uploaded drive code captured as drive facts (P6b: awhbitahl 0.8.4 `Facts.drives`, `M-W`/`M-E` code in `drives[8]`); listing it waits on P9 |
-| P7 | 1541/1571/1581 emulation | vagrant-moses | library (1541/1571, 0.36); branch (1581) |
+| P6 | Disk I/O on the machine: KERNAL serial to a drive, `M-W`/`M-E` uploads captured as drive memory | vagrant-moses, awhbitahl, app | done (P6a: awhbitahl 0.8.3 `drives=` on `freerun`'s runs, vagrant-moses `Machine.attach_drive` for `debug`: a program from a disk image runs with that disk in drive 8, `--drive` and `--no-drive` on `--run`, `--stages`, `where`, `who-writes` and `debug`; P6b: awhbitahl 0.8.4 `Facts.drives`, `M-W`/`M-E` code in `drives[8]`; awhbitahl 0.8.5 `RunState.drives`: `--run` lists the uploaded code in the drive's address space, see P9) |
+| P7 | 1541/1571/1581 emulation | vagrant-moses | done (vagrant-moses 0.42.0 runs all three on the serial bus; `--drive UNIT:1581`) |
 | P8 | Track-level media: G64, NIB/NBZ, P64, GCR decode, track statistics; a track map in `info` | vagrant-moses, app | branch (vagrant-moses `images`) |
-| P9 | Drive address space in listings | dejennings | library (dejennings 0.2.0 `--space`, `FrontEnd.spaces`); a drive's space from a run waits on awhbitahl giving the drive's RAM ([hooks](design.md#library-hooks-wanted)) |
+| P9 | Drive address space in listings | dejennings, awhbitahl | done (dejennings 0.2.0 `--space`, `FrontEnd.spaces`; awhbitahl 0.8.5 `RunState.drives`: `--run` lists each drive that ran code outside its DOS ROM as `driveUNIT`, its RAM at the run's end with its `Facts.drives` as the oracle) |
 | P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | open |
 | P11 | VSF chip state on resume | vagrant-moses, awhbitahl | done (awhbitahl 0.8.0 `chips=` on `freerun.resume`, `states`, `stages` and `who_writes`; vagrant-moses `vsf.machine` for `debug`): an x64sc snapshot resumes its CIAs, VIC-II, SIDs and REU, PAL or NTSC |
 | P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | done (awhbitahl 0.8.2 `inputs=` on `freerun`'s runs, vagrant-moses `inputs` and `Machine.schedule_inputs`: `--keys`, `--joy` and `--restore` on `--run`, `--stages`, `where`, `who-writes` and `debug`) |

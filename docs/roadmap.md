@@ -19,11 +19,9 @@ marked expected to fail, naming the gap.
 
 ## With vagrant-moses track media
 
-- **Disks (P6b, P7, P8):** done: a run from a disk image has that disk in drive 8, more drives
-  by `--drive` (P6a, awhbitahl 0.8.3 `drives=`), and what each drive ran, uploaded `M-W`/`M-E`
-  code included, in awhbitahl `Facts.drives` (P6b). Next: that code listed in the drive's own
-  space through `FrontEnd.spaces` (P9), once awhbitahl gives each drive's RAM; a track map in
-  `info`.
+- **Track map (P8):** a track map in `info` from vagrant-moses track statistics. Disks are
+  done: a disk image's own drive 8, `--drive` for 1541, 1571 and 1581 units (P6a, P7), what
+  each drive ran (P6b), and uploaded drive code listed in the drive's space (P6, P9).
 
 ## Later
 

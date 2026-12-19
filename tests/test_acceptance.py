@@ -269,13 +269,31 @@ def test_drive_mw_code_runs_in_drive_8(progs):
     assert facts.writes[0xC100] == [0xAA]
 
 
+def drive_rows(text, sym):
+    """The rows of the uploaded drive code and its marker in ``text``'s drive 8 listing."""
+    got = sections(text)
+    code = sym["dcode"]
+    store = code + sym["dstore"] - sym["dbody"]
+    return [row(got["drive8"], a) for a in (code, store, code + sym["dlen"] - 1, sym["dmark"])]
+
+
 @needs_drive_roms
-@gap("P6", "awhbitahl gives no drive RAM to list a drive's address space from")
-def test_drive_mw_code_listed_in_the_drive_space(progs):
+@pytest.mark.parametrize("more", [(), ("--stages",)], ids=["end", "stages"])
+def test_drive_mw_code_listed_in_the_drive_space(progs, more):
     sym = c64prot.drive_mw()[1]
-    got = sections(listing(progs["mw_disk"]))
-    want = "LDA #$%02X" % sym["dmval"]
-    assert any(insn(text, sym["dcode"]) == want for text in got.values())
+    lda, sta, rts, mark = drive_rows(listing(progs["mw_disk"], *more), sym)
+    assert lda.startswith("0500  A9 5A ") and lda.endswith("LDA #$5A")
+    assert sta.startswith("0502  8D 10 05 ") and sta.endswith("STA D0510")
+    assert rts.startswith("0505  60 ") and "RTS" in rts
+    assert mark.startswith("0510  5A ") and "D0510:" in mark
+
+
+@needs_drive_roms
+def test_drive_that_ran_only_its_dos_lists_no_extra_space(progs):
+    img = jh.load(progs["t2_disk"])
+    assert run.observe(img, FRAMES, drives=drives.chosen(img)).drives[8].starts
+    got = listing(progs["t2_disk"])
+    assert "; ==== " not in got and row(got, 0x080D)
 
 
 def test_t3_run_executes_copied_under_io_and_decrypted_code(progs):

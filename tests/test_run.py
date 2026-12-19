@@ -1,9 +1,12 @@
 from types import SimpleNamespace
 
 import dejennings
+import numpy as np
 import pytest
 from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
+from awhbitahl.peripherals import DriveState
+from awhbitahl.trace import Facts
 from conftest import (
     BASIC,
     SYS,
@@ -345,3 +348,67 @@ def test_copies_are_one_per_run_and_source_whatever_the_bank():
         dejennings.Copy(0x086F, 0xD000, 6),
     ]
     assert not run.copies(SimpleNamespace(copies=[]))
+
+
+def drive_state(size, at=0x0500, code=b"\xa9\x5a\x60"):
+    """A ``DriveState`` of ``size`` bytes of RAM holding ``code`` at ``at``."""
+    ram = np.zeros(size, np.uint8)
+    ram[at : at + len(code)] = np.frombuffer(code, np.uint8)
+    return DriveState(ram, at, 0, 0, 0, 0xFF, 0x20)
+
+
+def drive_facts(*starts):
+    return Facts(starts=list(starts), drives={})
+
+
+ON = [(8, "1541", None), (9, "1581", None), (10, "1571", None)]
+
+
+def test_a_drive_that_ran_code_outside_its_dos_rom_is_its_own_space():
+    facts = Facts(
+        drives={
+            8: drive_facts(0xEBFF, 0x0500, 0x0502),
+            9: drive_facts(0x1F00),
+            10: drive_facts(0x8000, 0xFFFE),
+        }
+    )
+    end = SimpleNamespace(
+        drives={8: drive_state(0x800), 9: drive_state(0x2000, 0x1F00), 10: drive_state(0x800)}
+    )
+    got = run.drive_spaces(facts, end, ON)
+    assert list(got) == ["drive8", "drive9"]
+    img, oracle = got["drive8"]
+    assert img.space == "1541" and img.merged() == [(0, 0x800)]
+    assert img.mem[0x0500:0x0503].tobytes() == b"\xa9\x5a\x60" and not img.mem[0x800:].any()
+    assert oracle.executed == {0xEBFF, 0x0500, 0x0502}
+    img, oracle = got["drive9"]
+    assert img.space == "1581" and img.merged() == [(0, 0x2000)] and img.mem[0x1F00] == 0xA9
+    assert oracle.executed == {0x1F00}
+
+
+def test_drive_spaces_need_an_end_state_and_the_drive_on_the_bus():
+    facts = Facts(drives={8: drive_facts(0x0500)})
+    end = SimpleNamespace(drives={8: drive_state(0x800)})
+    assert not run.drive_spaces(facts, None, ON)
+    assert not run.drive_spaces(facts, end, [(9, "1541", None)])
+    assert not run.drive_spaces(Facts(), end, ON)
+
+
+def test_a_sids_drive_spaces_are_per_song_when_there_are_several():
+    facts = Facts(drives={8: drive_facts(0x0500)})
+    ends = {2: SimpleNamespace(drives={8: drive_state(0x800)})}
+    assert list(run.drive_spaces(facts, ends, ON)) == ["drive8"]
+    ends[1] = SimpleNamespace(drives={8: drive_state(0x800, code=b"\x60")})
+    got = run.drive_spaces(facts, ends, ON)
+    assert list(got) == ["drive8.song1", "drive8.song2"]
+    assert got["drive8.song1"][0].mem[0x0500] == 0x60 and got["drive8.song2"][0].mem[0x0500] == 0xA9
+
+
+@needs_roms
+def test_the_observing_pass_gives_its_end_state():
+    facts, end = run.observe(smc(), 1, end=True)
+    assert set(facts.starts) == set(run.observe(smc(), 1).starts)
+    assert end.ram[0x1008] == 0xE8 and end.drives == {}
+    img = jh.sid_image(sid(songs=2))
+    facts, ends = run.observe(img, 9, end=True)
+    assert sorted(ends) == [1, 2] and PLAY_STARTS <= set(facts.starts)
