@@ -39,11 +39,18 @@ with a play address, play is also certified from every song's start state (awhbi
 `provenance.starts`): for every call (`facts.certify`), or, for a song whose play-call count
 `run.extents(..., calls={song: N})` is given, for its first `N` calls (awhbitahl length mode,
 `runfacts.certify(..., calls=N)`), the songs of each kind joined (`facts.joined`). The scope
-held per song goes to stderr; the CLI gives no counts. darc-cyty's layout of the certified
+held per song goes to stderr. darc-cyty's layout of the certified
 facts gives its presentation extents (`Layout.extents`) to dejennings, so the tables play reads are listed as
 data rows with their strides and split word tables. When play can't be certified, the reason
 goes to stderr and the listing has no extents. `--run` gives the facts itself, so it can't be
 combined with `--facts`.
+
+`--songlengths FILE` (with `--run` on a `.sid`, and the `[sid]` extra) gives each wanted song
+the play-call count of its documented length in the HVSC `Songlengths.md5` at FILE
+(pysidtracker `songlength.song_calls`: the seconds listed under the file's MD5 times the play
+rate of its playroutine cadence, rounded up), so its extents are certified for those calls.
+A song the file does not list is certified forever, as is every song without the option.
+`run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
 
 ## Coverage listings
 

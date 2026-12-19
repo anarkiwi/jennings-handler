@@ -2,6 +2,7 @@
 ``media`` and dejennings read, built from their format descriptions."""
 
 import gzip
+import hashlib
 import io
 import zipfile
 
@@ -43,6 +44,15 @@ def sid(**kw):
     args = {"load": PLAYER_LOAD, "init": 0x1000, "play": 0x1003, "image": PLAYER, "name": "T"}
     args.update(kw)
     return write_psid(**args)
+
+
+def songlengths(*entries):
+    """An HVSC ``Songlengths.md5`` listing each ``(sid bytes, [m:ss.mmm per song])`` under the
+    lower-case hex MD5 of the whole file."""
+    lines = ["[Database]"]
+    for k, (data, times) in enumerate(entries):
+        lines += ["; /T%d.sid" % k, "%s=%s" % (hashlib.md5(data).hexdigest(), " ".join(times))]
+    return ("\n".join(lines) + "\n").encode("latin-1")
 
 
 def d64(files):

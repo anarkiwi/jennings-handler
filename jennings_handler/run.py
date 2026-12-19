@@ -16,7 +16,16 @@ from vagrant_moses.roms import RomFetchError
 
 from jennings_handler.listing import facts_oracle
 
-__all__ = ["RunError", "entry", "extents", "observe", "oracle", "scope", "songs"]
+__all__ = [
+    "RunError",
+    "documented_calls",
+    "entry",
+    "extents",
+    "observe",
+    "oracle",
+    "scope",
+    "songs",
+]
 
 #: The volatile ranges the runs and proofs take: the C64's I/O window.
 VOLATILE = tuple(tuple(v) for v in memmap.VOLATILE)
@@ -93,6 +102,30 @@ def scope(counts):
     return ", ".join(
         "song %d %s" % (song, "forever" if n is None else "for %d calls" % n) for song, n in counts
     )
+
+
+def documented_calls(img, path, want=()):
+    """``{song: play calls}`` of each wanted song (:func:`songs`) of the ``.sid`` ``img`` in
+    its documented length in the HVSC ``Songlengths.md5`` at ``path`` (pysidtracker
+    ``songlength.song_calls``, the ``sid`` extra), None for a song it does not list.
+
+    Raises:
+      RunError: the ``sid`` extra is not installed, or ``path`` cannot be read.
+    """
+    try:
+        from pysidtracker.songlength import (  # pylint: disable=import-outside-toplevel
+            read_songlengths,
+            song_calls,
+        )
+    except ImportError as e:
+        raise RunError(
+            "--songlengths needs pysidtracker: pip install 'jennings-handler[sid]'"
+        ) from e
+    try:
+        lengths = read_songlengths(path)
+    except OSError as e:
+        raise RunError("--songlengths: %s" % e) from e
+    return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
 
 
 def extents(img, want=(), calls=None):

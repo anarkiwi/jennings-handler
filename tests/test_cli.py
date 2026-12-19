@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import BASIC, SLOTS, SYS, TABLE, d64, prg, sid
+from conftest import BASIC, SLOTS, SYS, TABLE, d64, prg, sid, songlengths
 
 from jennings_handler.cli import main
 
@@ -92,3 +92,70 @@ def test_info_and_dis_show_slots(capsys, write):
     code, out, _ = run_main(capsys, "dis", path, "--source", "--check")
     assert code == 0
     assert "SLOT_1006\n        jmp L100D\n" in out and "L100D\n        nop\n" in out
+
+
+def table_rows(out, n):
+    """Whether each of the table's first ``n`` bytes is a data row of its own in ``out``."""
+    lines = out.splitlines()
+    rows = ["%04X  %02X  " % (a, a - TABLE + 0x10) for a in range(TABLE, TABLE + n)]
+    return all(any(line.startswith(r) for line in lines) for r in rows)
+
+
+def test_songlengths_certify_a_listed_song_for_its_documented_calls(capsys, write):
+    data = sid(songs=2)
+    path = write("t.sid", data)
+    lengths = write("Songlengths.md5", songlengths((data, ["0:00.100"])))
+    run = "dis", path, "--run", "--frames", "9", "--song", "1"
+    code, forever, err = run_main(capsys, *run)
+    assert code == 0 and "play certified song 1 forever" in err
+    assert table_rows(forever, 8)
+    code, listed, err = run_main(capsys, *run, "--songlengths", lengths)
+    assert code == 0 and "play certified song 1 for 6 calls" in err
+    assert table_rows(listed, 6) and not table_rows(listed, 7)
+
+
+def test_songlengths_leave_unlisted_songs_forever(capsys, write):
+    data = sid(songs=2)
+    path = write("t.sid", data)
+    lengths = write("Songlengths.md5", songlengths((data, ["0:00.100"])))
+    code, out, err = run_main(
+        capsys, "dis", path, "--run", "--frames", "9", "--songlengths", lengths
+    )
+    assert code == 0 and "play certified song 1 for 6 calls, song 2 forever" in err
+    assert table_rows(out, 8)
+    other = write("Other.md5", songlengths((sid(songs=2, name="Other"), ["0:00.100"])))
+    code, _, err = run_main(capsys, "dis", path, "--run", "--frames", "9", "--songlengths", other)
+    assert code == 0 and "play certified song 1 forever, song 2 forever" in err
+
+
+def test_songlengths_errors(capsys, write, monkeypatch):
+    path = write("t.sid", sid())
+    lengths = write("Songlengths.md5", songlengths((sid(), ["0:01"])))
+    code, _, err = run_main(capsys, "dis", path, "--songlengths", lengths)
+    assert code == 1 and "--songlengths needs --run" in err
+    missing = path + ".md5"
+    code, _, err = run_main(capsys, "dis", path, "--run", "--songlengths", missing)
+    assert code == 1 and "--songlengths:" in err and missing in err
+    monkeypatch.setitem(sys.modules, "pysidtracker.songlength", None)
+    code, _, err = run_main(capsys, "dis", path, "--run", "--songlengths", lengths)
+    assert code == 1 and "jennings-handler[sid]" in err
+
+
+def test_songlengths_pass_over_a_program_that_is_not_a_sid(capsys, write):
+    path = write("r.bin", bytes([0xEE, 0x20, 0xD0, 0x60]))
+    lengths = write("Songlengths.md5", songlengths((sid(), ["0:01"])))
+    code, out, _ = run_main(
+        capsys,
+        "xref",
+        path,
+        "--base",
+        "1000",
+        "--entry",
+        "1000",
+        "--run",
+        "--frames",
+        "1",
+        "--songlengths",
+        lengths,
+    )
+    assert code == 0 and "D020  1000  rmw" in out

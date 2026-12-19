@@ -53,17 +53,29 @@ class Front(FrontEnd):
             metavar="N",
             help="with --run: the songs to run, from 1 (default every song)",
         )
+        group.add_argument(
+            "--songlengths",
+            metavar="FILE",
+            help="with --run on a .sid: certify each song's extents for its documented length "
+            "in this HVSC Songlengths.md5 (needs the sid extra); an unlisted song, and every "
+            "song without this option, is certified forever",
+        )
 
     def load(self, args, loader, path, base, kind):
         return load(path, base, kind, args.file)
 
     def facts(self, args, img):
         if not args.run:
+            if args.songlengths:
+                raise run.RunError("--songlengths needs --run")
             return None, []
         if args.frames < 1:
             raise run.RunError("--frames must be at least 1")
+        calls = None
+        if args.songlengths and img.kind in ("psid", "rsid"):
+            calls = run.documented_calls(img, args.songlengths, args.song)
         observed = run.observe(img, args.frames, args.song, sys.stderr.isatty())
-        return run.oracle(observed), run.extents(img, args.song)
+        return run.oracle(observed), run.extents(img, args.song, calls)
 
 
 DEBUG = "debug", "a debugger session: step, break, watch, reverse, who wrote, profile"

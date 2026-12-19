@@ -2,7 +2,7 @@ import dejennings
 import pytest
 from awhbitahl import facts as certified
 from awhbitahl import provenance
-from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, vsf
+from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, songlengths, vsf
 from darc_cyty import extents as layout
 from vagrant_moses import roms
 from vagrant_moses.regnames import lookup
@@ -133,3 +133,13 @@ def test_mixed_extents_are_those_of_the_joined_songs(capsys):
     assert [dejennings.Extent(**e) for e in want] == got
     assert spans(got) == [(TABLE, TABLE_END, 1, "bytes")]
     assert "song 1 for 3 calls, song 2 forever" in capsys.readouterr().err
+
+
+def test_documented_calls_are_each_wanted_songs_listed_length(write):
+    data = sid(songs=3)
+    img = jh.sid_image(data)
+    lengths = write("Songlengths.md5", songlengths((data, ["0:00.100", "0:01.000"])))
+    assert run.documented_calls(img, lengths) == {1: 6, 2: 51, 3: None}
+    assert run.documented_calls(img, lengths, [2]) == {2: 51}
+    unlisted = write("Other.md5", songlengths((sid(songs=3, name="Other"), ["0:01"])))
+    assert run.documented_calls(img, unlisted) == {1: None, 2: None, 3: None}
