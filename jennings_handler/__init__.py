@@ -5,4 +5,4 @@ darc-cyty."""
 from .load import load, load_bytes, members, sid_image
 
 __all__ = ["load", "load_bytes", "members", "sid_image"]
-__version__ = "0.7.1"
+__version__ = "0.8.0"

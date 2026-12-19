@@ -1,0 +1,17 @@
+key     = $c000
+fire    = $c001
+restore = $c002
+        lda #<nmi
+        sta $0318
+        lda #>nmi
+        sta $0319
+loop    jsr $ffe4
+        beq nokey
+        sta key
+nokey   lda $dc00
+        and #$10
+        bne loop
+        sta fire
+        jmp loop
+nmi     inc restore
+        rti

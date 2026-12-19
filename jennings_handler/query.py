@@ -9,7 +9,7 @@ import sys
 
 import dejennings
 
-from . import run
+from . import inputs, run
 from .debug import CommandError, image_options
 from .debug import _addr as addr
 from .load import load
@@ -118,6 +118,7 @@ def _common(ap):
         metavar="N",
         help="frames the run takes from the entry (default %(default)s)",
     )
+    inputs.options(ap)
 
 
 def _where_parser(prog):
@@ -172,7 +173,8 @@ def _where(args):
     value = parse_value(args.value, args.text)
     if args.max < 1:
         raise CommandError("--max must be at least 1")
-    got = run.where(_image(args), args.frames, value, args.at or ("cycle=0", "end"), _tty())
+    at = args.at or ("cycle=0", "end")
+    got = run.where(_image(args), args.frames, value, at, _tty(), args.inputs)
     return where_lines(got, args.max)
 
 
@@ -180,7 +182,9 @@ def _writes(args):
     lo, hi = parse_range(args.range)
     if args.limit is not None and args.limit < 1:
         raise CommandError("--limit must be at least 1")
-    got = run.who_writes(_image(args), args.frames, lo, hi, args.at, args.limit, _tty())
+    got = run.who_writes(
+        _image(args), args.frames, lo, hi, args.at, args.limit, _tty(), args.inputs
+    )
     if got is None:
         return ["%s not reached" % args.at]
     return writes_lines(got, lo, hi, args.log)

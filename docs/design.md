@@ -12,6 +12,8 @@ of its own. Each capability it presents belongs to a library:
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
 | Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` on vagrant-moses' machine and ROMs |
 | Interrupt entries named `irq`/`nmi`, their beams | awhbitahl `Facts.entries` (from the run's entry events) as dejennings `Oracle.entry_kinds` (`sections.Stage.of` and `end_facts` for a program, `listing.facts_oracle` for a `.sid`) and `Image.entry` (for `--linear`); `Facts.entry_beams` as `cli.FrontEnd.notes` on the handler's row and `info` entry line |
+| The beam of each I/O access | awhbitahl `Facts.io_beams` as `cli.FrontEnd.notes` on the accessing instruction's row |
+| Keys, joysticks and RESTORE (`--keys`, `--joy`, `--restore`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes`; `debug`: vagrant-moses `Machine.schedule_inputs` |
 | A snapshot's chip state on resume | awhbitahl `freerun.resume`, `states`, `stages`, `who_writes` with `chips=` (the snapshot's bytes, checked by vagrant-moses `vsf.chips`); `debug`: vagrant-moses `vsf.machine` |
 | Value search at cuts (`where`) | awhbitahl `freerun.cut`, `freerun.states(at=...)`, `freerun.where` |
 | Who wrote a range up to a cut (`who-writes`) | awhbitahl `freerun.who_writes` (`WhoWrites`: `last`, `log`, `dropped`) |
@@ -41,7 +43,10 @@ takes the run's end state as the image's memory and reports it on
 stderr; with `--stages` it gives dejennings the run's stages instead of the oracle. The run's
 interrupt entries are named by their kind in the oracle and each stage's oracle, and as entries
 of the image for `--linear`, which takes no oracle; their beams are `Front.notes`, a comment on
-the handler's row and its `info` entry line. `where` and `who-writes` are the app's own
+the handler's row and its `info` entry line, with the beams of each I/O access on the
+accessing instruction's row. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
+one list of input events in frames, placed in cycles by the image's clock for each run and for
+the `debug` session. `where` and `who-writes` are the app's own
 commands, dispatched before dejennings' parser as `debug` is: dejennings' `FrontEnd` adds options to its commands but no commands.
 
 ## Library hooks wanted
@@ -49,5 +54,3 @@ commands, dispatched before dejennings' parser as `debug` is: dejennings' `Front
 | Library | Hook | Why |
 |---|---|---|
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
-| awhbitahl | an input schedule on `freerun.run`, `resume`, `states`, `stages` and `who_writes` (vagrant-moses `Machine.schedule_inputs` events, kept across the clones and forks a run makes) | `--keys` and `--joy` scripts (P12) |
-| awhbitahl | the beam of each I/O access in `freerun`'s facts (`{(pc, store): [[addr, line, line cycle], ...]}` or per register) | the raster position of I/O accesses (P16) |

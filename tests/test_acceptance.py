@@ -13,7 +13,7 @@ from conftest import d64
 from vagrant_moses import roms
 
 import jennings_handler as jh
-from jennings_handler import run
+from jennings_handler import inputs, run
 from jennings_handler.cli import main
 
 pytestmark = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
@@ -23,6 +23,8 @@ needs_exomizer = pytest.mark.skipif(
 #: Frames the exomizer SFX needs to decrunch, RUN its BASIC line and reach the payload's IRQ.
 EXO_FRAMES = 100
 FRAMES = 20
+#: Frames the inputs program runs, and the frame its inputs arrive at.
+INPUT_FRAMES, AT = 30, 5
 ROM_RANGES = ((0xA000, 0xBFFF), (0xE000, 0xFFFF))
 
 
@@ -40,6 +42,7 @@ def fixture_progs(tmp_path_factory):
         "t3_tricks": c64prot.t3_tricks()[0],
         "t4_raster": c64prot.t4_raster()[0],
         "jam": c64prot.assemble("jam.a")[0],
+        "inputs": c64prot.assemble("inputs.a")[0],
     }
     built["t2_disk"] = d64([("T2", built["t2_iec"])])
     if c64prot.exomizer():
@@ -308,3 +311,93 @@ def test_jam_ends_the_run_at_the_jam(progs):
 def test_jam_is_reported_with_its_pc(progs):
     _, err = info(progs["jam"], "--run", "--frames", str(FRAMES))
     assert "jam" in err.lower() and "$0812" in err
+
+
+def marked(out):
+    """The bytes a ``who-writes`` of the markers shows written."""
+    return {line.split()[0] for line in out.splitlines() if " by $" in line}
+
+
+@pytest.mark.parametrize(
+    "opts, want",
+    [
+        ((), set()),
+        (("--keys", "%d:A" % AT), {"$C000"}),
+        (("--joy", "%d:2:fire" % AT), {"$C001"}),
+        (("--joy", "%d:2:fire" % AT, "--joy", "%d:2:" % AT), set()),
+        (("--restore", str(AT)), {"$C002"}),
+    ],
+    ids=["none", "keys", "joy", "joy-released", "restore"],
+)
+def test_inputs_reach_the_program_only_when_given(progs, opts, want):
+    code, out, err = cli(
+        "who-writes", progs["inputs"], "C000-C002", "--frames", str(INPUT_FRAMES), *opts
+    )
+    assert code == 0, err
+    assert marked(out) == want
+
+
+def test_keys_are_typed_through_getin_in_order_and_found_by_where(progs):
+    facts = run.observe(jh.load(progs["inputs"]), INPUT_FRAMES, inputs=inputs.keys("5:AB\\r"))
+    assert facts.writes[0xC000] == sorted(b"AB\r")
+    assert 0xC000 not in observed(progs["inputs"], INPUT_FRAMES).writes
+    code, out, _ = cli(
+        "where", progs["inputs"], "42", "--keys", "%d:AB" % AT, "--frames", str(INPUT_FRAMES)
+    )
+    assert code == 0 and "$C000" in out.splitlines()[1] and "$C000" not in out.splitlines()[0]
+
+
+@pytest.mark.parametrize("opts", [(), ("--stages",)], ids=["run", "stages"])
+def test_restore_runs_the_nmi_handler_in_the_listing(progs, opts):
+    nmi = c64prot.assemble("inputs.a")[1]["nmi"]
+    with_restore = listing(progs["inputs"], "--restore", str(AT), *opts, frames=INPUT_FRAMES)
+    assert "INC $C002" in row(with_restore, nmi)
+    facts = observed(progs["inputs"], INPUT_FRAMES)
+    assert nmi not in facts.starts
+
+
+def test_debug_schedules_the_inputs_from_the_sessions_start(progs):
+    argv = ["debug", progs["inputs"], "--frames", str(INPUT_FRAMES), "--do", "watch c001; run"]
+    code, out, err = cli(*argv, "--joy", "%d:2:fire" % AT)
+    assert code == 0, err
+    assert "watch $C001 = $00 (was $FF) by $" in out
+    code, out, err = cli(*argv)
+    assert code == 0 and "watch $C001" not in out.split("> run")[1] and "limit" in out
+
+
+@pytest.mark.parametrize(
+    "argv, why",
+    [
+        (("dis", "{}", "--keys", "5:A"), "--keys, --joy or --restore needs --run"),
+        (("dis", "{}", "--run", "--joy", "5:3:fire"), "argument --joy: joystick port must be"),
+        (("where", "{}", "41", "--keys", "5"), "argument --keys: not FRAME:TEXT"),
+        (("debug", "{}", "--restore", "soon"), "argument --restore: not a frame"),
+    ],
+)
+def test_malformed_inputs_are_clean_errors(progs, argv, why):
+    argv = [a.format(progs["inputs"]) for a in argv]
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(argv)
+        except SystemExit as e:
+            code = e.code
+    assert code and why in err.getvalue() and "Traceback" not in err.getvalue()
+
+
+def test_t5_io_accesses_note_their_beams_on_the_rows(progs):
+    sym = c64prot.t4_raster()[1]
+    got = listing(progs["t4_raster"])
+    inc, asl = sym["irq1"] + 13, sym["irq1"] + 16
+    assert "INC VIC_RASTER" in row(got, inc) and "ASL VIC_VICIRQ" in row(got, asl)
+    assert "; read $D012 at line 48 cycle " in row(got, inc)
+    assert "; write $D012 at line 48 cycle " in row(got, inc)
+    assert "; read $D019 at line 48 cycle " in row(got, asl)
+    assert "write $D019 at line 48 cycle " in row(got, asl)
+    assert "IRQ_%04X:PHA  ; line 48 cycle " % sym["irq1"] in row(got, sym["irq1"])
+
+
+def test_inputs_the_library_refuses_are_run_errors(progs):
+    img = jh.load(progs["inputs"])
+    with pytest.raises(run.RunError, match="--run: "):
+        run.observe(img, INPUT_FRAMES, inputs=[(-1, "restore", True)])

@@ -9,6 +9,7 @@ import sys
 import dejennings
 from vagrant_moses import smc
 
+from . import inputs
 from .expr import ExprError
 from .load import load
 from .session import KINDS, VIEWS, Session, SessionError, known_old, names
@@ -418,6 +419,7 @@ def parser(prog):
         "--do", action="append", default=[], metavar="CMDS", help="commands, ';'-separated"
     )
     ap.add_argument("--script", metavar="FILE", help="a file of commands")
+    inputs.options(ap)
     return ap
 
 
@@ -433,6 +435,7 @@ def open_session(args):
         song=args.song,
         interval=args.interval,
         progress=sys.stderr.isatty(),
+        inputs=args.inputs,
     )
 
 

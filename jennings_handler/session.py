@@ -19,6 +19,7 @@ from vagrant_moses.machine import Machine
 from vagrant_moses.program import R, Program, peekable
 from vagrant_moses.roms import RomFetchError
 
+from . import inputs as timed
 from . import run
 from .expr import Expr
 
@@ -125,16 +126,23 @@ class Session:
     """A machine under debug. ``roms`` (``{base: bytes}``) answers the ROM view; checkpoints
     (jennings ``Checkpoints``) are taken every ``interval`` cycles (default a frame), ``keep``
     of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with the SMC
-    recorder armed) runs forward only: reverse execution and ``who`` raise."""
+    recorder armed) runs forward only: reverse execution and ``who`` raise. ``inputs`` are
+    input events timed in frames from the session's start (:mod:`jennings_handler.inputs`),
+    scheduled on the machine (``Machine.schedule_inputs``)."""
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
-    def __init__(self, machine, roms=None, interval=None, keep=KEEP, progress=False):
+    def __init__(self, machine, roms=None, interval=None, keep=KEEP, progress=False, inputs=()):
         self.roms = dict(roms or {})
         self.interval = interval or freerun.frame_cycles(machine.ntsc)
         self.keep, self.progress = keep, progress
         self.breaks, self.watches = {}, []
         self._live, self.cps, self.refused = machine, None, None
+        if inputs:
+            try:
+                machine.schedule_inputs(timed.cycles(inputs, machine.ntsc, machine.cycle))
+            except ValueError as e:
+                raise SessionError("inputs: %s" % e) from e
         try:
             self.cps = Checkpoints(
                 machine, self.interval, keep, progress or None, run=_boundary, pin_first=True

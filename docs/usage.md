@@ -45,10 +45,13 @@ entry is named `irq` or `nmi` from the run's entry events (awhbitahl `Facts.entr
 `Oracle.entry_kinds`), labelled `IRQ_XXXX` or `NMI_XXXX` in every listing and every stage. The
 handler's row (`dis`, `--source`) and its `info` entry line carry a comment with the raster line
 and line cycle of each beam position the CPU began entering it at (`Facts.entry_beams`; the
-first eight, then how many more); `info --json` has them under `notes`:
+first eight, then how many more). Each instruction that read or wrote a chip in
+`$D000-$DFFF` carries one comment per register and kind, with the beam positions of those
+accesses (`Facts.io_beams`, also the first eight). `info --json` has every note under `notes`:
 
 ```
 085E  48        IRQ_085E:PHA  ; line 48 cycle 7, line 48 cycle 8, line 302 cycle 45
+086E  0E 19 D0  ASL VIC_VICIRQ  ; read $D019 at line 48 cycle 39, ...; write $D019 at line 48 cycle 41, ...
 entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 and 11 more
 ```
  For a `.sid`
@@ -96,6 +99,28 @@ rate of its playroutine cadence, rounded up), so its extents are certified for t
 A song the file does not list is certified forever, as is every song without the option.
 `run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
 
+### Inputs to the run
+
+`--run`, `--stages`, `where`, `who-writes` and `debug` take inputs, each repeatable, timed in
+frames from the run's start (for a `.sid`, each song's start; for `debug`, the session's
+start), a frame as long as the image's clock makes it (awhbitahl `freerun.frame_cycles`):
+
+| Option | Input |
+|---|---|
+| `--keys FRAME:TEXT` | TEXT typed as PETSCII from FRAME, each key held 3 frames and 3 frames apart, SHIFT as a code needs it; `\r` or `{return}` is RETURN (vagrant-moses `inputs.petscii`, `key_events`) |
+| `--joy FRAME:PORT:DIRS` | joystick PORT (1 or 2) holds DIRS, a comma list of `up`, `down`, `left`, `right` and `fire`, from FRAME on; an empty list releases it |
+| `--restore FRAME` | RESTORE pressed at FRAME and released a frame later |
+
+```
+jennings-handler who-writes game.prg c000 --keys '50:RUN\r' --joy 200:2:up,fire --joy 210:2:
+jennings-handler debug game.prg --restore 100 --do "break fe43; run"
+```
+
+They are vagrant-moses input events (`inputs.normalise`) given to awhbitahl's runs
+(`inputs=`) and, in `debug`, scheduled on the machine (`Machine.schedule_inputs`). A malformed
+option, or an input the library refuses, is an error; without `--run`, `dis`, `xref` and `info`
+refuse them.
+
 ## Queries over the run
 
 `where` and `who-writes` run a program that is not a `.sid` as `--run` does (a snapshot with its
@@ -103,8 +128,8 @@ chip state too) and query the run at its cuts. A cut is `end` (the end of the ru
 CPU jammed), `unpacked` (the last stage's cut), `pc=ADDR` (the first execution of ADDR),
 `cycle=N` (the first instruction from cycle N of the run) or `stage=K` (stage K's cut, as
 `--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (awhbitahl
-`freerun.cut`). Both take `--file`, `--base`, `--kind`, `--entry ADDR` and `--frames N`
-(default 3000).
+`freerun.cut`). Both take `--file`, `--base`, `--kind`, `--entry ADDR`, `--frames N`
+(default 3000) and the run's inputs (*Inputs to the run*).
 
 `jennings-handler where IMAGE VALUE... [--text TEXT] [--at CUT]... [--max N]` searches RAM at
 each cut (default `cycle=0` and `end`; awhbitahl `freerun.states`, then `freerun.where`) for the
@@ -198,7 +223,8 @@ as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it
 booting), a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses
 vagrant-moses' ROM-less KERNAL stub instead (no boot). Options: `--file`, `--base`, `--kind`,
 `--entry ADDR`, `--frames N` (the most `run`, `next`, `finish` and `until` run; default 100),
-`--interval CYCLES` (between checkpoints; default a frame).
+`--interval CYCLES` (between checkpoints; default a frame), and the run's inputs from the
+session's start (*Inputs to the run*).
 
 Commands are separated by `;` or new lines; `#` starts a comment. Addresses are hex; counts are
 decimal, `Nf` is N frames. A script stops at its first error.

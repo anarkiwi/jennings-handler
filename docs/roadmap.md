@@ -20,8 +20,6 @@ marked expected to fail, naming the gap.
 ## With awhbitahl's run state
 
 - **Copy provenance (P4):** copied blocks linked to their load-image sources from the run.
-- **Inputs (P12):** `--keys` and `--joy` scripts, once `freerun` takes an input schedule.
-- **I/O beams (P16):** the raster position of each I/O access, once `freerun` reports it.
 
 ## With vagrant-moses track media
 
