@@ -11,10 +11,10 @@ of its own. Each capability it presents belongs to a library:
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
 | Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` on vagrant-moses' machine and ROMs |
-| Start states, certified facts | awhbitahl `provenance.starts`, `facts.certify`, `runfacts.certify(..., calls=N)`, `facts.joined` |
+| Start states, certified facts | awhbitahl `provenance.starts`; `facts.certify(..., values=True, calls=[N or None per state])`, one call over every song (awhbitahl 0.8.0's planned pipeline) |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
-| Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N)` |
+| Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |
 | Commands, descent, listing, source, round trip | dejennings `cli.main(loader=..., front=...)` |
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
 | Step into, over, out, run to | vagrant-moses `Machine.run(limit, boundary=True)`, `drop_hits`, native `breakpoint` on the return or target pc |

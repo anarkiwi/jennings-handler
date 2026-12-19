@@ -36,12 +36,12 @@ The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails wi
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
 each instruction read or stored, and interrupt entries) are dejennings' oracle. For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`): for every call (`facts.certify`), or, for a song whose play-call count
-`run.extents(..., calls={song: N})` is given, for its first `N` calls (awhbitahl length mode,
-`runfacts.certify(..., calls=N)`), the songs of each kind joined (`facts.joined`). The scope
-held per song goes to stderr. darc-cyty's layout of the certified
-facts gives its presentation extents (`Layout.extents`) to dejennings, so the tables play reads are listed as
-data rows with their strides and split word tables. When play can't be certified, the reason
+`provenance.starts`), all songs in one `facts.certify(..., calls=[...])` (awhbitahl 0.8.0's
+planned pipeline): a song certifies every call, or, where its play-call count
+`run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each
+song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
+of the certified facts gives its presentation extents (`Layout.extents`) to dejennings, so the
+tables play reads are listed as data rows with their strides and split word tables. When play can't be certified, the reason
 goes to stderr and the listing has no extents. `--run` gives the facts itself, so it can't be
 combined with `--facts`.
 

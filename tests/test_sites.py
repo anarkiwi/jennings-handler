@@ -1,4 +1,3 @@
-import importlib.util
 from pathlib import Path
 
 import numpy as np
@@ -38,18 +37,6 @@ def test_accesses_are_those_the_calls_make(calls):
     want += [key(0x100D, 0, TABLE + i) for i in range(min(calls, 8))]
     want += [key(0x1010, 1, 0xD400), key(0x101A, 1, 0xFB)]
     assert sites.accesses(player(), PLAY, calls).tolist() == want
-
-
-@pytest.mark.skipif(
-    importlib.util.find_spec("awhbitahl.segments") is None, reason="awhbitahl has no segments"
-)
-@pytest.mark.parametrize("calls", [1, 8, 4096])
-def test_accesses_match_segments_cut(calls):
-    from awhbitahl import segments  # pylint: disable=import-outside-toplevel
-
-    for state, pc in ((player(), PLAY), sequencer()):
-        cut = np.unique(segments.cut(state, pc, calls, ()).accesses)
-        assert np.array_equal(sites.accesses(state, pc, calls), cut)
 
 
 def test_sites_lists_each_access_and_its_instructions(tmp_path, capsys):

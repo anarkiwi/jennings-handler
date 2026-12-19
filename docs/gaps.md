@@ -44,22 +44,22 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| P1 | Run state out of `freerun`: memory, CPU and chips at cuts and at the end; a jammed CPU and its PC | awhbitahl | open PR (awhbitahl#20) |
-| P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | open PRs (awhbitahl#20, dejennings#5) |
+| P1 | Run state out of `freerun`: memory, CPU and chips at cuts and at the end; a jammed CPU and its PC | awhbitahl | open PR (awhbitahl#20, 0.8.0) |
+| P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | open PRs (awhbitahl#20 0.8.0, dejennings#5) |
 | P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | done (dejennings 0.2.0, `--roms`) |
 | P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), awhbitahl (copy provenance from a run) | done for presentation (`--copy`); provenance from a run open |
-| P5 | Interrupt entries from entry events, not final vector values | awhbitahl | open PR (awhbitahl#20) |
+| P5 | Interrupt entries from entry events, not final vector values | awhbitahl | open PR (awhbitahl#20, 0.8.0) |
 | P6 | Disk I/O on the machine: KERNAL serial to a drive, `M-W`/`M-E` uploads captured as drive memory | vagrant-moses | library (drives on the serial bus, vagrant-moses 0.36); upload capture open |
 | P7 | 1541/1571/1581 emulation | vagrant-moses | library (1541/1571, 0.36); branch (1581) |
 | P8 | Track-level media: G64, NIB/NBZ, P64, GCR decode, track statistics; a track map in `info` | vagrant-moses, app | branch (vagrant-moses `images`) |
 | P9 | Drive address space in listings | dejennings | library (dejennings 0.2.0 `--space`); drive facts wait on P6 |
 | P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | open |
-| P11 | VSF chip state on resume | vagrant-moses, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20) |
+| P11 | VSF chip state on resume | vagrant-moses, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20, 0.8.0) |
 | P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | library (vagrant-moses 0.35); app options open |
 | P13 | CRT cartridges and freezer behaviour | vagrant-moses | open |
-| P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | open PR (awhbitahl#20) |
+| P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | open PR (awhbitahl#20, 0.8.0) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
-| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20) |
+| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | library (vagrant-moses 0.35); open PR (awhbitahl#20, 0.8.0) |
 | P17 | `--run` descent cost | dejennings, cloudchaymber | done with D1 (P3 removed the ROM part) |
 | P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty | open |
