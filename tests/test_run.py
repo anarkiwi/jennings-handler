@@ -1,7 +1,11 @@
 import dejennings
 import pytest
+from awhbitahl import facts as certified
+from awhbitahl import provenance
 from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, vsf
+from darc_cyty import extents as layout
 from vagrant_moses import roms
+from vagrant_moses.regnames import lookup
 
 import jennings_handler as jh
 from jennings_handler import run
@@ -112,3 +116,20 @@ def test_entry_given_on_raw_bytes_runs():
 def test_raw_bytes_have_no_entry_to_run():
     with pytest.raises(dejennings.LoadError, match="--run needs"):
         run.entry(jh.load_bytes(b"\x60", base=0x1000))
+
+
+def test_mixed_extents_are_those_of_the_joined_songs(capsys):
+    img = jh.sid_image(sid(songs=2))
+    init, play = run._at(img, "init"), run._at(img, "play")  # pylint: disable=protected-access
+    states = provenance.starts(img.mem.tobytes(), init, run.VOLATILE, accs=[0, 1])
+    images = [bytes(s.memory) for s in states]
+    parts = [
+        certified.certify([im], play, run.VOLATILE, values=True, calls=[n])
+        for im, n in zip(images, (3, None))
+    ]
+    joined = certified.joined(parts, images)
+    want = layout.layout(joined, images, [play], run.VOLATILE, lookup).extents()
+    got = run.extents(img, calls={1: 3})
+    assert [dejennings.Extent(**e) for e in want] == got
+    assert spans(got) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "song 1 for 3 calls, song 2 forever" in capsys.readouterr().err

@@ -8,7 +8,7 @@ import sys
 
 import dejennings
 from awhbitahl import facts as certified
-from awhbitahl import freerun, provenance, runfacts
+from awhbitahl import freerun, provenance
 from darc_cyty import extents as layout
 from vagrant_moses import memmap
 from vagrant_moses.regnames import lookup
@@ -95,27 +95,12 @@ def scope(counts):
     )
 
 
-def _certify(images, play, counts):
-    """``(facts, images)``: play's certified facts from ``images``, each in length mode for its
-    count in ``counts`` or forever where that is None, and the images in the facts' state order."""
-    length = [k for k, n in enumerate(counts) if n is not None]
-    forever = [k for k, n in enumerate(counts) if n is None]
-    parts = []
-    if length:
-        ns = [counts[k] for k in length]
-        parts.append(runfacts.certify([images[k] for k in length], play, VOLATILE, calls=ns))
-    if forever:
-        mine = [images[k] for k in forever]
-        parts.append(certified.certify(mine, play, VOLATILE, values=True))
-    facts = parts[0] if len(parts) == 1 else certified.joined(parts)
-    return facts, [images[k] for k in length + forever]
-
-
 def extents(img, want=(), calls=None):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
     awhbitahl cannot certify it. ``calls`` maps a song to its play-call count, certified in
-    length mode; a song without one is certified forever. The scope held goes to stderr."""
+    length mode; a song without one is certified forever, all in one ``facts.certify`` whose
+    states each keep their own scope. The scope held goes to stderr."""
     init, play = _at(img, "init"), _at(img, "play")
     if img.kind not in ("psid", "rsid") or init is None or play is None:
         return []
@@ -125,7 +110,8 @@ def extents(img, want=(), calls=None):
     try:
         states = provenance.starts(mem, init, VOLATILE, accs=[s - 1 for s in wanted])
         images = [bytes(s.memory) for s in states]
-        got, images = _certify(images, play, [n for _, n in counts])
+        ns = [n for _, n in counts]
+        got = certified.certify(images, play, VOLATILE, values=True, calls=ns)
     except (certified.Unproven, RuntimeError) as e:
         print("no extents: play is not certified (%s): %s" % (scope(counts), e), file=sys.stderr)
         return []
