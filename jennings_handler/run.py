@@ -1,9 +1,10 @@
 """Facts from running a loaded program, as dejennings takes them: awhbitahl's observed facts of
 the program running free on a C64 with ROMs and interrupts (``awhbitahl.freerun``) as an
 ``Oracle`` with its interrupt entries named and their beams as notes, the run's stages and end
-state (``freerun.stages``, ``freerun.states``), where a value lives at the run's cuts
-(``freerun.where``), who writes a range (``freerun.who_writes``), a VICE snapshot resumed with
-its chip state, and darc-cyty's presentation extents of play's certified facts as
+state (``freerun.stages``, ``freerun.states``), each drive that ran code outside its DOS ROM as
+an address space of its own (``RunState.drives``, ``Facts.drives``), where a value lives at the
+run's cuts (``freerun.where``), who writes a range (``freerun.who_writes``), a VICE snapshot
+resumed with its chip state, and darc-cyty's presentation extents of play's certified facts as
 ``Extent``\\ s. Every run takes input events and disk drives on its serial bus
 (:mod:`jennings_handler.inputs`, :mod:`jennings_handler.drives`)."""
 
@@ -13,9 +14,11 @@ import functools
 import sys
 
 import dejennings
+import numpy as np
 from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
 from darc_cyty import extents as layout
+from dejennings.space import space
 from vagrant_moses import memmap, vsf
 from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
@@ -30,6 +33,7 @@ __all__ = [
     "copies",
     "describe",
     "documented_calls",
+    "drive_spaces",
     "end_state",
     "entry",
     "extents",
@@ -125,16 +129,19 @@ def joined(stages_):
     return functools.reduce(lambda a, b: a.union(b), (s.facts for s in stages_))
 
 
-def observe(img, frames, want=(), progress=False, inputs=(), drives=()):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     """awhbitahl's observed facts (``trace.Facts``) of ``img`` running free for ``frames``
     frames: a ``.sid``'s init per song then play once a frame under the driver's banking, a
     snapshot from its RAM and registers, else from :func:`entry` as ``SYS`` enters it.
     ``inputs`` are input events timed in frames (:mod:`jennings_handler.inputs`) from the
     run's start, for a ``.sid`` from each song's; ``drives`` the ``(unit, model, disk)`` on the
-    serial bus (:func:`jennings_handler.drives.chosen`), for a ``.sid`` per song."""
+    serial bus (:func:`jennings_handler.drives.chosen`), for a ``.sid`` per song. With ``end``
+    the same pass gives ``(facts, end)`` too, ``end`` the ``freerun.RunState`` where it stopped,
+    for a ``.sid`` ``{song: RunState}``."""
     if not _sid(img):
         fn = _resume if isinstance(_start(img)[0], dict) else freerun.run
-        return _replayed(fn, img, frames, progress, inputs=inputs, drives=drives)
+        return _replayed(fn, img, frames, progress, inputs=inputs, drives=drives, end=end)
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
     ntsc = img.header.get("clock") == "NTSC"
@@ -150,6 +157,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=()):
             progress=progress,
             inputs=timed.cycles(inputs, ntsc),
             drives=list(drives),
+            end=end,
         )
     except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError("--run: %s" % e) from e
@@ -335,6 +343,39 @@ def settle(img, state):
     and entries kept: the run's end state as the image."""
     img.mem[:] = state.ram
     return img
+
+
+def _beyond_dos(facts, model):
+    """Whether a drive of ``model`` started an instruction outside its DOS ROM in ``facts``."""
+    starts = np.fromiter(facts.starts, np.int64)
+    rom = np.zeros(starts.size, bool)
+    for lo, hi in space(model).rom:
+        rom |= (starts >= lo) & (starts < hi)
+    return bool((~rom).any())
+
+
+def drive_spaces(facts, ends, drives=()):
+    """``{key: (Image, Oracle)}`` as ``FrontEnd.spaces`` gives them: per drive of ``drives``
+    (``(unit, model, disk)``) whose CPU ran code outside its DOS ROM in observed ``facts``
+    (``Facts.drives``), its RAM in ``ends`` (``RunState.drives``) placed from address 0 in the
+    model's dejennings address space, with the drive's facts as the oracle. ``ends`` is the
+    run's end ``freerun.RunState``, None for none, or a ``.sid``'s ``{song: RunState}``; the
+    key is ``driveUNIT``, with ``.songN`` after it when there are several songs."""
+    if ends is None:
+        ends = {}
+    elif not isinstance(ends, dict):
+        ends = {None: ends}
+    models = {unit: model for unit, model, _ in drives}
+    out = {}
+    for song, state in sorted(ends.items(), key=lambda kv: kv[0] or 0):
+        tag = "" if len(ends) == 1 else ".song%d" % song
+        for unit, drive in sorted(state.drives.items()):
+            ran, model = facts.drives.get(unit), models.get(unit)
+            if ran is None or model is None or not _beyond_dos(ran, model):
+                continue
+            img = dejennings.Image(space=model).place(0, drive.ram.tobytes())
+            out["drive%d%s" % (unit, tag)] = (img, facts_oracle(ran))
+    return out
 
 
 def oracle(facts):

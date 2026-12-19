@@ -18,6 +18,8 @@ of its own. Each capability it presents belongs to a library:
 | Drives on the serial bus (`--drive`, `--no-drive`, a disk image's own drive 8) | awhbitahl `drives=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes` (`peripherals.MODELS`); `debug`: awhbitahl `peripherals.attach` (vagrant-moses `Machine.attach_drive`) before the first checkpoint |
 | Copied blocks at their run address, linked to their load-image source | awhbitahl `Facts.copies` of the observing pass (joined over the stages for a program) as dejennings `Copy`s through `cli.FrontEnd.copies`, placed by dejennings (`loaded at $XXXX`) |
 | What each drive's CPU ran, uploaded `M-W`/`M-E` code included | awhbitahl `Facts.drives` (`{unit: Facts}` in the drive's address space) of the observing pass |
+| A drive's RAM at the run's end | awhbitahl `RunState.drives` (`{unit: peripherals.DriveState}`: `ram` from address 0, registers) of the end state; a `.sid`'s per song from `freerun.play(..., end=True)`, the observing pass itself |
+| A drive's address space listed (`driveUNIT`) | dejennings `Image(space=MODEL).place(0, ram)` (the space's ROM range from `space.space(MODEL).rom`, its ROM code by `--roms` from `verified_roms`), `listing.facts_oracle` of the drive's `Facts.drives[unit]`, through `cli.FrontEnd.spaces` into `sections.listings(spaces=...)`; a drive whose starts all lie in its DOS ROM is not listed |
 | A snapshot's chip state on resume | awhbitahl `freerun.resume`, `states`, `stages`, `who_writes` with `chips=` (the snapshot's bytes, checked by vagrant-moses `vsf.chips`); `debug`: vagrant-moses `vsf.machine` |
 | Value search at cuts (`where`) | awhbitahl `freerun.cut`, `freerun.states(at=...)`, `freerun.where` |
 | Who wrote a range up to a cut (`who-writes`) | awhbitahl `freerun.who_writes` (`WhoWrites`: `last`, `log`, `dropped`) |
@@ -48,7 +50,9 @@ stderr; with `--stages` it gives dejennings the run's stages instead of the orac
 interrupt entries are named by their kind in the oracle and each stage's oracle, and as entries
 of the image for `--linear`, which takes no oracle; their beams are `Front.notes`, a comment on
 the handler's row and its `info` entry line, with the beams of each I/O access on the
-accessing instruction's row. The run's copies are `Front.copies`, added to `--copy`'s. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
+accessing instruction's row. The run's copies are `Front.copies`, added to `--copy`'s. Each
+drive that ran code outside its DOS ROM is `Front.spaces`, listed from its RAM at the run's end
+once, after the stages with `--stages` (dejennings lists another space once, not per stage). `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
 one list of input events in frames, placed in cycles by the image's clock for each run and for
 the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
 drives next to it, led by the disk image the program was loaded from in drive 8. `where` and
@@ -59,4 +63,3 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | Library | Hook | Why |
 |---|---|---|
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
-| awhbitahl | each drive's RAM at the end of the observing pass (or at a `RunState` cut) | a drive's address space listed from the run (P6b, P9): `Facts.drives` has what the drive ran, not the bytes to list it from |

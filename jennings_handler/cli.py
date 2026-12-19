@@ -27,7 +27,8 @@ FRAMES = run.FRAMES
 
 
 class Front(FrontEnd):
-    """jennings-handler's options, loader, run facts and their notes, hooked into dejennings."""
+    """jennings-handler's options, loader, run facts, their notes and the run's drive spaces,
+    hooked into dejennings."""
 
     title = "jennings-handler options (any command)"
 
@@ -38,7 +39,8 @@ class Front(FrontEnd):
             action="store_true",
             help="run the program first on a C64 with ROMs and interrupts; its observed facts "
             "are the oracle (a .sid also gets darc-cyty extents of play's certified facts), and "
-            "a program that is not a .sid is listed from the run's end state, reported on stderr",
+            "a program that is not a .sid is listed from the run's end state, reported on stderr; "
+            "a drive that ran code outside its DOS ROM is listed in its own address space",
         )
         group.add_argument(
             "--stages",
@@ -100,7 +102,7 @@ class Front(FrontEnd):
                 raise run.RunError("the run gives the facts: drop --facts")
             args.run_stages = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
             args.run_facts = run.joined(args.run_stages)
-            _end(img, args, progress)
+            _spaces(args, _end(img, args, progress))
             return None, []
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
@@ -108,14 +110,19 @@ class Front(FrontEnd):
         if run.program(img):
             staged = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
             facts, observed = run.joined(staged), dejennings.end_facts(staged)
+            args.run_facts = facts
+            state = _end(img, args, progress)
+            if state is not None:
+                run.settle(img, state)
+            _spaces(args, state)
         else:
-            facts = run.observe(img, args.frames, args.song, progress, args.inputs, args.run_drives)
+            facts, ends = run.observe(
+                img, args.frames, args.song, progress, args.inputs, args.run_drives, end=True
+            )
             observed = run.oracle(facts)
-        args.run_facts = facts
+            args.run_facts = facts
+            _spaces(args, ends)
         run.name_entries(img, facts)
-        state = _end(img, args, progress)
-        if state is not None:
-            run.settle(img, state)
         return observed, run.extents(img, args.song, calls)
 
     def stages(self, args, img):
@@ -128,6 +135,9 @@ class Front(FrontEnd):
         if facts.copies_dropped:
             print("the run dropped %d copies" % facts.copies_dropped, file=sys.stderr)
         return run.copies(facts)
+
+    def spaces(self, args, img):
+        return getattr(args, "run_spaces", {})
 
     def notes(self, args, img):
         facts = getattr(args, "run_facts", None)
@@ -150,6 +160,12 @@ def _end(img, args, progress):
     if state is not None:
         print(run.describe(state), file=sys.stderr)
     return state
+
+
+def _spaces(args, ends):
+    """Keep the address spaces of the run's drives that ran code outside their DOS ROM, from
+    ``ends``, the run's end state (a ``.sid``'s per song)."""
+    args.run_spaces = run.drive_spaces(args.run_facts, ends, args.run_drives)
 
 
 DEBUG = "debug", "a debugger session: step, break, watch, reverse, who wrote, profile"
