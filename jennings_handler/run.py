@@ -203,16 +203,17 @@ def end_state(img, frames, progress=False, inputs=(), drives=()):
     return _replayed(freerun.states, img, frames, progress, inputs=inputs, drives=drives)[0]
 
 
-def stages(img, frames, progress=False, inputs=(), drives=()):
+def stages(img, frames, progress=False, inputs=(), drives=(), end=False):
     """The ``freerun.Stage`` list of ``img``'s run of ``frames`` frames, cut at each first
     execution of a byte the run wrote, with ``inputs`` and ``drives``, as
-    ``dejennings.listings`` takes it.
+    ``dejennings.listings`` takes it; with ``end``, ``(stages, state)``, ``state`` the run's
+    end state (:func:`end_state`) from the same replay.
 
     Raises:
       RunError: ``img`` is a ``.sid``, or the run cannot be made.
     """
     _not_sid(img, "--stages")
-    return _replayed(freerun.stages, img, frames, progress, inputs=inputs, drives=drives)
+    return _replayed(freerun.stages, img, frames, progress, inputs=inputs, drives=drives, end=end)
 
 
 def _not_sid(img, what):

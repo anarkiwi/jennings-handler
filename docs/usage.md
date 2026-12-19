@@ -70,7 +70,7 @@ goes to stderr and the listing has no extents. `--run` gives the facts itself, s
 combined with `--facts`.
 
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
-`freerun.states`, its `RunState` at `Cut("end")`): the end state's RAM becomes the image's
+`freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
 memory, its segments and entries kept, so code the run copied, decrypted or unpacked is listed
 decoded at its run address. Its oracle is the run's stages (awhbitahl `freerun.stages`, as
 `--stages` cuts them) through dejennings `end_facts`: each address is decoded with the facts of
