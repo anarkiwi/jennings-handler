@@ -605,3 +605,27 @@ def test_inputs_are_scheduled_in_frames_from_the_sessions_start():
     assert s.m.inputs == [(start + 2 * s.interval, "joy", 2, 0x10)]
     with pytest.raises(SessionError, match="inputs: "):
         stub(inputs=[(0, "mouse", 1)])
+
+
+@pytest.mark.parametrize(
+    "drives,why",
+    [
+        ([(8, "1540", None)], "drives: a drive is"),
+        ([(12, "1541", None)], "drives: "),
+        ([(8, "1541", None), (8, "1571", None)], "drives: "),
+    ],
+)
+def test_drives_the_library_refuses_are_session_errors(drives, why, monkeypatch):
+    monkeypatch.setattr(roms, "drive_rom", lambda model, **kw: bytes(0x4000 << (model != "1541")))
+    with pytest.raises(SessionError, match=why):
+        stub(drives=drives)
+
+
+def test_drives_are_on_the_bus_before_the_first_checkpoint(monkeypatch):
+    monkeypatch.setattr(roms, "drive_rom", lambda model, **kw: bytes(0x4000))
+    s = stub(drives=[(9, "1541", None)], interval=40)
+    assert s.m.drives == [9] and s.cps.saved[0].state.drives == [9]
+    start = (s.cycle, s.m.digest())
+    s.step(30)
+    assert s.seek(0).reason == "start" and (s.cycle, s.m.digest()) == start
+    assert s.m.drives == [9]
