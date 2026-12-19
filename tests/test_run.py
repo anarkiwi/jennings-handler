@@ -178,6 +178,10 @@ def test_snapshot_end_state_and_stages_resume_from_its_registers():
     assert not end.jammed and end.ram[0x0400] == 0x5A and end.port_data == 0x37
     got = run.stages(snap, 1)
     assert [s.pc for s in got] == [0xC000] and got[0].state.ram[0x0400] == 0
+    got = run.stages(snap, 1, end=True)
+    state = got[1]
+    assert [s.pc for s in got[0]] == [0xC000]
+    assert (state.pc, state.cycle, bytes(state.ram)) == (end.pc, end.cycle, bytes(end.ram))
 
 
 @needs_roms

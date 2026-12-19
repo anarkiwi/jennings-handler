@@ -100,20 +100,18 @@ class Front(FrontEnd):
         if args.staged:
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
-            args.run_stages = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
+            args.run_stages, state = _staged(img, args, progress)
             args.run_facts = run.joined(args.run_stages)
-            _spaces(args, _end(img, args, progress))
+            _spaces(args, state)
             return None, []
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
             calls = run.documented_calls(img, args.songlengths, args.song)
         if run.program(img):
-            staged = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
+            staged, state = _staged(img, args, progress)
             facts, observed = run.joined(staged), dejennings.end_facts(staged)
             args.run_facts = facts
-            state = _end(img, args, progress)
-            if state is not None:
-                run.settle(img, state)
+            run.settle(img, state)
             _spaces(args, state)
         else:
             facts, ends = run.observe(
@@ -154,12 +152,13 @@ def _resumed(img):
         )
 
 
-def _end(img, args, progress):
-    """The end state of ``img``'s run (None for a .sid), reported on stderr."""
-    state = run.end_state(img, args.frames, progress, args.inputs, args.run_drives)
-    if state is not None:
-        print(run.describe(state), file=sys.stderr)
-    return state
+def _staged(img, args, progress):
+    """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
+    stderr."""
+    got = run.stages(img, args.frames, progress, args.inputs, args.run_drives, end=True)
+    staged, state = got[0], got[1]
+    print(run.describe(state), file=sys.stderr)
+    return staged, state
 
 
 def _spaces(args, ends):
