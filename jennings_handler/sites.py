@@ -12,12 +12,20 @@ import argparse
 import sys
 
 import dejennings as dj
-
-from awhbitahl import segments as S
+import numpy as np
+from awhbitahl import runfacts
 
 
 def _hex(text):
     return int(text, 16)
+
+
+def accesses(state, pc, calls):
+    """The sorted access keys (``pc << 17 | store << 16 | address``) of the first ``calls``
+    calls of ``pc`` from ``state``, as awhbitahl's length mode observes them."""
+    got = runfacts.certify([bytes(state)], pc, (), calls=calls).accesses
+    keys = [q << 17 | int(store) << 16 | a for (q, store), at in got.items() for a in at]
+    return np.unique(np.asarray(keys, dtype=np.int64))
 
 
 def listing(state, start, stop):
@@ -38,7 +46,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     with open(args.state, "rb") as f:
         state = f.read()
-    keys = S.cut(state, args.pc, args.calls, ()).accesses
+    keys = accesses(state, args.pc, args.calls)
     for addr in args.addrs:
         mine = keys[keys & 0xFFFF == addr]
         print("$%04X:" % addr)

@@ -1,7 +1,11 @@
 import dejennings
 import pytest
-from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, vsf
+from awhbitahl import facts as certified
+from awhbitahl import provenance
+from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, songlengths, vsf
+from darc_cyty import extents as layout
 from vagrant_moses import roms
+from vagrant_moses.regnames import lookup
 
 import jennings_handler as jh
 from jennings_handler import run
@@ -45,10 +49,38 @@ def test_extents_are_the_table_play_reads():
     assert [(e.start, e.end, e.stride, e.kind) for e in got] == [(TABLE, TABLE_END, 1, "bytes")]
 
 
+def spans(got):
+    return [(e.start, e.end, e.stride, e.kind) for e in got]
+
+
+def test_extents_hold_forever_without_call_counts(capsys):
+    assert spans(run.extents(jh.sid_image(sid(songs=2)))) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "play certified song 1 forever, song 2 forever" in capsys.readouterr().err
+
+
+def test_extents_of_a_call_count_are_the_table_those_calls_read(capsys):
+    img = jh.sid_image(sid(songs=2))
+    assert spans(run.extents(img, calls={1: 3, 2: 3})) == [(TABLE, TABLE + 3, 1, "bytes")]
+    assert "play certified song 1 for 3 calls, song 2 for 3 calls" in capsys.readouterr().err
+    assert spans(run.extents(img, [2], calls={2: 1})) == [(TABLE, TABLE + 1, 1, "bytes")]
+    assert "play certified song 2 for 1 calls\n" in capsys.readouterr().err
+
+
+def test_extents_of_counted_and_uncounted_songs_join(capsys):
+    img = jh.sid_image(sid(songs=2))
+    assert spans(run.extents(img, calls={1: 3, 2: 5})) == [(TABLE, TABLE + 5, 1, "bytes")]
+    capsys.readouterr()
+    assert spans(run.extents(img, calls={1: 3})) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "play certified song 1 for 3 calls, song 2 forever" in capsys.readouterr().err
+
+
 def test_uncertified_play_gives_no_extents(capsys):
     image = bytes([0x60, 0x4C, 0x01, 0x10])
-    assert not run.extents(jh.sid_image(sid(init=0x1000, play=0x1001, image=image)))
-    assert "not certified" in capsys.readouterr().err
+    img = jh.sid_image(sid(init=0x1000, play=0x1001, image=image))
+    assert not run.extents(img)
+    assert "no extents: play is not certified (song 1 forever)" in capsys.readouterr().err
+    assert not run.extents(img, calls={1: 4})
+    assert "no extents: play is not certified (song 1 for 4 calls)" in capsys.readouterr().err
 
 
 @needs_roms
@@ -84,3 +116,30 @@ def test_entry_given_on_raw_bytes_runs():
 def test_raw_bytes_have_no_entry_to_run():
     with pytest.raises(dejennings.LoadError, match="--run needs"):
         run.entry(jh.load_bytes(b"\x60", base=0x1000))
+
+
+def test_mixed_extents_are_those_of_the_joined_songs(capsys):
+    img = jh.sid_image(sid(songs=2))
+    init, play = run._at(img, "init"), run._at(img, "play")  # pylint: disable=protected-access
+    states = provenance.starts(img.mem.tobytes(), init, run.VOLATILE, accs=[0, 1])
+    images = [bytes(s.memory) for s in states]
+    parts = [
+        certified.certify([im], play, run.VOLATILE, values=True, calls=[n])
+        for im, n in zip(images, (3, None))
+    ]
+    joined = certified.joined(parts, images)
+    want = layout.layout(joined, images, [play], run.VOLATILE, lookup).extents()
+    got = run.extents(img, calls={1: 3})
+    assert [dejennings.Extent(**e) for e in want] == got
+    assert spans(got) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "song 1 for 3 calls, song 2 forever" in capsys.readouterr().err
+
+
+def test_documented_calls_are_each_wanted_songs_listed_length(write):
+    data = sid(songs=3)
+    img = jh.sid_image(data)
+    lengths = write("Songlengths.md5", songlengths((data, ["0:00.100", "0:01.000"])))
+    assert run.documented_calls(img, lengths) == {1: 6, 2: 51, 3: None}
+    assert run.documented_calls(img, lengths, [2]) == {2: 51}
+    unlisted = write("Other.md5", songlengths((sid(songs=3, name="Other"), ["0:01"])))
+    assert run.documented_calls(img, unlisted) == {1: None, 2: None, 3: None}

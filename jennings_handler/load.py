@@ -21,10 +21,10 @@ RSID_PORT = 0x37
 
 def sid_image(data):
     """The dejennings ``Image`` of the PSID/RSID ``data``: its data at the load address, the
-    header's fields, and entries init (the load address when 0) and play (when not 0), each
-    with the ``$01`` the driver banks in. An RSID with the C64 BASIC flag (pypsid
-    ``is_basic``) is a BASIC program entered at its ``SYS`` line. With the ``sid`` extra,
-    the player's ``JMP`` slot table at the load address adds entries of kind ``slot``
+    header's fields, the file's bytes as ``sid``, and entries init (the load address when 0)
+    and play (when not 0), each with the ``$01`` the driver banks in. An RSID with the C64
+    BASIC flag (pypsid ``is_basic``) is a BASIC program entered at its ``SYS`` line. With the
+    ``sid`` extra, the player's ``JMP`` slot table at the load address adds entries of kind ``slot``
     (pysidtracker ``slots.add_slots``).
 
     Raises:
@@ -41,6 +41,7 @@ def sid_image(data):
     else:
         img = dejennings.Image().place(at, sid.image)
     img.kind = "rsid" if rsid else "psid"
+    img.sid = bytes(data)
     img.header = {
         "load": at,
         "init": head.init_address,

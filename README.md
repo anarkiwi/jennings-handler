@@ -10,11 +10,12 @@ awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in deity
 ## Quick start
 
 ```
-pip install 'jennings-handler[sid]'               # [sid]: a player's JMP slot table as entries
+pip install 'jennings-handler[sid]'               # [sid]: JMP slot entries, --songlengths
 jennings-handler info tune.sid                    # header, entries, code/data, I/O, SMC
 jennings-handler dis game.prg --source --check    # ACME source, round trip proven
 jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
 jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
+jennings-handler dis tune.sid --run --songlengths Songlengths.md5   # extents for HVSC lengths
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"

@@ -16,7 +16,16 @@ from vagrant_moses.roms import RomFetchError
 
 from jennings_handler.listing import facts_oracle
 
-__all__ = ["RunError", "entry", "extents", "observe", "oracle", "songs"]
+__all__ = [
+    "RunError",
+    "documented_calls",
+    "entry",
+    "extents",
+    "observe",
+    "oracle",
+    "scope",
+    "songs",
+]
 
 #: The volatile ranges the runs and proofs take: the C64's I/O window.
 VOLATILE = tuple(tuple(v) for v in memmap.VOLATILE)
@@ -87,20 +96,58 @@ def oracle(facts):
     return facts_oracle(facts)
 
 
-def extents(img, want=()):
+def scope(counts):
+    """What play's certification holds per song of ``counts`` ``[(song, calls)]``: that many
+    play calls, or every call (``forever``) where ``calls`` is None."""
+    return ", ".join(
+        "song %d %s" % (song, "forever" if n is None else "for %d calls" % n) for song, n in counts
+    )
+
+
+def documented_calls(img, path, want=()):
+    """``{song: play calls}`` of each wanted song (:func:`songs`) of the ``.sid`` ``img`` in
+    its documented length in the HVSC ``Songlengths.md5`` at ``path`` (pysidtracker
+    ``songlength.song_calls``, the ``sid`` extra), None for a song it does not list.
+
+    Raises:
+      RunError: the ``sid`` extra is not installed, or ``path`` cannot be read.
+    """
+    try:
+        from pysidtracker.songlength import (  # pylint: disable=import-outside-toplevel
+            read_songlengths,
+            song_calls,
+        )
+    except ImportError as e:
+        raise RunError(
+            "--songlengths needs pysidtracker: pip install 'jennings-handler[sid]'"
+        ) from e
+    try:
+        lengths = read_songlengths(path)
+    except OSError as e:
+        raise RunError("--songlengths: %s" % e) from e
+    return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
+
+
+def extents(img, want=(), calls=None):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
-    awhbitahl cannot certify it."""
+    awhbitahl cannot certify it. ``calls`` maps a song to its play-call count, certified in
+    length mode; a song without one is certified forever, all in one ``facts.certify`` whose
+    states each keep their own scope. The scope held goes to stderr."""
     init, play = _at(img, "init"), _at(img, "play")
     if img.kind not in ("psid", "rsid") or init is None or play is None:
         return []
     mem = img.mem.tobytes()
+    wanted = songs(img, want)
+    counts = [(s, (calls or {}).get(s)) for s in wanted]
     try:
-        states = provenance.starts(mem, init, VOLATILE, accs=[s - 1 for s in songs(img, want)])
+        states = provenance.starts(mem, init, VOLATILE, accs=[s - 1 for s in wanted])
         images = [bytes(s.memory) for s in states]
-        got = certified.certify(images, play, VOLATILE, values=True)
+        ns = [n for _, n in counts]
+        got = certified.certify(images, play, VOLATILE, values=True, calls=ns)
     except (certified.Unproven, RuntimeError) as e:
-        print("no extents: play is not certified: %s" % e, file=sys.stderr)
+        print("no extents: play is not certified (%s): %s" % (scope(counts), e), file=sys.stderr)
         return []
+    print("extents: play certified %s" % scope(counts), file=sys.stderr)
     lay = layout.layout(got, images, [play], VOLATILE, lookup)
     return [dejennings.Extent(**e) for e in lay.extents()]
