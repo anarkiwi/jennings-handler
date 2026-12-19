@@ -282,12 +282,11 @@ def test_queries_refuse_a_sid(capsys, write):
 
 
 @needs_roms
-def test_run_reports_interrupt_beams_and_a_snapshot_without_chip_state(capsys, write):
+def test_run_notes_interrupt_beams_and_reports_a_snapshot_without_chip_state(capsys, write):
     path = write("s.vsf", vsf(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
     code, out, err = run_main(capsys, "info", path, "--run", "--frames", "2")
     assert code == 0 and "no x64sc chip state: resumed on a booted C64" in err
-    assert "irq $FF48 entered at raster line " in err and "entry     $FF48  irq" in out
+    assert "entry     $FF48  irq  ; line " in out and "$FF48" not in err
     path = write("c.vsf", vsf_chips(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
     code, out, err = run_main(capsys, "info", path, "--run", "--frames", "2")
-    assert code == 0 and "chip state" not in err and "entered at" not in err
-    assert "$FF48" not in out
+    assert code == 0 and "chip state" not in err and "$FF48" not in out

@@ -27,7 +27,7 @@ FRAMES = run.FRAMES
 
 
 class Front(FrontEnd):
-    """jennings-handler's options, loader and run facts, hooked into dejennings' commands."""
+    """jennings-handler's options, loader, run facts and their notes, hooked into dejennings."""
 
     title = "jennings-handler options (any command)"
 
@@ -89,6 +89,7 @@ class Front(FrontEnd):
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
             args.run_stages = run.stages(img, args.frames, progress)
+            args.run_facts = run.joined(args.run_stages)
             _end(img, args.frames, progress)
             return None, []
         calls = None
@@ -100,8 +101,7 @@ class Front(FrontEnd):
         else:
             facts = run.observe(img, args.frames, args.song, progress)
             observed = run.oracle(facts)
-        for line in run.beams(facts):
-            print(line, file=sys.stderr)
+        args.run_facts = facts
         run.name_entries(img, facts)
         state = _end(img, args.frames, progress)
         if state is not None:
@@ -110,6 +110,10 @@ class Front(FrontEnd):
 
     def stages(self, args, img):
         return getattr(args, "run_stages", [])
+
+    def notes(self, args, img):
+        facts = getattr(args, "run_facts", None)
+        return {} if facts is None else run.beams(facts)
 
 
 def _resumed(img):

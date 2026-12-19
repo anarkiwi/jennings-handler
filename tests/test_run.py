@@ -271,15 +271,26 @@ def test_interrupt_entries_are_named_from_the_facts_where_the_image_has_none():
     assert img.entries == {0x1000: "entry", 0x1008: "nmi", 0xFF48: "irq"}
 
 
-def test_beams_are_one_line_per_handler():
+def test_beams_are_one_note_per_handler():
     many = [[line, 3] for line in range(run.BEAMS + 2)]
     facts = SimpleNamespace(
         entries={0x085E: "irq"}, entry_beams={0x085E: [[48, 7], [49, 8]], 0x08CE: many}
     )
     got = run.beams(facts)
-    assert got[0] == "irq $085E entered at raster line 48 cycle 7, line 49 cycle 8"
-    assert got[1].startswith("entry $08CE entered at raster line 0 cycle 3, line 1 cycle 3")
-    assert got[1].endswith("line %d cycle 3 and 2 more" % (run.BEAMS - 1))
+    assert got[0x085E] == ["line 48 cycle 7, line 49 cycle 8"]
+    (nmi,) = got[0x08CE]
+    assert nmi.startswith("line 0 cycle 3, line 1 cycle 3")
+    assert nmi.endswith("line %d cycle 3 and 2 more" % (run.BEAMS - 1))
+    assert not run.beams(SimpleNamespace(entries={}, entry_beams={}))
+
+
+def test_oracle_names_interrupt_entries_by_kind():
+    facts = SimpleNamespace(
+        starts=[0x1000], edges=[], fetches={}, accesses={}, entries={0x1000: "nmi"}
+    )
+    got = run.oracle(facts)
+    assert got.entries == {0x1000} and got.entry_kinds == {0x1000: "nmi"}
+    assert not run.oracle(SimpleNamespace(**dict(vars(facts), entries=[0x1000]))).entry_kinds
 
 
 def test_a_sid_with_init_runs_as_a_tune_anything_else_as_a_program():
