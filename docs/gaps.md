@@ -48,7 +48,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | done (awhbitahl 0.8.0 `freerun.stages` into dejennings `listings(stages=...)` through `FrontEnd.stages`, `--stages`; the end-state listing decodes each address by its last generation, dejennings 0.3.4 `end_facts`) |
 | P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | done (dejennings 0.2.0, `--roms`) |
 | P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), awhbitahl (copy provenance from a run) | done for presentation (`--copy`); provenance from a run open |
-| P5 | Interrupt entries from entry events, not final vector values | awhbitahl, app | done for `--run` (awhbitahl 0.8.0 `Facts.entries` from the entry events, each an `irq` or `nmi` entry of the image); a stage's entries are unnamed until dejennings' oracle carries their kind ([hooks](design.md#library-hooks-wanted)) |
+| P5 | Interrupt entries from entry events, not final vector values | awhbitahl, app | done for `--run` and `--stages` (awhbitahl 0.8.0 `Facts.entries` from the entry events, `irq` or `nmi`, as dejennings 0.3.5 `Oracle.entry_kinds`: `IRQ_XXXX`/`NMI_XXXX` in every stage and the end state) |
 | P6 | Disk I/O on the machine: KERNAL serial to a drive, `M-W`/`M-E` uploads captured as drive memory | vagrant-moses | library (drives on the serial bus, vagrant-moses 0.36); upload capture open |
 | P7 | 1541/1571/1581 emulation | vagrant-moses | library (1541/1571, 0.36); branch (1581) |
 | P8 | Track-level media: G64, NIB/NBZ, P64, GCR decode, track statistics; a track map in `info` | vagrant-moses, app | branch (vagrant-moses `images`) |
@@ -59,7 +59,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P13 | CRT cartridges and freezer behaviour | vagrant-moses | open |
 | P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | done (awhbitahl 0.8.0 `freerun.where` over `states`, `freerun.who_writes`: `where`, `who-writes`) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
-| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done for interrupt entries (awhbitahl 0.8.0 `Facts.entry_beams`, reported by `--run`); I/O accesses open: `freerun` reports no beam per access ([hooks](design.md#library-hooks-wanted)) |
+| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done for interrupt entries (awhbitahl 0.8.0 `Facts.entry_beams` as dejennings 0.3.5 `FrontEnd.notes`: a comment on the handler's row and its `info` entry line); I/O accesses open: `freerun` reports no beam per access ([hooks](design.md#library-hooks-wanted)) |
 | P17 | `--run` descent cost | dejennings, cloudchaymber | done with D1 (P3 removed the ROM part) |
 | P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty | open |

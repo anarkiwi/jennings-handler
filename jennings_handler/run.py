@@ -1,9 +1,10 @@
 """Facts from running a loaded program, as dejennings takes them: awhbitahl's observed facts of
 the program running free on a C64 with ROMs and interrupts (``awhbitahl.freerun``) as an
-``Oracle`` with its interrupt entries named, the run's stages and end state (``freerun.stages``,
-``freerun.states``), where a value lives at the run's cuts (``freerun.where``), who writes a
-range (``freerun.who_writes``), a VICE snapshot resumed with its chip state, and darc-cyty's
-presentation extents of play's certified facts as ``Extent``\\ s."""
+``Oracle`` with its interrupt entries named and their beams as notes, the run's stages and end
+state (``freerun.stages``, ``freerun.states``), where a value lives at the run's cuts
+(``freerun.where``), who writes a range (``freerun.who_writes``), a VICE snapshot resumed with
+its chip state, and darc-cyty's presentation extents of play's certified facts as
+``Extent``\\ s."""
 
 from __future__ import annotations
 
@@ -239,15 +240,14 @@ def name_entries(img, facts):
 
 
 def beams(facts):
-    """One line per interrupt handler of observed ``facts``: its kind and the raster line and
-    line cycle of each beam position the CPU began entering it at (the first :data:`BEAMS`,
-    then how many more)."""
-    out = []
+    """``{pc: [text]}``: per interrupt handler of observed ``facts``, the raster line and line
+    cycle of each beam position the CPU began entering it at (the first :data:`BEAMS`, then
+    how many more), as a note on the handler's row (``FrontEnd.notes``)."""
+    out = {}
     for pc, at in sorted(facts.entry_beams.items()):
         shown = ", ".join("line %d cycle %d" % (ln, cy) for ln, cy in at[:BEAMS])
         more = " and %d more" % (len(at) - BEAMS) if len(at) > BEAMS else ""
-        kind = facts.entries.get(pc, "entry")
-        out.append("%s $%04X entered at raster %s%s" % (kind, pc, shown, more))
+        out[pc] = [shown + more]
     return out
 
 

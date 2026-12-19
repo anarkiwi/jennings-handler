@@ -40,13 +40,14 @@ def oracle(cov):
 def facts_oracle(facts):
     """The :class:`dejennings.Oracle` of observed :class:`awhbitahl.trace.Facts`: executed
     starts, edges, fetched opcodes per start, data addresses per ``(pc, store)`` and
-    interrupt entries."""
+    interrupt entries, named by kind where ``facts.entries`` is ``{pc: kind}``."""
     return dj.Oracle(
         executed=frozenset(facts.starts),
         edges=frozenset(map(tuple, facts.edges)),
         fetches={a: frozenset(v) for a, v in facts.fetches.items()},
         accesses={k: frozenset(v) for k, v in facts.accesses.items()},
         entries=frozenset(facts.entries),
+        entry_kinds=dict(facts.entries) if hasattr(facts.entries, "items") else {},
     )
 
 

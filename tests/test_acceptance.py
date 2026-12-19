@@ -7,6 +7,7 @@ import io
 import json
 
 import c64prot
+import dejennings
 import pytest
 from conftest import d64
 from vagrant_moses import roms
@@ -235,13 +236,37 @@ def test_t5_run_takes_both_irqs_the_stabiliser_and_the_nmi(progs):
     } <= lines
 
 
-def test_t5_run_reports_the_beam_each_handler_is_entered_at(progs):
-    _, err = info(progs["t4_raster"], "--run", "--frames", str(FRAMES))
+@pytest.mark.parametrize("opts", [(), ("--stages",)], ids=["run", "stages"])
+def test_t5_run_notes_the_beam_each_handler_is_entered_at(progs, opts):
+    got, err = info(progs["t4_raster"], "--run", "--frames", str(FRAMES), *opts)
     sym = c64prot.t4_raster()[1]
-    lines = {line.split(" entered at ")[0]: line for line in err.splitlines()}
-    assert "raster line 48 cycle " in lines["irq $%04X" % sym["irq1"]]
-    assert "raster line 49 cycle " in lines["irq $%04X" % sym["irq2"]]
-    assert "nmi $%04X" % sym["nmi"] in lines
+    notes = {a: got["notes"].get("$%04X" % sym[a], [""])[0] for a in ("irq1", "irq2", "nmi")}
+    assert notes["irq1"].startswith("line 48 cycle ")
+    assert notes["irq2"].startswith("line 49 cycle ")
+    assert notes["nmi"].startswith("line ") and notes["nmi"].endswith(" more")
+    assert "line 48 cycle " not in err
+    code, out, _ = cli("info", progs["t4_raster"], "--run", "--frames", str(FRAMES), *opts)
+    lines = {line.split(";")[0].split()[1]: line for line in out.splitlines() if " ; " in line}
+    assert code == 0 and lines["$%04X" % sym["irq1"]].startswith("entry")
+    assert "irq  ; line 48 cycle " in lines["$%04X" % sym["irq1"]]
+
+
+def test_t5_stages_name_the_handlers_irq_and_nmi_on_their_rows(progs):
+    sym = c64prot.t4_raster()[1]
+    got = listing(progs["t4_raster"], "--stages")
+    want = {"irq1": "IRQ_%04X:", "irq2": "IRQ_%04X:", "nmi": "NMI_%04X:"}
+    for name, label in want.items():
+        line = row(got, sym[name])
+        assert label % sym[name] in line and " ; line " in line
+    kinds = dejennings.end_facts(run.stages(jh.load(progs["t4_raster"]), FRAMES)).entry_kinds
+    assert {kinds.get(sym[a]) for a in ("irq1", "irq2")} == {"irq"} and kinds[sym["nmi"]] == "nmi"
+
+
+def test_t5_linear_run_names_the_handlers_from_the_run(progs):
+    sym = c64prot.t4_raster()[1]
+    got = listing(progs["t4_raster"], "--linear")
+    assert "IRQ_%04X:" % sym["irq1"] in row(got, sym["irq1"])
+    assert "NMI_%04X:" % sym["nmi"] in row(got, sym["nmi"])
 
 
 def test_t3_where_finds_the_decrypted_block_only_after_its_stage(progs):

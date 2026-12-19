@@ -41,14 +41,15 @@ interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
 The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails with the reason.
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
 each instruction read or stored, and interrupt entries) are dejennings' oracle. Each interrupt
-entry is named `irq` or `nmi` from the run's entry events (awhbitahl `Facts.entries`), as an
-entry of the image where it has none; one line per handler on stderr gives the raster line and
-line cycle of each beam position the CPU began entering it at (`Facts.entry_beams`; the first
-eight, then how many more):
+entry is named `irq` or `nmi` from the run's entry events (awhbitahl `Facts.entries`, as
+`Oracle.entry_kinds`), labelled `IRQ_XXXX` or `NMI_XXXX` in every listing and every stage. The
+handler's row (`dis`, `--source`) and its `info` entry line carry a comment with the raster line
+and line cycle of each beam position the CPU began entering it at (`Facts.entry_beams`; the
+first eight, then how many more); `info --json` has them under `notes`:
 
 ```
-irq $085E entered at raster line 48 cycle 7, line 48 cycle 8, line 302 cycle 45
-nmi $08CE entered at raster line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 and 11 more
+085E  48        IRQ_085E:PHA  ; line 48 cycle 7, line 48 cycle 8, line 302 cycle 45
+entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 and 11 more
 ```
  For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
