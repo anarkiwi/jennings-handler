@@ -11,7 +11,7 @@ from vagrant_moses import smc
 
 from .expr import ExprError
 from .load import load
-from .session import VIEWS, Session, SessionError, known_old, names
+from .session import KINDS, VIEWS, Session, SessionError, known_old, names
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "main"]
 
@@ -147,9 +147,12 @@ def _delete(d, args):
 
 
 def _watch(d, args):
-    span, cond = _spec(args, "watch LO[-HI] [if EXPR]")
-    lo, hi = _range(span)
-    d.s.watch(lo, hi, cond)
+    words, cond = _split_if(args)
+    usage = "watch LO[-HI] [%s] [if EXPR]" % "|".join(KINDS)
+    if not 1 <= len(words) <= 2 or (len(words) == 2 and words[1].lower() not in KINDS):
+        raise CommandError(usage)
+    lo, hi = _range(words[0])
+    d.s.watch(lo, hi, cond, words[1].lower() if len(words) == 2 else "w")
 
 
 def _unwatch(d, args):
@@ -163,7 +166,7 @@ def _breaks(d, args):
         d.say("break $%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
     for w in d.s.watches:
         span = "$%04X" % w.lo + ("-$%04X" % w.hi if w.hi != w.lo else "")
-        d.say("watch %s" % span + (" if %s" % w.cond.text if w.cond else ""))
+        d.say("watch %s %s" % (span, w.kind) + (" if %s" % w.cond.text if w.cond else ""))
 
 
 def _limit(d, args):
@@ -296,7 +299,7 @@ def _beam(d, args):
 def _help(d, args):
     del args
     for name, text in HELP.items():
-        d.say("  %-26s %s" % (name, text))
+        d.say("  %-34s %s" % (name, text))
 
 
 COMMANDS = {
@@ -338,7 +341,9 @@ ALIASES = {
 HELP = {
     "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
     "delete [ADDR]": "remove a breakpoint (all without ADDR)",
-    "watch LO[-HI] [if EXPR]": "stop after a write to LO..HI (value, old, addr, wpc)",
+    "watch LO[-HI] [r|w|rw] [if EXPR]": (
+        "stop after a read, write (default) or either of LO..HI (value, old, addr, wpc)"
+    ),
     "unwatch": "remove every watchpoint",
     "breaks": "list breakpoints and watchpoints",
     "run [N|Nf]": "run until a stop, N cycles or N frames at most",
@@ -379,8 +384,8 @@ def parser(prog):
     ap = argparse.ArgumentParser(
         prog=prog,
         description="A debugger session on a booted C64 (vagrant-moses): run, step into, over "
-        "and out, breakpoints with conditions, write watchpoints, reverse steps, who wrote a "
-        "byte, banked memory views and a profile. Commands: %s." % ", ".join(COMMANDS),
+        "and out, breakpoints with conditions, read and write watchpoints, reverse steps, who "
+        "wrote a byte, banked memory views and a profile. Commands: %s." % ", ".join(COMMANDS),
     )
     ap.add_argument("image", metavar="IMAGE", help="any input the app loads")
     file_option(ap)

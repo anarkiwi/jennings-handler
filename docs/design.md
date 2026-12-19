@@ -17,8 +17,9 @@ of its own. Each capability it presents belongs to a library:
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `segments.cut` |
 | Commands, descent, listing, source, round trip | dejennings `cli.main(loader=..., front=...)` |
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
-| Step into, over, out, run to, breakpoints | vagrant-moses `Machine.run(limit, boundary=True)`, driver programs `Program.run_to`, budgets, `Machine.run_program` |
-| Write watchpoints, who wrote this | vagrant-moses SMC `Recorder.watch`, `writes` (each row's `target`, `smc.TARGETS`), `writer` on a clone of the start (`Checkpoints.first()`) |
+| Step into, over, out, run to, breakpoints | vagrant-moses `Machine.run(limit, boundary=True)`, `set_trap` on the breakpoints' pcs |
+| Read and write watchpoints | vagrant-moses `Machine.watchpoint`, `clear_watchpoint`, `watchpoints`, `last_stop` |
+| Who wrote this | vagrant-moses SMC `Recorder.watch`, `writes` (each row's `target`, `smc.TARGETS`), `writer` on a clone of the start (`Checkpoints.first()`) |
 | Reverse step, seek | jennings `replay.Checkpoints` (`step_back`, `seek`, `Nondeterministic`, `run=`, `pin_first`, `first()`, `start`) over vagrant-moses `Machine.clone()`, `digest()`, `run(limit, boundary=True)` |
 | Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
 | Profile | vagrant-moses `set_decode_hook`, `beam`; routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
@@ -32,6 +33,5 @@ the run's facts and darc-cyty's extents, after `--entry` and `--overlay` apply.
 
 | Library | Hook | Why |
 |---|---|---|
-| vagrant-moses | read watchpoints on `Machine` (stop after an instruction reading an address, with a value condition) | jennings' `Breakpoints` take a jennings MPU, not the machine; `debug` has execute and write stops only |
-| vagrant-moses | `clone()` with drives attached | `Machine.clone()` refuses a machine with drives, so a session on one has no reverse execution, watchpoints or `who` |
+| vagrant-moses | `clone()` with drives attached | `Machine.clone()` refuses a machine with drives, so a session on one has no reverse execution or `who` |
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
