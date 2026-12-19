@@ -1,7 +1,8 @@
 """A debugger session on vagrant-moses' C64 ``Machine``: stepping and runs by ``run`` at
-instruction boundaries, breakpoints by its trap, read and write watchpoints by its native
-``watchpoint``, who-wrote-this by its SMC ``Recorder``, reverse execution by jennings'
-``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``), and a profile."""
+instruction boundaries, pc breakpoints and read and write watchpoints by its native
+``breakpoint`` and ``watchpoint``, who-wrote-this by its SMC ``Recorder``, reverse execution
+by jennings' ``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``),
+and a profile."""
 
 from __future__ import annotations
 
@@ -47,7 +48,9 @@ KINDS = ("r", "w", "rw")
 FUNCTIONS = VIEWS
 _JSR = 0x20
 _NAMED = {**vroms.BASIC_ROUTINES, **vroms.KERNAL_ROUTINES}
-_NO_OLD = np.isin(smc.TARGETS, ("sid", "io1", "io2"))
+#: Where a write's ``old`` is the RAM byte under the chip, not the byte it replaced.
+NO_OLD = ("sid", "io1", "io2")
+_NO_OLD = np.isin(smc.TARGETS, NO_OLD)
 
 
 class SessionError(RuntimeError):
@@ -121,8 +124,8 @@ def condition(text, access=False):
 class Session:
     """A machine under debug. ``roms`` (``{base: bytes}``) answers the ROM view; checkpoints
     (jennings ``Checkpoints``) are taken every ``interval`` cycles (default a frame), ``keep``
-    of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with drives
-    attached) runs forward only: reverse execution and ``who`` raise."""
+    of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with the SMC
+    recorder armed) runs forward only: reverse execution and ``who`` raise."""
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
@@ -138,7 +141,7 @@ class Session:
             )
         except RuntimeError as e:
             self.refused = str(e)
-        self._armed, self._trapped, self._from = None, False, None
+        self._armed, self._wids, self._bids = None, None, {}
 
     @property
     def m(self):
@@ -306,24 +309,28 @@ class Session:
         if kind not in KINDS:
             raise SessionError("bad watch kind %r: one of %s" % (kind, ", ".join(KINDS)))
         self.watches.append(_Watch(lo, hi, condition(cond, access=True), kind, dummy))
-        self._armed = None
+        self._wids = None
 
     def unwatch(self):
         """Remove every watchpoint."""
         self.watches.clear()
-        self._armed = None
+        self._wids = None
 
-    def _arm(self):
-        """Set the watchpoints on the live machine, once per change and per machine (a
-        replay's clone carries none); setting them anew drops hits not yet stopped at."""
+    def _arm(self, pcs):
+        """Set the watchpoints (once per change) and a breakpoint on each of ``pcs`` on the live
+        machine, once per machine (a replay's clone carries neither); setting the watchpoints
+        anew drops hits not yet stopped at."""
         m = self.m
-        if self._armed is m:
-            return
-        for w in m.watchpoints():
-            m.clear_watchpoint(w.id)
-        for w in self.watches:
-            m.watchpoint(w.lo, w.hi, w.kind)
-        self._armed = m
+        if self._armed is not m:
+            self._armed, self._wids, self._bids = m, None, {}
+        if self._wids is None:
+            for w in m.watchpoints():
+                m.clear_watchpoint(w.id)
+            self._wids = {m.watchpoint(w.lo, w.hi, w.kind, dummy=w.dummy): w for w in self.watches}
+        for pc in set(self._bids) - pcs:
+            m.clear_breakpoint(self._bids.pop(pc))
+        for pc in pcs - set(self._bids):
+            self._bids[pc] = m.breakpoint(pc)
 
     # Checkpoints
 
@@ -342,11 +349,14 @@ class Session:
         return Stop(reason, self.m.cycle, self.m.mpu.pc, detail)
 
     def _step1(self):
-        """Execute one instruction, passing over watch hits; False when the CPU jams."""
+        """Execute one instruction, passing over watch hits and breakpoints; False when the
+        CPU jams."""
         m = self.m
+        m.drop_hits()
         start = m.cycle
         while not m.jammed and m.cycle == start:
             m.run(start + 1, boundary=True)
+        m.drop_hits()
         return not m.jammed
 
     # Forward
@@ -390,7 +400,7 @@ class Session:
     def _go(self, limit=None, extra=None, until=None, done="done"):
         limit = self.interval * 100 if limit is None else limit
         end = self.m.cycle + limit
-        self._arm()
+        self._arm(set(self.breaks) | set(extra or ()))
         pbar = tqdm(total=limit, disable=not self.progress, unit="cyc", unit_scale=True)
         try:
             while self.m.cycle < end:
@@ -406,55 +416,51 @@ class Session:
                     return stop
         finally:
             pbar.close()
+            self._arm(set(self.breaks))
         if not self._step1():
             return self._stop("jam")
         return self._stop("limit")
 
-    def _trap(self, mc):
-        if mc.cycle != self._from:
-            self._trapped = mc.stop = True
-        return False
-
     def _chunk(self, end, extra, done):
         """Run to ``end`` (an instruction boundary at or after it): the stop at a watch hit
         whose condition holds, a breakpoint (or ``extra`` pc) whose condition holds or a jam,
-        else None. Breakpoints are a trap on their pcs, passed over at the decode the run
-        starts on, so a run leaves the breakpoint it stands at."""
+        else None. The machine passes over the breakpoint at the decode a run starts on, so a
+        run leaves the breakpoint it stands at."""
         m = self.m
-        pcs = set(self.breaks) | set(extra)
-        if pcs:
-            m.set_trap(self._trap, pcs)
-        try:
-            while m.cycle < end:
-                self._from, self._trapped = m.cycle, False
-                m.run(end, boundary=True)
-                if m.jammed:
-                    return self._stop("jam")
-                stop = self._watched(m.last_stop)
-                if stop is None and self._trapped:
-                    if m.mpu.pc in extra and extra[m.mpu.pc]():
-                        return self._stop(done)
-                    stop = self._broken()
-                if stop is not None:
-                    return stop
-            return None
-        finally:
-            if pcs:
-                m.set_trap(None, set())
+        while m.cycle < end:
+            m.run(end, boundary=True)
+            if m.jammed:
+                return self._stop("jam")
+            hit = m.last_stop
+            if hit is None:
+                continue
+            if hit.reason != "break":
+                stop = self._watched(hit)
+            elif m.mpu.pc in extra and extra[m.mpu.pc]():
+                return self._stop(done)
+            else:
+                stop = self._broken()
+            if stop is not None:
+                return stop
+        return None
 
     def _steps(self, end, until, done):
         """Run to ``end`` an instruction at a time: the stop at a watch hit or breakpoint
-        whose condition holds, once ``until()`` holds or at a jam, else None."""
+        whose condition holds, once ``until()`` holds or at a jam, else None. ``until`` and the
+        breakpoints are checked at a decode once its hits are passed over."""
         m = self.m
         while m.cycle < end:
             start = m.cycle
             m.run(start + 1, boundary=True)
             if m.jammed:
                 return self._stop("jam")
-            stop = self._watched(m.last_stop)
+            hit = m.last_stop
+            if hit is None and m.cycle == start:
+                continue
+            stop = self._watched(hit)
             if stop is not None:
                 return stop
-            if m.cycle == start:
+            if not self._settled(hit):
                 continue
             if until():
                 return self._stop(done)
@@ -463,6 +469,13 @@ class Session:
                 return stop
         return None
 
+    def _settled(self, hit):
+        """Whether the decode the run stopped at owes no more stops: no hits wait, nor a
+        breakpoint behind the hit ``hit``."""
+        if hit is None or hit.reason == "break":
+            return True
+        return not self.m.pending_hits() and self.m.mpu.pc not in self._bids
+
     def _broken(self):
         b = self.breaks.get(self.m.mpu.pc)
         if b is None or (b.cond is not None and not self.evaluate(b.cond)):
@@ -470,20 +483,16 @@ class Session:
         return self._stop("break", "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
 
     def _watched(self, hit):
-        """The stop at watch hit ``hit`` (vagrant-moses ``Stop``, None for none) when a
-        watchpoint takes the access (its span and kind, a dummy one only with ``dummy``) and
-        its condition holds; else None. The machine reports an access once, for the first
-        watchpoint it meets, so every watchpoint is tried here."""
-        if hit is None:
+        """The stop at watch hit ``hit`` (vagrant-moses ``Stop``; None for none or a
+        breakpoint) when the condition of a watchpoint it met holds; else None."""
+        if hit is None or hit.reason != "watch":
             return None
-        kind = "w" if hit.old is not None else "r"
+        known = hit.write and hit.chip not in NO_OLD
         got = {"value": hit.value, "addr": hit.addr, "wpc": hit.pc}
-        known = hit.old is not None and self._has_old(hit.addr)
         if known:
             got["old"] = hit.old
-        for w in self.watches:
-            if not w.lo <= hit.addr <= w.hi or kind not in w.kind or (hit.dummy and not w.dummy):
-                continue
+        for wid in hit.targets:
+            w = self._wids[wid]
             if w.cond is None:
                 return self._found(hit, known)
             if (known or "old" not in w.cond.reads) and self.evaluate(w.cond, got):
@@ -491,19 +500,13 @@ class Session:
         return None
 
     def _found(self, hit, known):
-        if hit.old is None:
+        if not hit.write:
             what = "$%04X read $%02X" % (hit.addr, hit.value)
         else:
             was = "$%02X" % hit.old if known else "--"
             what = "$%04X = $%02X (was %s)" % (hit.addr, hit.value, was)
         dummy = " (dummy)" if hit.dummy else ""
         return self._stop("watch", "%s by $%04X%s" % (what, hit.pc, dummy))
-
-    def _has_old(self, addr):
-        """Whether a write to ``addr`` under the banking now replaces a byte it can tell: all
-        but SID and the I/O expansion areas with I/O mapped."""
-        io = int(mm.region(addr, self.m.bits | 0x30)) == mm.IO
-        return not io or peekable(addr)
 
     # Backward
 
@@ -610,9 +613,9 @@ def _takes(tap, end, step):
 
 def _boundary(m, limit):
     """``Machine.run`` to the first instruction boundary at or after ``limit``, passing over
-    watch hits."""
+    watch hits, breakpoints and a run that returns at the decode it starts on."""
     m.run(limit, boundary=True)
-    while m.cycle < limit and m.last_stop is not None and not m.jammed:
+    while m.cycle < limit and not m.jammed:
         m.run(limit, boundary=True)
 
 

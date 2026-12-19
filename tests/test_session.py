@@ -255,6 +255,17 @@ def test_watchpoints_survive_back_and_seek():
     assert stop.detail == here[1] and stop.cycle > here[0] + 500
 
 
+def test_breakpoints_survive_back_and_seek():
+    s = stub(interval=60)
+    s.break_at(LEAF, "x == 3")
+    here = s.cont().cycle
+    s.back(20)
+    assert s.cont().cycle == here
+    s.seek(0)
+    stop = s.cont()
+    assert (stop.reason, stop.cycle, s.regs()["x"]) == ("break", here, 3)
+
+
 #: Stores to $D020 with I/O mapped, then with RAM there ($01 = $34), then I/O again.
 BANKED = {
     0x1000: ["LDA #$05", "STA $D020", "LDA #$34", "STA $01", "LDA #$09", "STA $D020"],
@@ -383,19 +394,98 @@ def test_who_after_a_long_run_reaches_back_to_the_start():
     assert (got.writer.kind, got.writer.pc) == ("cpu", LEAF_STORE)
 
 
-def test_a_machine_with_drives_attached_runs_forward_only():
-    m = stub().m
+def with_drive(entry=MAIN, **kw):
+    m = stub(entry=entry).m
     m.attach_drive(8, "1541", None, rom=bytes(0x4000))
-    s = Session(m, interval=40)
+    return Session(m, **kw)
+
+
+def test_a_machine_with_drives_attached_reverses():
+    s = with_drive(interval=40)
+    start = (s.cycle, s.m.digest())
     s.break_at(LEAF_RTS)
     assert s.cont(limit=10**6).reason == "break" and s.step(3).reason == "step"
-    for refused in (s.back, lambda: s.seek(0), lambda: s.who(0x401)):
-        with pytest.raises(SessionError, match="refuses clone.*drives attached"):
-            refused()
+    here = (s.cycle, s.m.digest())
+    s.step(5)
+    assert s.back(5).reason == "back" and (s.cycle, s.m.digest()) == here
+    assert s.seek(0).reason == "start" and (s.cycle, s.m.digest()) == start
+    assert s.cont(limit=10**6).reason == "break" and s.peek(0x401) == 1
     s.delete()
     s.watch(0x401, cond="value == 8")
     stop = s.cont(limit=10**6)
     assert (stop.reason, stop.pc, s.peek(0x401)) == ("watch", LEAF_RTS, 8)
+    got = s.who(0x401)
+    assert got.writes["value"].tolist() == list(range(1, 9))
+    assert (got.writer.kind, got.writer.pc) == ("cpu", LEAF_STORE)
+
+
+def test_a_machine_with_drives_attached_leaves_its_start():
+    assert with_drive().step().pc == BODY
+    s = with_drive(entry=LEAF)
+    s.break_at(LEAF)
+    stop = s.finish()
+    assert (stop.reason, s.pc) == ("step", kernal.READY)
+    assert s.back().pc == LEAF_RTS
+
+
+def test_a_machine_with_drives_attached_profiles():
+    s = with_drive()
+    start = s.cycle
+    p = s.profile(9000)
+    assert p.cycles == s.cycle - start >= 9000 and LEAF in p.routines
+    assert s.back().reason == "back"
+
+
+def test_a_machine_that_refuses_clone_runs_forward_only():
+    m = stub().m
+    smc.Recorder(m, bytes(m.ram)).begin()
+    s = Session(m, interval=40)
+    s.break_at(LEAF_RTS)
+    assert s.cont().reason == "break" and s.step(3).reason == "step"
+    for refused in (s.back, lambda: s.seek(0), lambda: s.who(0x401)):
+        with pytest.raises(SessionError, match="refuses clone"):
+            refused()
+
+
+def test_a_hit_and_a_breakpoint_at_one_decode_stop_hit_first():
+    s = stub()
+    s.watch(0x401)
+    s.break_at(LEAF_RTS)
+    first, second = s.cont(), s.cont()
+    assert (first.reason, second.reason) == ("watch", "break")
+    assert first.pc == second.pc == LEAF_RTS and first.cycle == second.cycle
+    third = s.cont()
+    assert (third.reason, third.pc, s.peek(0x401)) == ("watch", LEAF_RTS, 2)
+    assert s.step().pc == SUB_RTS and s.cont().reason == "watch"
+
+
+def test_finish_settles_a_decode_before_its_breakpoint():
+    blocks = {0x1000: ["JSR $1100", "JMP $1000"], 0x1100: ["INC $0400", "RTS"]}
+    s = stub(blocks, entry=0x1100)
+    s.watch(0x400, kind="rw")
+    s.break_at(0x1103, "x == 99")
+    assert [s.finish().detail for _ in range(2)] == [
+        "$0400 read $00 by $1100",
+        "$0400 = $01 (was $00) by $1100",
+    ]
+    assert s.pc == 0x1103 and s.finish().pc == kernal.READY
+
+
+def test_overlapping_watchpoints_each_take_their_hits():
+    s = stub()
+    s.watch(0x0400, 0x0401, cond="value == 99")
+    s.watch(0x0401, cond="value == 2")
+    s.watch(0x0400, kind="r", cond="value == 3")
+    stop = s.cont()
+    assert (stop.pc, stop.detail) == (LEAF_RTS, "$0401 = $02 (was $01) by $1203")
+    assert s.cont().detail == "$0400 read $03 by $1200"
+
+
+def test_a_step_passes_over_the_hits_it_makes():
+    s = stub({0x1000: ["INC $0400", "INC $0400", "JMP $1003"]})
+    s.watch(0x400, kind="rw")
+    assert s.step().pc == 0x1003
+    assert s.cont().detail == "$0400 read $01 by $1003"
 
 
 def test_bank_views():
