@@ -81,6 +81,18 @@ def insn(text, addr):
     return row(text, addr)[23:].split(";")[0].strip()
 
 
+def sections(text):
+    """``{key: text}`` of each ``; ==== key (space) ====`` section of a listing."""
+    out, key = {}, None
+    for line in text.splitlines():
+        if line.startswith("; ==== "):
+            key = line.split()[2]
+            out[key] = ""
+        elif key is not None:
+            out[key] += line + "\n"
+    return out
+
+
 def info(path, *opts):
     code, out, err = cli("info", path, "--json", *opts)
     assert code == 0
@@ -103,17 +115,28 @@ def test_t1_run_decrypts_the_payload_and_takes_its_irq(progs, name, frames):
 
 
 @pytest.mark.parametrize("name,frames", T1)
-@gap("P1", "the listing is the load image, not the run's end state")
 def test_t1_payload_listed_decoded_at_its_run_address(progs, name, frames):
     got = row(listing(progs[name], frames=frames), 0xC000)
     assert got.startswith("C000  A9 25") and "LDA #$25" in got
 
 
 @needs_exomizer
-@gap("P2", "one listing mixes the cruncher's and the decrypt stage's bytes at one address")
+@gap(
+    "P2",
+    "the end-state listing joins the cruncher's and the decrypt stage's facts at one address",
+)
 def test_t1_exo_decrypt_stage_listed_as_its_own_generation(progs):
     got = row(listing(progs["t1_exo"], frames=EXO_FRAMES), 0x080D)
     assert got.startswith("080D  78") and "SEI" in got and "forms" not in got
+
+
+@needs_exomizer
+def test_t1_exo_stages_list_the_decrypt_stage_at_its_cut(progs):
+    got = sections(listing(progs["t1_exo"], "--stages", frames=EXO_FRAMES))
+    cut = [k for k, text in got.items() if "STAGE:" in row(text, 0x080D)]
+    assert len(cut) == 1 and cut[0] != "stage0"
+    assert "SEI" in row(got[cut[0]], 0x080D) and "forms" not in row(got[cut[0]], 0x080D)
+    assert row(got["stage0"], 0x080D).startswith("080D  BA")
 
 
 def test_rom_code_is_named_not_listed_as_brk(progs):
@@ -172,7 +195,6 @@ def test_t3_declared_copies_list_code_at_its_run_address(progs):
     assert "LDA #$02" in row(got, 0xD000) and "loaded at $086F" in row(got, 0xD000)
 
 
-@gap("P1", "code the run wrote is listed from the load image")
 def test_t3_copied_code_decoded_at_its_run_address(progs):
     got = listing(progs["t3_tricks"])
     assert "INC VIC_EXTCOL" in row(got, 0x0400) and "LDA #$02" in row(got, 0xD000)
@@ -184,7 +206,6 @@ def test_t3_copy_sources_linked_from_the_run(progs):
     assert "loaded at $0866" in row(got, 0x0400) and "loaded at $086F" in row(got, 0xD000)
 
 
-@gap("P2", "the decrypted block is listed with its encrypted bytes")
 def test_t3_decrypted_block_listed_decrypted(progs):
     enc = c64prot.t3_tricks()[1]["enc"]
     assert "LDA #$03" in row(listing(progs["t3_tricks"]), enc)
@@ -224,6 +245,16 @@ def test_t5_run_takes_both_irqs_the_stabiliser_and_the_nmi(progs):
     } <= lines
 
 
+def test_t3_stages_list_each_generation_from_its_cut(progs):
+    enc = c64prot.t3_tricks()[1]["enc"]
+    got = sections(listing(progs["t3_tricks"], "--stages"))
+    assert list(got) == ["stage0", "stage1", "stage2", "stage3"]
+    assert "STAGE: INC VIC_EXTCOL" in row(got["stage1"], 0x0400)
+    assert "STAGE: LDA #$02" in row(got["stage2"], 0xD000)
+    assert "STAGE: LDA #$03" in row(got["stage3"], enc)
+    assert "LDA #$03" not in row(got["stage0"], enc)
+
+
 def test_jam_ends_the_run_at_the_jam(progs):
     facts = observed(progs["jam"])
     assert max(s for s in facts.starts if s < 0xA000) == 0x0812
@@ -232,7 +263,6 @@ def test_jam_ends_the_run_at_the_jam(progs):
     assert "JAM" in row(got, 0x0812) and ".byte" in row(got, 0x0813)
 
 
-@gap("P1", "a jammed CPU and its PC are not reported")
 def test_jam_is_reported_with_its_pc(progs):
     _, err = info(progs["jam"], "--run", "--frames", str(FRAMES))
     assert "jam" in err.lower() and "$0812" in err

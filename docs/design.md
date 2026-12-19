@@ -11,6 +11,8 @@ of its own. Each capability it presents belongs to a library:
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
 | Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` on vagrant-moses' machine and ROMs |
+| The run's end state, a jammed CPU | awhbitahl `freerun.states` (`Cut("end")`, `RunState`: registers, `$00`/`$01`, RAM, `jammed`, beam) |
+| Stages and their listings (`--stages`) | awhbitahl `freerun.stages` (`Stage`: cut `pc`, `cycle`, `end`, `facts`, `state`) into dejennings `cli.FrontEnd.stages`, read by `sections.Stage.of` and listed by `sections.listings(stages=...)` |
 | Start states, certified facts | awhbitahl `provenance.starts`; `facts.certify(..., values=True, calls=[N or None per state])`, one call over every song (awhbitahl 0.8.0's planned pipeline) |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
@@ -28,10 +30,13 @@ of its own. Each capability it presents belongs to a library:
 
 The app's `Front` is a dejennings `cli.FrontEnd`: it adds the app's options to dejennings'
 parser and help, loads with the app's loader, and with `--run` gives dejennings the oracle of
-the run's facts and darc-cyty's extents, after `--entry` and `--overlay` apply.
+the run's facts and darc-cyty's extents, after `--entry` and `--overlay` apply. For a program
+that is not a `.sid` it also takes the run's end state as the image's memory and reports it on
+stderr; with `--stages` it gives dejennings the run's stages instead of the oracle.
 
 ## Library hooks wanted
 
 | Library | Hook | Why |
 |---|---|---|
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
+| dejennings | an end-state listing from stages: the last stage's memory, each address decoded with the facts of the last stage that executed it | the end-state listing joins every generation's facts, so an address two stages executed shows both opcodes (`forms`); P2's exomizer acceptance test waits on it |

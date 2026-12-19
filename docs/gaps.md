@@ -15,7 +15,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D2 | Containers: zip, gz, D64/D71/D81, T64, P00 | vagrant-moses `media`, app | done |
 | D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses | open (see P13) |
 | D3 | Run, then disassemble with the observed facts | awhbitahl `freerun`, app `--run` | done |
-| D4 | Unpacking: run until the program executes bytes it wrote | awhbitahl, dejennings | open PR (see P1, P2) |
+| D4 | Unpacking: run until the program executes bytes it wrote | awhbitahl, dejennings | done (P1, P2: the end state as the image, `--stages`) |
 | D5 | Comments, data types, named extents and labels in a project file; label export (VICE `.vs`, ACME, KickAss) | dejennings | open |
 | D6 | KickAss, 64tass and ca65 output, each round trip proven in CI | dejennings | open |
 | D7 | Inline data after `JSR` and callees that consume their return address | cloudchaymber, dejennings | open |
@@ -44,8 +44,8 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| P1 | Run state out of `freerun`: memory, CPU and chips at cuts and at the end; a jammed CPU and its PC | awhbitahl | open PR (awhbitahl#20, 0.8.0) |
-| P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | open PRs (awhbitahl#20 0.8.0, dejennings#5) |
+| P1 | Run state out of `freerun`: memory, CPU and chips at cuts and at the end; a jammed CPU and its PC | awhbitahl | done (awhbitahl 0.8.0 `freerun.states`, `RunState` with `jammed`: `--run` lists the end state's RAM and reports its CPU, port and beam, or the jam and its PC) |
+| P2 | Facts and listings per stage, cut at the first execution of a written byte | awhbitahl, dejennings | done for listings per stage (awhbitahl 0.8.0 `freerun.stages` into dejennings `listings(stages=...)` through `FrontEnd.stages`, `--stages`); the end-state listing by each address's last generation open (dejennings, [hooks](design.md#library-hooks-wanted)) |
 | P3 | ROM code under `--run` named or listed from verified ROMs | dejennings | done (dejennings 0.2.0, `--roms`) |
 | P4 | Copied blocks listed at their run address as `!pseudopc` | dejennings (presentation), awhbitahl (copy provenance from a run) | done for presentation (`--copy`); provenance from a run open |
 | P5 | Interrupt entries from entry events, not final vector values | awhbitahl | open PR (awhbitahl#20, 0.8.0) |
