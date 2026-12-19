@@ -16,6 +16,8 @@ jennings-handler dis game.prg --source --check    # ACME source, round trip prov
 jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
 jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
 jennings-handler dis tune.sid --run --songlengths Songlengths.md5   # extents for HVSC lengths
+jennings-handler dis packed.prg --run --frames 100                  # the run's end state, decoded
+jennings-handler dis packed.prg --run --frames 100 --stages         # one listing per stage
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"

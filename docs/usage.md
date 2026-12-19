@@ -45,6 +45,30 @@ tables play reads are listed as data rows with their strides and split word tabl
 goes to stderr and the listing has no extents. `--run` gives the facts itself, so it can't be
 combined with `--facts`.
 
+For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
+`freerun.states`, its `RunState` at `Cut("end")`): the end state's RAM becomes the image's
+memory, its segments and entries kept, so code the run copied, decrypted or unpacked is listed
+decoded at its run address with the run's facts. One line on stderr reports the end state:
+
+```
+run ended at $C022, cycle 393120: A=$1B X=$2E Y=$0A SP=$EE P=$35 $00=$2F $01=$37, raster line 300 cycle 55
+run CPU jammed at $0812, cycle 20: A=$01 X=$00 Y=$0A SP=$F1 P=$30 $00=$2F $01=$37, raster line 301 cycle 12
+```
+
+A CPU that stops at a `JAM` ends the run there, reported with its PC.
+
+`--stages` (with `--run`, on a program that is not a `.sid`) lists the run by generation
+instead: awhbitahl `freerun.stages` cuts the run at each first execution of a byte it wrote,
+and dejennings lists each stage under a `; ==== stageN (c64) ====` heading from its memory at
+the cut and its own facts (dejennings `sections.listings(stages=...)`; docs/rules.md,
+*Stages*). Stage 0 is the load image from the run's entry; each later stage's cut PC is a
+`STAGE` entry and its spans add the bytes earlier stages wrote. `dis`, `xref` and `info` list
+every stage; the end state is still reported on stderr.
+
+```
+jennings-handler dis cracked.prg --run --frames 100 --stages
+```
+
 `--songlengths FILE` (with `--run` on a `.sid`, and the `[sid]` extra) gives each wanted song
 the play-call count of its documented length in the HVSC `Songlengths.md5` at FILE
 (pysidtracker `songlength.song_calls`: the seconds listed under the file's MD5 times the play

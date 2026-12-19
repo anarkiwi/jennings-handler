@@ -4,8 +4,11 @@ import sys
 
 import pytest
 from conftest import BASIC, SLOTS, SYS, TABLE, d64, prg, sid, songlengths
+from vagrant_moses import roms
 
 from jennings_handler.cli import main
+
+needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
 
 
 def run_main(capsys, *argv):
@@ -159,3 +162,43 @@ def test_songlengths_pass_over_a_program_that_is_not_a_sid(capsys, write):
         lengths,
     )
     assert code == 0 and "D020  1000  rmw" in out
+
+
+#: At $1000: LDA #$E8, STA $1008, JMP $1008; $1008 is BRK until the store makes it INX, then
+#: JMP $1009 loops.
+SMC = bytes([0xA9, 0xE8, 0x8D, 0x08, 0x10, 0x4C, 0x08, 0x10, 0x00, 0x4C, 0x09, 0x10])
+RAW = "--base", "1000", "--entry", "1000", "--run", "--frames", "1"
+
+
+def row(out, addr):
+    return next((line for line in out.splitlines() if line.startswith("%04X " % addr)), "")
+
+
+@needs_roms
+def test_run_lists_the_end_state_and_reports_it(capsys, write):
+    path = write("smc.bin", SMC)
+    code, out, err = run_main(capsys, "dis", path, *RAW)
+    assert code == 0 and "INX" in row(out, 0x1008)
+    assert "run ended at $1009, cycle " in err
+    code, out, _ = run_main(capsys, "dis", path, "--base", "1000", "--entry", "1000")
+    assert code == 0 and "INX" not in row(out, 0x1008)
+
+
+@needs_roms
+def test_stages_list_each_generation(capsys, write):
+    code, out, err = run_main(capsys, "dis", write("smc.bin", SMC), *RAW, "--stages")
+    assert code == 0 and "run ended at $1009" in err
+    stage0, stage1 = out.split("; ==== stage1 (c64) ====")
+    assert stage0.startswith("; ==== stage0 (c64) ====")
+    assert "INX" not in row(stage0, 0x1008) and "STAGE: INX" in row(stage1, 0x1008)
+
+
+def test_stages_errors(capsys, write):
+    path = write("t.sid", sid())
+    code, _, err = run_main(capsys, "dis", path, "--stages")
+    assert code == 1 and "--stages needs --run" in err
+    code, _, err = run_main(capsys, "dis", path, "--run", "--stages")
+    assert code == 1 and "--stages needs a program that is not a .sid" in err
+    facts = write("f.json", b"{}")
+    code, _, err = run_main(capsys, "dis", path, "--run", "--stages", "--facts", facts)
+    assert code == 1 and "drop --facts" in err

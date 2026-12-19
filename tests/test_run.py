@@ -143,3 +143,43 @@ def test_documented_calls_are_each_wanted_songs_listed_length(write):
     assert run.documented_calls(img, lengths, [2]) == {2: 51}
     unlisted = write("Other.md5", songlengths((sid(songs=3, name="Other"), ["0:01"])))
     assert run.documented_calls(img, unlisted) == {1: None, 2: None, 3: None}
+
+
+def test_a_sid_has_no_end_state_or_stages():
+    img = jh.sid_image(sid())
+    assert run.end_state(img, 1) is None
+    with pytest.raises(run.RunError, match="--stages needs a program that is not a .sid"):
+        run.stages(img, 1)
+
+
+@needs_roms
+def test_snapshot_end_state_and_stages_resume_from_its_registers():
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])  # STA $0400, JMP $C003
+    mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
+    snap = jh.load_bytes(vsf(mem, 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
+    end = run.end_state(snap, 1)
+    assert not end.jammed and end.ram[0x0400] == 0x5A and end.port_data == 0x37
+    got = run.stages(snap, 1)
+    assert [s.pc for s in got] == [0xC000] and got[0].state.ram[0x0400] == 0
+
+
+@needs_roms
+def test_a_jam_is_the_end_state_and_described_with_its_pc():
+    img = jh.load_bytes(bytes([0xA9, 0x07, 0x02]), base=0x1000)
+    img.entry(0x1000, "entry")
+    end = run.end_state(img, 1)
+    assert end.jammed and end.pc == 0x1002 and end.a == 0x07
+    text = run.describe(end)
+    assert text.startswith("run CPU jammed at $1002, cycle ") and "A=$07" in text
+    assert "raster line %d cycle %d" % (end.line, end.line_cycle) in text
+
+
+@needs_roms
+def test_settle_gives_the_image_the_end_state_ram_and_keeps_its_segments():
+    img = jh.load_bytes(prg(0x0801, BASIC))
+    segments, entries = img.merged(), dict(img.entries)
+    end = run.end_state(img, 1)
+    assert run.describe(end).startswith("run ended at $")
+    assert run.settle(img, end) is img
+    assert (img.mem == end.ram).all() and img.merged() == segments and img.entries == entries
