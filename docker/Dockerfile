@@ -18,7 +18,7 @@ print('\n'.join(p['dependencies'] + p['optional-dependencies']['dev'] + p['optio
 FROM deps AS roms
 ENV VAGRANT_MOSES_ROMCACHE=/roms
 RUN python -c "from vagrant_moses import roms; \
-[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal')]"
+[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', *roms.DRIVE_ROMS)]"
 
 FROM roms AS test
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2

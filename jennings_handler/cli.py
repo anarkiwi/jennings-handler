@@ -16,7 +16,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import debug, inputs, query, run
+from . import debug, drives, inputs, query, run
 from .load import load
 
 __all__ = ["Front", "main"]
@@ -72,6 +72,7 @@ class Front(FrontEnd):
             "song without this option, is certified forever",
         )
         inputs.options(group)
+        drives.options(group)
 
     def load(self, args, loader, path, base, kind):
         return load(path, base, kind, args.file)
@@ -82,6 +83,8 @@ class Front(FrontEnd):
                 ("songlengths", "--songlengths"),
                 ("staged", "--stages"),
                 ("inputs", "--keys, --joy or --restore"),
+                ("drives", "--drive"),
+                ("no_drive", "--no-drive"),
             )
             for dest, flag in needs:
                 if getattr(args, dest):
@@ -90,11 +93,12 @@ class Front(FrontEnd):
         if args.frames < 1:
             raise run.RunError("--frames must be at least 1")
         progress = sys.stderr.isatty()
+        args.run_drives = drives.chosen(img, args.drives, args.no_drive)
         _resumed(img)
         if args.staged:
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
-            args.run_stages = run.stages(img, args.frames, progress, args.inputs)
+            args.run_stages = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
             args.run_facts = run.joined(args.run_stages)
             _end(img, args, progress)
             return None, []
@@ -102,10 +106,10 @@ class Front(FrontEnd):
         if args.songlengths and img.kind in ("psid", "rsid"):
             calls = run.documented_calls(img, args.songlengths, args.song)
         if run.program(img):
-            staged = run.stages(img, args.frames, progress, args.inputs)
+            staged = run.stages(img, args.frames, progress, args.inputs, args.run_drives)
             facts, observed = run.joined(staged), dejennings.end_facts(staged)
         else:
-            facts = run.observe(img, args.frames, args.song, progress, args.inputs)
+            facts = run.observe(img, args.frames, args.song, progress, args.inputs, args.run_drives)
             observed = run.oracle(facts)
         args.run_facts = facts
         run.name_entries(img, facts)
@@ -134,7 +138,7 @@ def _resumed(img):
 
 def _end(img, args, progress):
     """The end state of ``img``'s run (None for a .sid), reported on stderr."""
-    state = run.end_state(img, args.frames, progress, args.inputs)
+    state = run.end_state(img, args.frames, progress, args.inputs, args.run_drives)
     if state is not None:
         print(run.describe(state), file=sys.stderr)
     return state

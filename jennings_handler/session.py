@@ -2,14 +2,15 @@
 instruction boundaries, pc breakpoints and read and write watchpoints by its native
 ``breakpoint`` and ``watchpoint``, who-wrote-this by its SMC ``Recorder``, reverse execution
 by jennings' ``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``),
-and a profile."""
+and a profile. Disk drives on the serial bus are attached before the first checkpoint, so
+every replay has them."""
 
 from __future__ import annotations
 
 from typing import NamedTuple, Optional
 
 import numpy as np
-from awhbitahl import freerun
+from awhbitahl import freerun, peripherals
 from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
 from vagrant_moses import kernal, smc, vsf
@@ -128,16 +129,25 @@ class Session:
     of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with the SMC
     recorder armed) runs forward only: reverse execution and ``who`` raise. ``inputs`` are
     input events timed in frames from the session's start (:mod:`jennings_handler.inputs`),
-    scheduled on the machine (``Machine.schedule_inputs``)."""
+    scheduled on the machine (``Machine.schedule_inputs``); ``drives`` the ``(unit, model,
+    disk)`` put on its serial bus (awhbitahl ``peripherals.attach``, by
+    ``Machine.attach_drive``) before the first checkpoint."""
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
-    def __init__(self, machine, roms=None, interval=None, keep=KEEP, progress=False, inputs=()):
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def __init__(
+        self, machine, roms=None, interval=None, keep=KEEP, progress=False, inputs=(), drives=()
+    ):
         self.roms = dict(roms or {})
         self.interval = interval or freerun.frame_cycles(machine.ntsc)
         self.keep, self.progress = keep, progress
         self.breaks, self.watches = {}, []
         self._live, self.cps, self.refused = machine, None, None
+        try:
+            peripherals.attach(machine, drives)
+        except (ValueError, RomFetchError, NotImplementedError) as e:
+            raise SessionError("drives: %s" % e) from e
         if inputs:
             try:
                 machine.schedule_inputs(timed.cycles(inputs, machine.ntsc, machine.cycle))

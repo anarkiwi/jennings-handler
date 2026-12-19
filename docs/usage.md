@@ -13,6 +13,10 @@ commands.
 | `.sid` (PSID/RSID, v1-v5) | pypsid `SidFile` | init (the load address when 0) and play (when not 0). With the `[sid]` extra, each `JMP` of the slot table at the load address is a `slot` entry (pysidtracker `slots.add_slots`). A PSID takes the `$01` sidplayfp's driver banks in at each address (vagrant-moses `c64.psid_iomap`). An RSID takes `$37`, its slots too. An RSID at `$0801` without init is a BASIC program entered at its `SYS` line |
 | PRG, VICE snapshot (`.vsf`), 64 KiB dump, `PATH@ADDR` | dejennings `load` | the BASIC `SYS` target, or the snapshot's PC |
 | zip, gzip, D64/D71/D81, T64, PC64 `.p00`, nested in any order | vagrant-moses `media.iter_prgs` | those of the file inside |
+| G64, G71, NIB, NBZ, P64 | vagrant-moses `images.disks`, decoded to a D64 (a D71 for a G71) | those of the file inside |
+
+A file from a disk image keeps the disk (vagrant-moses `images.disks.load`) for the drive its
+runs put it in (*Drives on the serial bus*).
 
 The header fields of a `.sid` go to `info`. They are the name, author, released, load, init,
 play, songs, start song, version, clock, SID addresses and SID models.
@@ -121,6 +125,29 @@ They are vagrant-moses input events (`inputs.normalise`) given to awhbitahl's ru
 option, or an input the library refuses, is an error; without `--run`, `dis`, `xref` and `info`
 refuse them.
 
+### Drives on the serial bus
+
+`--run`, `--stages`, `where`, `who-writes` and `debug` run with disk drives on the serial bus. A
+program from a disk image has that disk in drive 8, of the model the image is made for: a 1571
+for a D71 or G71, a 1581 for a D81, else a 1541. Without a drive on a unit, the KERNAL's serial
+routines find no device there (ST `$80`).
+
+| Option | Drive |
+|---|---|
+| `--drive UNIT:MODEL[:IMAGE]` | a MODEL (`1541`, `1571` or `1581`) drive as UNIT (8 to 11), the disk image IMAGE in it (a D81 for a 1581), else empty; a drive 8 replaces the disk image's own (repeatable) |
+| `--no-drive` | no drive 8 with the disk image the program was loaded from |
+
+```
+jennings-handler dis game.d64 --run --no-drive                       # as if no drive answered
+jennings-handler who-writes game.prg c100 --drive 8:1541:data.d64 --drive 9:1571
+```
+
+They are awhbitahl's `drives=` on its runs and, in `debug`, attached to the machine before its
+first checkpoint (awhbitahl `peripherals.attach`, vagrant-moses `Machine.attach_drive`). The DOS
+ROMs come from vagrant-moses `roms.drive_rom`. A malformed option is an error; a drive the
+library refuses (a unit attached twice, a disk of the wrong kind for its model) is an error of
+the run or the session; without `--run`, `dis`, `xref` and `info` refuse both options.
+
 ## Queries over the run
 
 `where` and `who-writes` run a program that is not a `.sid` as `--run` does (a snapshot with its
@@ -129,7 +156,7 @@ CPU jammed), `unpacked` (the last stage's cut), `pc=ADDR` (the first execution o
 `cycle=N` (the first instruction from cycle N of the run) or `stage=K` (stage K's cut, as
 `--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (awhbitahl
 `freerun.cut`). Both take `--file`, `--base`, `--kind`, `--entry ADDR`, `--frames N`
-(default 3000) and the run's inputs (*Inputs to the run*).
+(default 3000), the run's inputs (*Inputs to the run*) and drives (*Drives on the serial bus*).
 
 `jennings-handler where IMAGE VALUE... [--text TEXT] [--at CUT]... [--max N]` searches RAM at
 each cut (default `cycle=0` and `end`; awhbitahl `freerun.states`, then `freerun.where`) for the
@@ -223,8 +250,8 @@ as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it
 booting), a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses
 vagrant-moses' ROM-less KERNAL stub instead (no boot). Options: `--file`, `--base`, `--kind`,
 `--entry ADDR`, `--frames N` (the most `run`, `next`, `finish` and `until` run; default 100),
-`--interval CYCLES` (between checkpoints; default a frame), and the run's inputs from the
-session's start (*Inputs to the run*).
+`--interval CYCLES` (between checkpoints; default a frame), the run's inputs from the
+session's start (*Inputs to the run*) and its drives (*Drives on the serial bus*).
 
 Commands are separated by `;` or new lines; `#` starts a comment. Addresses are hex; counts are
 decimal, `Nf` is N frames. A script stops at its first error.
@@ -291,8 +318,8 @@ How it works, each part a library call:
   `back` and `seek` replay from the latest one before the target, the start when the target is older
   than the kept ones, and a replay passing a checkpoint whose `Machine.digest()` differs is an
   error.
-- Drives: a session on a machine with drives attached (`Session(machine)` after vagrant-moses'
-  `Machine.attach_drive`) has every command, reverse execution, `who` and `profile` included:
+- Drives: a session on a machine with drives attached (`Session(machine, drives=...)`, or
+  `Session(machine)` after vagrant-moses' `Machine.attach_drive`) has every command, reverse execution, `who` and `profile` included:
   `clone()` copies the drives with their disks and `digest()` covers the serial bus. A machine
   that refuses `clone()` (vagrant-moses refuses it with the SMC recorder armed) runs forward
   only: `back`, `seek` and `who` are errors.

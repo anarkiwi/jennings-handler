@@ -19,12 +19,15 @@ marked expected to fail, naming the gap.
 
 ## With awhbitahl's run state
 
-- **Copy provenance (P4):** copied blocks linked to their load-image sources from the run.
+- **Copy provenance (P4):** copied blocks linked to their load-image sources from the run, once
+  vagrant-moses records origins natively and awhbitahl gives them as `Facts.copies`.
 
 ## With vagrant-moses track media
 
-- **Disks (P6, P7, P8):** `--run` on a disk image with an attached drive, so multi-load and
-  drive-code uploads run; uploaded drive code listed in its own space; a track map in `info`.
+- **Disks (P6b, P7, P8):** done: a run from a disk image has that disk in drive 8, more drives
+  by `--drive` (P6a, awhbitahl 0.8.3 `drives=`). Next: uploaded drive code (`M-W`/`M-E`) listed
+  in its own space from awhbitahl `Facts.drives` over a vagrant-moses per-drive SMC trace; a
+  track map in `info`.
 
 ## Later
 

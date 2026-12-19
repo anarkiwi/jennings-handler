@@ -9,7 +9,7 @@ import sys
 import dejennings
 from vagrant_moses import smc
 
-from . import inputs
+from . import drives, inputs
 from .expr import ExprError
 from .load import load
 from .session import KINDS, VIEWS, Session, SessionError, known_old, names
@@ -420,6 +420,7 @@ def parser(prog):
     )
     ap.add_argument("--script", metavar="FILE", help="a file of commands")
     inputs.options(ap)
+    drives.options(ap)
     return ap
 
 
@@ -436,6 +437,7 @@ def open_session(args):
         interval=args.interval,
         progress=sys.stderr.isatty(),
         inputs=args.inputs,
+        drives=drives.chosen(img, args.drives, args.no_drive),
     )
 
 

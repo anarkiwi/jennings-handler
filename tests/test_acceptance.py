@@ -13,10 +13,13 @@ from conftest import d64
 from vagrant_moses import roms
 
 import jennings_handler as jh
-from jennings_handler import inputs, run
+from jennings_handler import drives, inputs, run
 from jennings_handler.cli import main
 
 pytestmark = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
+needs_drive_roms = pytest.mark.skipif(
+    not roms.roms_available(roms.DRIVE_ROMS), reason="no drive DOS ROMs"
+)
 needs_exomizer = pytest.mark.skipif(
     c64prot.exomizer() is None, reason="no exomizer (docker/Dockerfile builds it)"
 )
@@ -159,11 +162,96 @@ def test_t2_open_without_a_drive_reports_device_not_present(progs):
     assert facts.writes[0xC102] == [0xAA]
 
 
-@gap("P6", "a run from a disk image has no drive on the serial bus")
+@needs_drive_roms
 def test_t2_open_from_a_disk_image_finds_its_drive(progs):
-    facts = observed(progs["t2_disk"])
+    img = jh.load(progs["t2_disk"])
+    facts = run.observe(img, FRAMES, drives=drives.chosen(img))
     assert facts.writes[0xC102] == [0xAA]
     assert facts.writes[0xC100] == [0x00]
+
+
+def st_writes(path, *opts):
+    """The ``who-writes`` log lines of the ``ST`` the t2 program stores at ``$C100``."""
+    code, out, err = cli("who-writes", path, "C100", "--log", "--frames", str(FRAMES), *opts)
+    assert code == 0, err
+    return [line.split("  ")[2] for line in out.splitlines() if line.startswith("cycle")]
+
+
+@needs_drive_roms
+@pytest.mark.parametrize(
+    "name,opts,st",
+    [
+        pytest.param("t2_disk", (), "$FF -> $00", id="disk-default"),
+        pytest.param("t2_disk", ("--no-drive",), "$FF -> $80", id="disk-no-drive"),
+        pytest.param("t2_iec", ("--drive", "8:1541"), "$FF -> $00", id="prg-empty-drive"),
+        pytest.param("t2_disk", ("--drive", "9:1571"), "$FF -> $00", id="disk-and-unit-9"),
+        pytest.param("t2_disk", ("--drive", "8:1571"), "$FF -> $00", id="disk-overridden"),
+    ],
+)
+def test_t2_status_follows_the_drives_on_the_bus(progs, name, opts, st):
+    assert st_writes(progs[name], *opts) == [st]
+
+
+@needs_drive_roms
+def test_t2_where_finds_the_status_a_disk_image_drive_gives(progs):
+    code, out, _ = cli("where", progs["t2_disk"], "00", "F0", "AA", "--at", "end")
+    assert code == 0 and "$C100" in out
+    code, out, _ = cli("where", progs["t2_disk"], "00", "F0", "AA", "--at", "end", "--no-drive")
+    assert code == 0 and "$C100" not in out
+
+
+@needs_drive_roms
+@pytest.mark.parametrize(
+    "opts,state",
+    [
+        pytest.param((), "X=$00", id="drive"),
+        pytest.param(("--no-drive",), "X=$03", id="no-drive"),
+    ],
+)
+def test_t2_run_from_a_disk_image_ends_with_its_drive(progs, opts, state):
+    for more in ((), ("--stages",)):
+        code, _, err = cli("dis", progs["t2_disk"], "--run", "--frames", str(FRAMES), *opts, *more)
+        assert code == 0 and state in err.splitlines()[-1]
+
+
+@needs_drive_roms
+@pytest.mark.parametrize(
+    "spec,why",
+    [
+        pytest.param(("8:1581:%s",), "MfmDisk", id="model-refuses-the-disk"),
+        pytest.param(("9:1541", "9:1571"), "9", id="unit-twice"),
+    ],
+)
+def test_t2_drives_the_library_refuses_are_run_errors(progs, spec, why):
+    opts = [o for s in spec for o in ("--drive", s.replace("%s", progs["t2_disk"]))]
+    code, _, err = cli("who-writes", progs["t2_iec"], "C100", *opts)
+    assert code == 1 and "error: --run:" in err and why in err
+
+
+def debug_lines(path, *opts):
+    code, out, err = cli("debug", path, *opts, "--do", "until 082F; mem C100 1; back 2; regs")
+    assert code == 0, err
+    return out
+
+
+@needs_drive_roms
+@pytest.mark.parametrize(
+    "opts,st",
+    [
+        pytest.param((), "00", id="drive"),
+        pytest.param(("--no-drive",), "80", id="no-drive"),
+    ],
+)
+def test_t2_debug_session_has_the_disk_image_drive_and_steps_back(progs, opts, st):
+    out = debug_lines(progs["t2_disk"], *opts)
+    assert "cpu C100  %s" % st in out
+    assert "\n  082A  8D 00 C1" in out.split("> back 2")[1]
+
+
+@needs_drive_roms
+def test_t2_debug_refuses_a_drive_the_library_refuses(progs):
+    code, _, err = cli("debug", progs["t2_iec"], "--drive", "8:1581:" + progs["t2_disk"])
+    assert code == 1 and "drives:" in err
 
 
 def test_t3_run_executes_copied_under_io_and_decrypted_code(progs):
