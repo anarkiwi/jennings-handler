@@ -3,7 +3,19 @@ import subprocess
 import sys
 
 import pytest
-from conftest import BASIC, SLOTS, SYS, TABLE, d64, prg, sid, songlengths
+from conftest import (
+    BASIC,
+    SLOTS,
+    SYS,
+    TABLE,
+    d64,
+    prg,
+    sid,
+    songlengths,
+    snapshot_mem,
+    vsf,
+    vsf_chips,
+)
 from vagrant_moses import roms
 
 from jennings_handler.cli import main
@@ -68,6 +80,13 @@ def test_errors(capsys, write):
     disk = write("d.d64", d64([("ONE", prg(0x0801, BASIC)), ("TWO", prg(0x1000, b"\x60"))]))
     code, _, err = run_main(capsys, "info", disk)
     assert code == 1 and "pick one with --file" in err
+
+
+def test_top_level_help_lists_debug_and_the_queries(capsys):
+    assert main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert "trace,debug,where,who-writes}" in out
+    assert "\n    where  " in out and "\n    who-writes  " in out
 
 
 def test_help_lists_both_option_sets(capsys):
@@ -202,3 +221,73 @@ def test_stages_errors(capsys, write):
     facts = write("f.json", b"{}")
     code, _, err = run_main(capsys, "dis", path, "--run", "--stages", "--facts", facts)
     assert code == 1 and "drop --facts" in err
+
+
+@needs_roms
+def test_where_shows_each_cut_and_what_changed(capsys, write):
+    path = write("smc.bin", SMC)
+    argv = "where", path, "--base", "1000", "--entry", "1000", "--frames", "1"
+    code, out, _ = run_main(capsys, *argv, "E8", "$4C0910")
+    first, end, diff = out.splitlines()
+    assert code == 0 and first.startswith("cycle=0      cycle ") and first.endswith(": none")
+    assert end.startswith("end          cycle ") and "pc $1009: 1 at $1008" in end
+    assert diff.split() == ["new", "$1008;", "gone", "none"]
+    code, out, _ = run_main(capsys, *argv, "--text", "\xa9\xe8", "--at", "end")
+    assert code == 0 and out.rstrip().endswith(": 1 at $1000")
+    code, out, _ = run_main(capsys, *argv, "08", "10", "--at", "end", "--max", "1")
+    assert code == 0 and out.rstrip().endswith(": 2 at $1003 and 1 more")
+    code, out, _ = run_main(capsys, *argv, "4C", "--at", "pc=2000")
+    assert code == 0 and out == "pc=2000      not reached\n"
+
+
+@needs_roms
+def test_who_writes_shows_each_bytes_last_writer_and_the_log(capsys, write):
+    path = write("smc.bin", SMC)
+    argv = "who-writes", path, "--base", "1000", "--entry", "1000", "--frames", "1"
+    code, out, _ = run_main(capsys, *argv, "1007:1008", "--log")
+    lines = out.splitlines()
+    assert code == 0 and lines[0] == "$1007  no write changed it"
+    assert lines[1].startswith("$1008  by $1002 (cpu, op $8D) at cycle ")
+    assert lines[2].startswith("cycle ") and lines[2].endswith(
+        "$1008  $00 -> $E8  by $1002 (cpu, op $8D)"
+    )
+    code, out, _ = run_main(capsys, *argv, "1008", "--at", "pc=2000")
+    assert code == 0 and out == "pc=2000 not reached\n"
+
+
+@pytest.mark.parametrize(
+    "argv, why",
+    [
+        (("where",), "give a VALUE or --text"),
+        (("where", "ABC"), "not hex bytes: 'ABC'"),
+        (("where", "ZZ"), "not hex bytes: 'ZZ'"),
+        (("where", "01", "--at", "soon"), "not a cut"),
+        (("where", "01", "--frames", "0"), "--frames must be at least 1"),
+        (("where", "01", "--max", "0"), "--max must be at least 1"),
+        (("who-writes", "2000-1000"), "empty range"),
+        (("who-writes", "1000", "--limit", "0"), "--limit must be at least 1"),
+        (("who-writes", "10000"), "address out of range"),
+    ],
+)
+def test_query_errors(capsys, write, argv, why):
+    path = write("smc.bin", SMC)
+    name, *rest = argv
+    code, _, err = run_main(capsys, name, path, "--base", "1000", "--entry", "1000", *rest)
+    assert code == 1 and err.startswith("jennings-handler %s: error: " % name) and why in err
+
+
+def test_queries_refuse_a_sid(capsys, write):
+    code, _, err = run_main(capsys, "who-writes", write("t.sid", sid()), "1000")
+    assert code == 1 and "who-writes needs a program that is not a .sid" in err
+
+
+@needs_roms
+def test_run_reports_interrupt_beams_and_a_snapshot_without_chip_state(capsys, write):
+    path = write("s.vsf", vsf(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
+    code, out, err = run_main(capsys, "info", path, "--run", "--frames", "2")
+    assert code == 0 and "no x64sc chip state: resumed on a booted C64" in err
+    assert "irq $FF48 entered at raster line " in err and "entry     $FF48  irq" in out
+    path = write("c.vsf", vsf_chips(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
+    code, out, err = run_main(capsys, "info", path, "--run", "--frames", "2")
+    assert code == 0 and "chip state" not in err and "entered at" not in err
+    assert "$FF48" not in out

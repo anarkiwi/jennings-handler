@@ -4,10 +4,12 @@
 import gzip
 import hashlib
 import io
+import struct
 import zipfile
 
 import pytest
 from pypsid import write_psid
+from vagrant_moses import vsf as vice
 
 #: A player at $1000: JMP slots to init and play; init clears the index at $FB; play writes
 #: the table at $1020 indexed by it to $D400 and steps it through eight entries.
@@ -121,6 +123,51 @@ def vsf(mem, pc, port=0x37, regs=(0, 0, 0, 0xF6, 0x24)):
     ram = bytes([port, 0x2F, 0, 0]) + bytes(mem)
     head = b"VICE Snapshot File\x1a" + bytes([1, 1]) + b"C64".ljust(16, b"\0")
     return head + module(b"MAINCPU", cpu) + module(b"C64MEM", ram)
+
+
+#: The VIC-II registers an x64sc snapshot's chips hold: the screen on, no raster interrupt.
+VIC_REGS = bytes(0x11) + bytes([0x1B]) + bytes(4) + bytes([0xC8, 0, 0x15]) + bytes(0x40 - 0x19)
+
+
+def _vic(model):
+    """x64sc's ``VIC-II`` 1.3 module body: ``model`` (0-2 PAL, 3-4 NTSC), the beam at line 0."""
+    head = struct.pack("<B64sIIIBBIB", model, VIC_REGS, 0, 0, 0, 0, 0, 0, 0)
+    tail = [b"", b"", 0, 0, b"", 0, 1] + [0] * 18 + [0x81] + [0] * 8 + [b"\x0e" * 1024]
+    sprites = struct.pack("<IBBBBi", 0, 0, 0, 0, 0, 0) * 8
+    # pylint: disable-next=protected-access
+    return head + struct.pack(vice._VIC_TAIL.format, *tail) + sprites
+
+
+def snapshot_mem():
+    """64 KiB of RAM with ``STA $0400, JMP $C003`` at ``$C000`` and the KERNAL's IRQ vector."""
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])
+    mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
+    return mem
+
+
+def vsf_chips(mem, pc, port=0x37, regs=(0, 0, 0, 0xF6, 0x24), model=0):
+    """An x64sc (``C64SC``) snapshot of :func:`vsf`'s ``MAINCPU`` and ``C64MEM`` with chip
+    state: a ``VIC-II`` of ``model`` and two ``CIA`` s with every timer stopped and every
+    interrupt masked."""
+
+    def module(name, major, minor, body):
+        head = name.ljust(16, b"\0") + bytes([major, minor])
+        return head + (22 + len(body)).to_bytes(4, "little") + body
+
+    a, x, y, sp, p = regs
+    cpu = bytes(4) + bytes([a, x, y, sp]) + pc.to_bytes(2, "little") + bytes([p])
+    ram = bytes([port, 0x2F, 0, 0]) + bytes(mem)
+    head = vice.MAGIC + bytes([2, 0]) + b"C64SC".ljust(16, b"\0")
+    head += vice.VERSION_MAGIC + bytes([3, 10, 0, 0, 0, 0, 0, 0])
+    return (
+        head
+        + module(b"MAINCPU", 1, 0, cpu)
+        + module(b"C64MEM", 1, 0, ram)
+        + module(b"VIC-II", 1, 3, _vic(model))
+        + module(b"CIA1", 2, 5, bytes(77))
+        + module(b"CIA2", 2, 5, bytes(77))
+    )
 
 
 @pytest.fixture

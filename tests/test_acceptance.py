@@ -121,10 +121,6 @@ def test_t1_payload_listed_decoded_at_its_run_address(progs, name, frames):
 
 
 @needs_exomizer
-@gap(
-    "P2",
-    "the end-state listing joins the cruncher's and the decrypt stage's facts at one address",
-)
 def test_t1_exo_decrypt_stage_listed_as_its_own_generation(progs):
     got = row(listing(progs["t1_exo"], frames=EXO_FRAMES), 0x080D)
     assert got.startswith("080D  78") and "SEI" in got and "forms" not in got
@@ -215,13 +211,7 @@ def test_t3_decrypted_block_listed_decrypted(progs):
     "opts",
     [
         pytest.param((), id="static"),
-        pytest.param(
-            ("--run", "--frames", str(FRAMES)),
-            id="run",
-            marks=gap(
-                "P5", "run entries come from the vectors' final values, not the entry events"
-            ),
-        ),
+        pytest.param(("--run", "--frames", str(FRAMES)), id="run"),
     ],
 )
 def test_t5_entries_name_the_vector_handlers_irq_and_nmi(progs, opts):
@@ -243,6 +233,33 @@ def test_t5_run_takes_both_irqs_the_stabiliser_and_the_nmi(progs):
         "D020 08CF rmw VIC_EXTCOL fact",
         "DD0D 08D2 read CIA2_ICR fact",
     } <= lines
+
+
+def test_t5_run_reports_the_beam_each_handler_is_entered_at(progs):
+    _, err = info(progs["t4_raster"], "--run", "--frames", str(FRAMES))
+    sym = c64prot.t4_raster()[1]
+    lines = {line.split(" entered at ")[0]: line for line in err.splitlines()}
+    assert "raster line 48 cycle " in lines["irq $%04X" % sym["irq1"]]
+    assert "raster line 49 cycle " in lines["irq $%04X" % sym["irq2"]]
+    assert "nmi $%04X" % sym["nmi"] in lines
+
+
+def test_t3_where_finds_the_decrypted_block_only_after_its_stage(progs):
+    enc = c64prot.t3_tricks()[1]["enc"]
+    code, out, _ = cli(
+        "where", progs["t3_tricks"], "A9", "03", "--frames", str(FRAMES), "--at", "stage=2"
+    )
+    before = out.splitlines()[0]
+    code3, out3, _ = cli(
+        "where", progs["t3_tricks"], "A9", "03", "--frames", str(FRAMES), "--at", "stage=3"
+    )
+    assert code == code3 == 0
+    assert "$%04X" % enc not in before and "$%04X" % enc in out3.splitlines()[0]
+
+
+def test_t3_who_writes_the_screen_copy(progs):
+    code, out, _ = cli("who-writes", progs["t3_tricks"], "0400", "--frames", str(FRAMES))
+    assert code == 0 and out.startswith("$0400  by $") and "(cpu, op $9D)" in out
 
 
 def test_t3_stages_list_each_generation_from_its_cut(progs):

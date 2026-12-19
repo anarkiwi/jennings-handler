@@ -15,6 +15,7 @@ from conftest import (
     sid,
     t64,
     vsf,
+    vsf_chips,
     zipped,
 )
 
@@ -170,3 +171,10 @@ def test_no_slots_without_pysidtracker(monkeypatch):
     monkeypatch.setitem(sys.modules, "pysidtracker.slots", None)
     img = jh.sid_image(sid(image=SLOTS, init=0x1000, play=0x1003))
     assert img.entries == {0x1000: "init", 0x1003: "play"}
+
+
+def test_a_snapshot_keeps_its_bytes_for_its_chip_state(write):
+    data = vsf_chips(bytes(0x10000), 0x1234)
+    assert getattr(jh.load(write("s.vsf", data)), "vsf") == data
+    assert getattr(jh.load_bytes(data), "vsf") == data
+    assert not hasattr(jh.load_bytes(prg(0x0801, BASIC)), "vsf")

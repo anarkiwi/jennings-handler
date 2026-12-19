@@ -1,7 +1,8 @@
 """Anything a C64 analyst is handed, as a dejennings ``Image`` with its entries: a ``.sid``
 through pypsid, disk and tape images, archives and PC64 files through vagrant-moses
 ``media`` (one file picked by name), and everything else through dejennings' own loader
-(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``)."""
+(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``). A VICE snapshot keeps
+its bytes as ``vsf``, for its chip state on resume."""
 
 from __future__ import annotations
 
@@ -112,6 +113,13 @@ def _pick(found, name, want):
     return hits[0]
 
 
+def _keep(img, data):
+    """``img`` with a VICE snapshot's bytes ``data`` as ``vsf``."""
+    if img.kind == "vsf":
+        img.vsf = bytes(data)
+    return img
+
+
 def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
     """The ``Image`` of ``data``: a PSID/RSID by :func:`sid_image`, else dejennings'
     ``load_bytes``; a container's file named ``file`` (its path inside the container, its
@@ -122,6 +130,7 @@ def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
         img = sid_image(data)
     else:
         img = dejennings.load_bytes(data, base, kind)
+    _keep(img, data)
     if path != name:
         img.header["file"] = path
     return img
@@ -135,7 +144,7 @@ def load(path, base=None, kind=None, file=None):
         img = dejennings.load(path, base, kind)
         if file is not None:
             raise dejennings.LoadError("%s is not a container: --file %s" % (path, file))
-        return img
+        return _keep(img, p.read_bytes()) if img.kind == "vsf" else img
     try:
         data = p.read_bytes()
     except OSError as e:

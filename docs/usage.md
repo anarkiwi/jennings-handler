@@ -2,8 +2,9 @@
 
 `jennings-handler COMMAND IMAGE [options]` runs a dejennings command on any input. The commands
 are `dis`, `xref`, `find`, `info`, `hex` and `trace`, with every dejennings option (dejennings
-docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `debug` is the
-app's own command ([below](#debug)).
+docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `debug`
+([below](#debug)), `where` and `who-writes` ([queries](#queries-over-the-run)) are the app's own
+commands.
 
 ## Inputs
 
@@ -30,11 +31,26 @@ interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
   `--frames N` frames (default 3000). A PSID runs with the VIC and CIA interrupts masked, as
   under a PSID driver. An RSID runs its own interrupts.
 - **A PRG:** from its BASIC `SYS` target, or an `--entry`, for `--frames` frames.
-- **A VICE snapshot:** resumed with its registers and `$00`/`$01`, for `--frames` frames.
+- **A VICE snapshot:** resumed with its registers and `$00`/`$01`, for `--frames` frames. An
+  x64sc snapshot (a `C64SC` one with a `VIC-II` module) also resumes its CIAs, VIC-II, SIDs and
+  REU as the snapshot holds them, PAL or NTSC as its VIC-II is (awhbitahl `freerun.resume`,
+  `states` and `stages` with `chips=`, vagrant-moses `vsf.machine`). Any other snapshot resumes
+  on a booted C64 with its RAM and registers, and stderr says so:
+  `the snapshot has no x64sc chip state: resumed on a booted C64 with its RAM and registers`.
 
 The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails with the reason.
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
-each instruction read or stored, and interrupt entries) are dejennings' oracle. For a `.sid`
+each instruction read or stored, and interrupt entries) are dejennings' oracle. Each interrupt
+entry is named `irq` or `nmi` from the run's entry events (awhbitahl `Facts.entries`), as an
+entry of the image where it has none; one line per handler on stderr gives the raster line and
+line cycle of each beam position the CPU began entering it at (`Facts.entry_beams`; the first
+eight, then how many more):
+
+```
+irq $085E entered at raster line 48 cycle 7, line 48 cycle 8, line 302 cycle 45
+nmi $08CE entered at raster line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 and 11 more
+```
+ For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
 `provenance.starts`), all songs in one `facts.certify(..., calls=[...])` (awhbitahl 0.8.0's
 planned pipeline): a song certifies every call, or, where its play-call count
@@ -48,7 +64,10 @@ combined with `--facts`.
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
 `freerun.states`, its `RunState` at `Cut("end")`): the end state's RAM becomes the image's
 memory, its segments and entries kept, so code the run copied, decrypted or unpacked is listed
-decoded at its run address with the run's facts. One line on stderr reports the end state:
+decoded at its run address. Its oracle is the run's stages (awhbitahl `freerun.stages`, as
+`--stages` cuts them) through dejennings `end_facts`: each address is decoded with the facts of
+the last stage that executed it, so an earlier generation's opcodes at that address are left
+out (dejennings docs/rules.md, *Stages*). One line on stderr reports the end state:
 
 ```
 run ended at $C022, cycle 393120: A=$1B X=$2E Y=$0A SP=$EE P=$35 $00=$2F $01=$37, raster line 300 cycle 55
@@ -75,6 +94,50 @@ the play-call count of its documented length in the HVSC `Songlengths.md5` at FI
 rate of its playroutine cadence, rounded up), so its extents are certified for those calls.
 A song the file does not list is certified forever, as is every song without the option.
 `run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
+
+## Queries over the run
+
+`where` and `who-writes` run a program that is not a `.sid` as `--run` does (a snapshot with its
+chip state too) and query the run at its cuts. A cut is `end` (the end of the run, or where the
+CPU jammed), `unpacked` (the last stage's cut), `pc=ADDR` (the first execution of ADDR),
+`cycle=N` (the first instruction from cycle N of the run) or `stage=K` (stage K's cut, as
+`--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (awhbitahl
+`freerun.cut`). Both take `--file`, `--base`, `--kind`, `--entry ADDR` and `--frames N`
+(default 3000).
+
+`jennings-handler where IMAGE VALUE... [--text TEXT] [--at CUT]... [--max N]` searches RAM at
+each cut (default `cycle=0` and `end`; awhbitahl `freerun.states`, then `freerun.where`) for the
+value: hex bytes in memory order, or `--text`. Each cut gives one line with its cycle, the pc
+about to execute, the number of hits and the first `--max` (default 32) addresses (or `none`),
+then what is new and gone since the cut before it:
+
+```
+jennings-handler where packed.prg A9 03 --at cycle=0 --at stage=1 --at end
+cycle=0      cycle 12 pc $E5CD: none
+stage=1      cycle 151 pc $0400: none
+end          cycle 393121 pc $0863: 1 at $0875
+             new $0875; gone none
+```
+
+A cut the run never reaches is `not reached`.
+
+`jennings-handler who-writes IMAGE RANGE [--at CUT] [--log] [--limit N]` names the last writer
+of each byte of RANGE (`ADDR`, `LO-HI` or `LO:HI`, hex, inclusive) up to the cut (default `end`;
+awhbitahl `freerun.who_writes`): its pc, the writer's kind (`cpu`, `cpu_port`, ...), the opcode
+of a CPU store and the cycle, or that no write changed the byte. `--log` adds every write kept
+(the latest `--limit`, default vagrant-moses' `smc.WATCH_LIMIT`), oldest first, and how many
+were dropped. The host's own writes are not kept.
+
+```
+jennings-handler who-writes cracked.prg 0400-0401 --at stage=1 --log
+$0400  by $0816 (cpu, op $9D) at cycle 136
+$0401  no write changed it
+cycle 122  $0401  $20 -> $20  by $0816 (cpu, op $9D)
+cycle 136  $0400  $20 -> $EE  by $0816 (cpu, op $9D)
+```
+
+`run.where(img, frames, value, at)` and `run.who_writes(img, frames, lo, hi, at, limit)` give
+the same from Python.
 
 ## Coverage listings
 
@@ -130,7 +193,8 @@ jennings-handler debug game.prg --do "break 0810; run; regs; mem 0400 16; back; 
 The program is placed in a C64 booted with the real ROMs (vagrant-moses `kernal.boot`; a PRG
 as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it: a PRG at its
 `SYS` target with a return to BASIC's idle loop pushed, a snapshot with its RAM, registers and
-`$00`/`$01`, a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses
+`$00`/`$01` (an x64sc snapshot with its chip state, vagrant-moses `vsf.machine`, instead of
+booting), a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses
 vagrant-moses' ROM-less KERNAL stub instead (no boot). Options: `--file`, `--base`, `--kind`,
 `--entry ADDR`, `--frames N` (the most `run`, `next`, `finish` and `until` run; default 100),
 `--interval CYCLES` (between checkpoints; default a frame).

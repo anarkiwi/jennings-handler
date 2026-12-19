@@ -2,7 +2,8 @@
 
 Every dejennings command (dis, xref, find, info, hex, trace) over a PRG, a VICE snapshot, a
 dump, PATH@ADDR, a .sid, or a file inside a disk image, tape image, zip, gzip or PC64 file,
-and ``debug``, a debugger session (:mod:`jennings_handler.debug`).
+``debug``, a debugger session (:mod:`jennings_handler.debug`), and ``where`` and
+``who-writes``, queries over the run (:mod:`jennings_handler.query`).
 """
 
 from __future__ import annotations
@@ -11,17 +12,18 @@ import contextlib
 import io
 import sys
 
+import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import debug, run
+from . import debug, query, run
 from .load import load
 
 __all__ = ["Front", "main"]
 
 PROG = "jennings-handler"
 #: Frames ``--run`` takes by default: per song for a .sid, else from the entry.
-FRAMES = 3000
+FRAMES = run.FRAMES
 
 
 class Front(FrontEnd):
@@ -82,6 +84,7 @@ class Front(FrontEnd):
         if args.frames < 1:
             raise run.RunError("--frames must be at least 1")
         progress = sys.stderr.isatty()
+        _resumed(img)
         if args.staged:
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
@@ -91,7 +94,15 @@ class Front(FrontEnd):
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
             calls = run.documented_calls(img, args.songlengths, args.song)
-        observed = run.oracle(run.observe(img, args.frames, args.song, progress))
+        if run.program(img):
+            staged = run.stages(img, args.frames, progress)
+            facts, observed = run.joined(staged), dejennings.end_facts(staged)
+        else:
+            facts = run.observe(img, args.frames, args.song, progress)
+            observed = run.oracle(facts)
+        for line in run.beams(facts):
+            print(line, file=sys.stderr)
+        run.name_entries(img, facts)
         state = _end(img, args.frames, progress)
         if state is not None:
             run.settle(img, state)
@@ -99,6 +110,16 @@ class Front(FrontEnd):
 
     def stages(self, args, img):
         return getattr(args, "run_stages", [])
+
+
+def _resumed(img):
+    """Report on stderr a VICE snapshot without chip state to resume with."""
+    if img.kind == "vsf" and run.chips(img) is None:
+        print(
+            "the snapshot has no x64sc chip state: resumed on a booted C64 with its RAM and "
+            "registers",
+            file=sys.stderr,
+        )
 
 
 def _end(img, frames, progress):
@@ -113,24 +134,29 @@ DEBUG = "debug", "a debugger session: step, break, watch, reverse, who wrote, pr
 
 
 def _help():
-    """dejennings' top-level help with ``debug`` among the commands."""
+    """dejennings' top-level help with ``debug`` and the queries among the commands."""
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         try:
             dejennings_main(["--help"], prog=PROG, front=Front())
         except SystemExit:
             pass
-    text = buf.getvalue().replace("trace}", "trace,%s}" % DEBUG[0])
+    more = [DEBUG] + [(name, h) for name, (h, _, _) in query.COMMANDS.items()]
+    text = buf.getvalue().replace("trace}", "trace,%s}" % ",".join(n for n, _ in more))
     head, sep, tail = text.partition("\noptions:")
-    return head.rstrip("\n") + "\n    %-19s %s\n" % DEBUG + sep + tail
+    rows = "".join("\n    %-19s %s" % m for m in more)
+    return head.rstrip("\n") + rows + "\n" + sep + tail
 
 
 def main(argv=None):
-    """Run a dejennings command over any input (:func:`jennings_handler.load.load`), or
-    ``debug`` (:func:`jennings_handler.debug.main`)."""
+    """Run a dejennings command over any input (:func:`jennings_handler.load.load`),
+    ``debug`` (:func:`jennings_handler.debug.main`) or a query
+    (:func:`jennings_handler.query.main`)."""
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == [DEBUG[0]]:
         return debug.main(argv[1:], prog="%s %s" % (PROG, DEBUG[0]))
+    if argv[:1] and argv[0] in query.COMMANDS:
+        return query.main(argv[0], argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] in (["-h"], ["--help"]):
         print(_help(), end="")
         return 0

@@ -1,17 +1,20 @@
 """Facts from running a loaded program, as dejennings takes them: awhbitahl's observed facts of
 the program running free on a C64 with ROMs and interrupts (``awhbitahl.freerun``) as an
-``Oracle``, the run's stages and end state (``freerun.stages``, ``freerun.states``), and
-darc-cyty's presentation extents of play's certified facts as ``Extent``\\ s."""
+``Oracle`` with its interrupt entries named, the run's stages and end state (``freerun.stages``,
+``freerun.states``), where a value lives at the run's cuts (``freerun.where``), who writes a
+range (``freerun.who_writes``), a VICE snapshot resumed with its chip state, and darc-cyty's
+presentation extents of play's certified facts as ``Extent``\\ s."""
 
 from __future__ import annotations
 
+import functools
 import sys
 
 import dejennings
 from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
 from darc_cyty import extents as layout
-from vagrant_moses import memmap
+from vagrant_moses import memmap, vsf
 from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
@@ -19,17 +22,24 @@ from jennings_handler.listing import facts_oracle
 
 __all__ = [
     "RunError",
+    "beams",
+    "chips",
     "describe",
     "documented_calls",
     "end_state",
     "entry",
     "extents",
+    "name_entries",
     "observe",
+    "joined",
     "oracle",
+    "program",
     "scope",
     "settle",
     "songs",
     "stages",
+    "where",
+    "who_writes",
 ]
 
 #: The volatile ranges the runs and proofs take: the C64's I/O window.
@@ -38,6 +48,10 @@ VOLATILE = tuple(tuple(v) for v in memmap.VOLATILE)
 ENTRIES = ("entry", "sys", "pc")
 #: The registers and port a snapshot resumes with.
 REGS = ("a", "x", "y", "sp", "p", "port_dir", "port_data")
+#: Frames a run takes by default: per song for a .sid, else from the entry.
+FRAMES = 3000
+#: The beam positions :func:`beams` shows per handler before it counts the rest.
+BEAMS = 8
 
 
 class RunError(dejennings.LoadError):
@@ -78,8 +92,33 @@ def _start(img):
     return pc, img.mem, img.merged()
 
 
+def chips(img):
+    """The VICE snapshot bytes ``img`` was loaded from when they hold x64sc's chip state (a
+    ``VIC-II`` module vagrant-moses ``vsf.chips`` reads), as ``freerun`` takes ``chips=``;
+    else None, and a snapshot is resumed on a booted C64."""
+    data = getattr(img, "vsf", None)
+    if data is None:
+        return None
+    try:
+        return data if vsf.chips(data).vic is not None else None
+    except ValueError:
+        return None
+
+
 def _sid(img):
     return img.kind in ("psid", "rsid") and _at(img, "init") is not None
+
+
+def program(img):
+    """Whether ``img`` runs as a program from an entry (:func:`entry`), not as a ``.sid``'s
+    init and play."""
+    return not _sid(img)
+
+
+def joined(stages_):
+    """The observed facts of a run's ``stages_`` (``freerun.Stage``) joined: every stage's
+    facts, interrupt entries and their beams included (``trace.Facts.union``)."""
+    return functools.reduce(lambda a, b: a.union(b), (s.facts for s in stages_))
 
 
 def observe(img, frames, want=(), progress=False):
@@ -106,20 +145,23 @@ def observe(img, frames, want=(), progress=False):
         raise RunError("--run: %s" % e) from e
 
 
-def _resume(mem, regs, frames, segments, **kw):
+def _resume(mem, regs, frames, segments=(), **kw):
     """``freerun.resume`` of a snapshot's whole RAM ``mem``, which has no ``segments``."""
     del segments
     return freerun.resume(mem, regs, frames, **kw)
 
 
-def _replayed(fn, img, frames, progress):
-    """``fn(image, entry, frames, segments, ntsc=, progress=)`` (``freerun.run``, ``states``,
-    ``stages``) of a program that is not a ``.sid``, from :func:`_start`."""
+def _replayed(fn, img, frames, progress, *args, **kw):
+    """``fn(image, entry, frames, *args, segments=, ntsc=, progress=, **kw)``
+    (``freerun.run``, ``states``, ``stages``, ``who_writes``) of a program that is not a
+    ``.sid``, from :func:`_start`; a snapshot with chip state (:func:`chips`) resumes with it."""
     start, mem, segments = _start(img)
     ntsc = img.header.get("clock") == "NTSC"
+    if isinstance(start, dict) and chips(img) is not None:
+        kw["chips"] = chips(img)
     try:
-        return fn(mem, start, frames, segments, ntsc=ntsc, progress=progress)
-    except (RomFetchError, RuntimeError) as e:
+        return fn(mem, start, frames, *args, segments=segments, ntsc=ntsc, progress=progress, **kw)
+    except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError("--run: %s" % e) from e
 
 
@@ -136,9 +178,77 @@ def stages(img, frames, progress=False):
     Raises:
       RunError: ``img`` is a ``.sid``, or the run cannot be made.
     """
-    if _sid(img):
-        raise RunError("--stages needs a program that is not a .sid")
+    _not_sid(img, "--stages")
     return _replayed(freerun.stages, img, frames, progress)
+
+
+def _not_sid(img, what):
+    if _sid(img):
+        raise RunError("%s needs a program that is not a .sid" % what)
+
+
+def _cuts(at):
+    """The ``freerun.Cut``\\ s ``at`` names (``freerun.cut`` text).
+
+    Raises:
+      RunError: one names no cut.
+    """
+    try:
+        return [freerun.cut(c) for c in at]
+    except ValueError as e:
+        raise RunError(str(e)) from e
+
+
+def where(img, frames, value, at=("cycle=0", "end"), progress=False):
+    """``[(cut, RunState or None, [address, ...] or None)]``: where ``value`` (a byte string)
+    lives in RAM at each cut of ``at`` (``freerun.cut`` text) of ``img``'s run of ``frames``
+    frames (``freerun.states`` then ``freerun.where``), None where the run never reaches it.
+
+    Raises:
+      RunError: ``img`` is a ``.sid``, ``value`` is empty, a cut is not one, or the run
+        cannot be made.
+    """
+    _not_sid(img, "where")
+    if not value:
+        raise RunError("where needs a value")
+    cuts = _cuts(at)
+    got = _replayed(freerun.states, img, frames, progress, at=cuts)
+    return list(zip(at, got, freerun.where(got, bytes(value))))
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def who_writes(img, frames, lo, hi=None, at="end", limit=None, progress=False):
+    """``freerun.WhoWrites`` of ``lo..hi`` (inclusive) in ``img``'s run of ``frames`` frames
+    up to the cut ``at`` (``freerun.cut`` text), None if the run never reaches it; ``limit``
+    the most writes its log keeps (default ``freerun``'s).
+
+    Raises:
+      RunError: ``img`` is a ``.sid``, ``at`` is not a cut, or the run cannot be made.
+    """
+    _not_sid(img, "who-writes")
+    kw = {} if limit is None else {"limit": limit}
+    return _replayed(freerun.who_writes, img, frames, progress, lo, hi, at=_cuts([at])[0], **kw)
+
+
+def name_entries(img, facts):
+    """``img`` with each interrupt entry of observed ``facts`` (``{pc: "irq" or "nmi"}``, from
+    the run's entry events) an entry of that name, where ``img`` has none there."""
+    for pc, kind in sorted(facts.entries.items()):
+        img.entry(pc, kind)
+    return img
+
+
+def beams(facts):
+    """One line per interrupt handler of observed ``facts``: its kind and the raster line and
+    line cycle of each beam position the CPU began entering it at (the first :data:`BEAMS`,
+    then how many more)."""
+    out = []
+    for pc, at in sorted(facts.entry_beams.items()):
+        shown = ", ".join("line %d cycle %d" % (ln, cy) for ln, cy in at[:BEAMS])
+        more = " and %d more" % (len(at) - BEAMS) if len(at) > BEAMS else ""
+        kind = facts.entries.get(pc, "entry")
+        out.append("%s $%04X entered at raster %s%s" % (kind, pc, shown, more))
+    return out
 
 
 def describe(state):

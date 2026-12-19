@@ -22,9 +22,7 @@ strict mode fails the run, and the mark is removed in the same change.
 
 | Gap | Blocked assertion |
 |---|---|
-| P2 | the decrypt stage under the exomizer SFX is listed as its own generation in the end-state listing (it is in `--stages`) |
 | P4 | the `$0400` and `$D000` copies are linked to their load-image sources from the run alone (with `--copy` declared they already are) |
-| P5 | `--run` names the `$FFFE` handlers `irq` and the `$FFFA` handler `nmi` |
 | P6 | `OPEN` from a disk image finds a drive on the serial bus (ST is not `$80`) |
 
 ## Requirements

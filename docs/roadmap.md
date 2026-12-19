@@ -20,10 +20,8 @@ marked expected to fail, naming the gap.
 ## With awhbitahl's run state
 
 - **Copy provenance (P4):** copied blocks linked to their load-image sources from the run.
-- **The end state by generation (P2):** each address of the end-state listing decoded with the
-  facts of its last generation.
-- **Snapshots and inputs (P11, P12, P14, P16):** VSF resume with chip state, `--keys` and
-  `--joy` scripts, value search, raster positions of I/O accesses.
+- **Inputs (P12):** `--keys` and `--joy` scripts, once `freerun` takes an input schedule.
+- **I/O beams (P16):** the raster position of each I/O access, once `freerun` reports it.
 
 ## With vagrant-moses track media
 
