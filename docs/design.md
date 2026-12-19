@@ -5,8 +5,8 @@ of its own. Each capability it presents belongs to a library:
 
 | Step | Library call |
 |---|---|
-| Open containers | vagrant-moses `media.iter_prgs`; GCR disk images (G64, G71, NIB, NBZ, P64) by `images.disks.sniff`, `load` and `from_disk` to the sector image `media` reads |
-| A disk image's disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81), kept as `Image.disk` |
+| Open containers | vagrant-moses `media.iter_prgs`, GCR disk images (G64, G71, NIB, NBZ, P64) included; `images.disks.sniff` names a disk image's kind |
+| A disk image's disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81), kept as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
 | Read a `.sid` | pypsid `SidFile.parse` |
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
@@ -16,6 +16,8 @@ of its own. Each capability it presents belongs to a library:
 | The beam of each I/O access | awhbitahl `Facts.io_beams` as `cli.FrontEnd.notes` on the accessing instruction's row |
 | Keys, joysticks and RESTORE (`--keys`, `--joy`, `--restore`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes`; `debug`: vagrant-moses `Machine.schedule_inputs` |
 | Drives on the serial bus (`--drive`, `--no-drive`, a disk image's own drive 8) | awhbitahl `drives=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes` (`peripherals.MODELS`); `debug`: awhbitahl `peripherals.attach` (vagrant-moses `Machine.attach_drive`) before the first checkpoint |
+| Copied blocks at their run address, linked to their load-image source | awhbitahl `Facts.copies` of the observing pass (joined over the stages for a program) as dejennings `Copy`s through `cli.FrontEnd.copies`, placed by dejennings (`loaded at $XXXX`) |
+| What each drive's CPU ran, uploaded `M-W`/`M-E` code included | awhbitahl `Facts.drives` (`{unit: Facts}` in the drive's address space) of the observing pass |
 | A snapshot's chip state on resume | awhbitahl `freerun.resume`, `states`, `stages`, `who_writes` with `chips=` (the snapshot's bytes, checked by vagrant-moses `vsf.chips`); `debug`: vagrant-moses `vsf.machine` |
 | Value search at cuts (`where`) | awhbitahl `freerun.cut`, `freerun.states(at=...)`, `freerun.where` |
 | Who wrote a range up to a cut (`who-writes`) | awhbitahl `freerun.who_writes` (`WhoWrites`: `last`, `log`, `dropped`) |
@@ -46,7 +48,7 @@ stderr; with `--stages` it gives dejennings the run's stages instead of the orac
 interrupt entries are named by their kind in the oracle and each stage's oracle, and as entries
 of the image for `--linear`, which takes no oracle; their beams are `Front.notes`, a comment on
 the handler's row and its `info` entry line, with the beams of each I/O access on the
-accessing instruction's row. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
+accessing instruction's row. The run's copies are `Front.copies`, added to `--copy`'s. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
 one list of input events in frames, placed in cycles by the image's clock for each run and for
 the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
 drives next to it, led by the disk image the program was loaded from in drive 8. `where` and
@@ -57,6 +59,4 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | Library | Hook | Why |
 |---|---|---|
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
-| vagrant-moses | a native origin recorder: the source address of each byte a copy loop writes | copy provenance from a run (P4), for awhbitahl `Facts.copies` |
-| vagrant-moses | a per-drive SMC trace: each drive's writes and executions, `M-W` uploads and `M-E` entries | uploaded drive code as drive facts (P6b), for awhbitahl `Facts.drives` and dejennings `--space 1541` |
-| awhbitahl | `Facts.copies`, `Facts.drives` over those | P4 and P6b listings without declared `--copy` |
+| awhbitahl | each drive's RAM at the end of the observing pass (or at a `RunState` cut) | a drive's address space listed from the run (P6b, P9): `Facts.drives` has what the drive ran, not the bytes to list it from |

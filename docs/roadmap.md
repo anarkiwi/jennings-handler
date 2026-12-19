@@ -17,17 +17,13 @@ marked expected to fail, naming the gap.
 - **Identification (P15, D10):** packer and cruncher signatures, and exomizer streams
   unpacked statically by pydexomizer.
 
-## With awhbitahl's run state
-
-- **Copy provenance (P4):** copied blocks linked to their load-image sources from the run, once
-  vagrant-moses records origins natively and awhbitahl gives them as `Facts.copies`.
-
 ## With vagrant-moses track media
 
 - **Disks (P6b, P7, P8):** done: a run from a disk image has that disk in drive 8, more drives
-  by `--drive` (P6a, awhbitahl 0.8.3 `drives=`). Next: uploaded drive code (`M-W`/`M-E`) listed
-  in its own space from awhbitahl `Facts.drives` over a vagrant-moses per-drive SMC trace; a
-  track map in `info`.
+  by `--drive` (P6a, awhbitahl 0.8.3 `drives=`), and what each drive ran, uploaded `M-W`/`M-E`
+  code included, in awhbitahl `Facts.drives` (P6b). Next: that code listed in the drive's own
+  space through `FrontEnd.spaces` (P9), once awhbitahl gives each drive's RAM; a track map in
+  `info`.
 
 ## Later
 

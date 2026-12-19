@@ -12,6 +12,7 @@ tests build them with jennings' ACME (`tests/c64prot.py`), each after the BASIC 
 | `t3_tricks.a` | copies code to screen RAM `$0400` and to RAM under I/O at `$D000` (`$01=$34`) and calls it; decrypts a block with the `TSX` stack pointer as key; `LAX`, `SAX`, `DCP`, `ANC` | the block XORed with `$FD` |
 | `t4_raster.a` | `$01=$35`, a double IRQ through `$FFFE` swapping handlers, a `CMP $D012` stabiliser, a CIA2 timer NMI through `$FFFA` | as is |
 | `jam.a` | stores, then a `JAM` | as is |
+| `drive_mw.a` | opens drive 8's command channel and sends `M-W`, putting drive code at `$0500` that stores a marker at `$0510`, then `M-E` `$0500` | inside a D64, run with its drive 8 |
 | `inputs.a` | KERNAL `GETIN` stores a typed key at `$C000`, joystick 2 fire stores at `$C001`, and its NMI through `$0318` (RESTORE) counts at `$C002` | as is |
 
 ## Expected failures
@@ -23,7 +24,7 @@ strict mode fails the run, and the mark is removed in the same change.
 
 | Gap | Blocked assertion |
 |---|---|
-| P4 | the `$0400` and `$D000` copies are linked to their load-image sources from the run alone (with `--copy` declared they already are) |
+| P6 | `drive_mw`'s uploaded code is listed in drive 8's address space at `$0500` (its run in `Facts.drives` already passes) |
 
 ## Requirements
 

@@ -51,6 +51,12 @@ def t4_raster():
     return assemble("t4_raster.a")
 
 
+def drive_mw():
+    """The program that uploads drive code with ``M-W`` and runs it with ``M-E``, and its
+    symbols."""
+    return assemble("drive_mw.a")
+
+
 def exomizer():
     """The exomizer binary: ``$EXOMIZER``, else ``exomizer`` on the path, else ``None``."""
     return os.environ.get("EXOMIZER") or shutil.which("exomizer")

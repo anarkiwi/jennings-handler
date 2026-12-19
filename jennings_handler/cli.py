@@ -121,6 +121,14 @@ class Front(FrontEnd):
     def stages(self, args, img):
         return getattr(args, "run_stages", [])
 
+    def copies(self, args, img):
+        facts = getattr(args, "run_facts", None)
+        if facts is None:
+            return []
+        if facts.copies_dropped:
+            print("the run dropped %d copies" % facts.copies_dropped, file=sys.stderr)
+        return run.copies(facts)
+
     def notes(self, args, img):
         facts = getattr(args, "run_facts", None)
         return {} if facts is None else run.beams(facts)

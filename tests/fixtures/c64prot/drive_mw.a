@@ -1,0 +1,32 @@
+        lda #mwlen
+        ldx #<mw
+        ldy #>mw
+        jsr cmd
+        lda #melen
+        ldx #<me
+        ldy #>me
+        jsr cmd
+        lda #$aa
+        sta $c100
+-       jmp -
+cmd     jsr $ffbd      ; SETNAM
+        lda #15
+        ldx #8
+        ldy #15
+        jsr $ffba      ; SETLFS
+        jsr $ffc0      ; OPEN
+        lda #15
+        jmp $ffc3      ; CLOSE
+mw      !text "M-W"
+        !byte <dcode, >dcode, dlen
+dbody   lda #dmval     ; drive code: a marker into drive RAM
+dstore  sta dmark
+        rts
+dlen = * - dbody
+mwlen = * - mw
+me      !text "M-E"
+        !byte <dcode, >dcode
+melen = * - me
+dcode = $0500
+dmark = $0510
+dmval = $5a

@@ -46,8 +46,10 @@ def fixture_progs(tmp_path_factory):
         "t4_raster": c64prot.t4_raster()[0],
         "jam": c64prot.assemble("jam.a")[0],
         "inputs": c64prot.assemble("inputs.a")[0],
+        "drive_mw": c64prot.drive_mw()[0],
     }
     built["t2_disk"] = d64([("T2", built["t2_iec"])])
+    built["mw_disk"] = d64([("MW", built["drive_mw"])])
     if c64prot.exomizer():
         built["t1_exo"] = c64prot.sfx(built["t1_xor"], tmp)
     paths = {}
@@ -254,6 +256,28 @@ def test_t2_debug_refuses_a_drive_the_library_refuses(progs):
     assert code == 1 and "drives:" in err
 
 
+@needs_drive_roms
+def test_drive_mw_code_runs_in_drive_8(progs):
+    img = jh.load(progs["mw_disk"])
+    facts = run.observe(img, FRAMES, drives=drives.chosen(img))
+    sym, drive = c64prot.drive_mw()[1], facts.drives[8]
+    code = sym["dcode"]
+    store = code + sym["dstore"] - sym["dbody"]
+    assert {code, store, code + sym["dlen"] - 1} <= set(drive.starts)
+    assert drive.accesses[(store, True)] == [sym["dmark"]]
+    assert sym["dmval"] in drive.writes[sym["dmark"]]
+    assert facts.writes[0xC100] == [0xAA]
+
+
+@needs_drive_roms
+@gap("P6", "awhbitahl gives no drive RAM to list a drive's address space from")
+def test_drive_mw_code_listed_in_the_drive_space(progs):
+    sym = c64prot.drive_mw()[1]
+    got = sections(listing(progs["mw_disk"]))
+    want = "LDA #$%02X" % sym["dmval"]
+    assert any(insn(text, sym["dcode"]) == want for text in got.values())
+
+
 def test_t3_run_executes_copied_under_io_and_decrypted_code(progs):
     facts = observed(progs["t3_tricks"])
     assert {0x0400, 0xD000, c64prot.t3_tricks()[1]["enc"]} <= set(facts.starts)
@@ -288,7 +312,6 @@ def test_t3_copied_code_decoded_at_its_run_address(progs):
     assert "INC VIC_EXTCOL" in row(got, 0x0400) and "LDA #$02" in row(got, 0xD000)
 
 
-@gap("P4", "copy provenance is not taken from the run")
 def test_t3_copy_sources_linked_from_the_run(progs):
     got = listing(progs["t3_tricks"])
     assert "loaded at $0866" in row(got, 0x0400) and "loaded at $086F" in row(got, 0xD000)
