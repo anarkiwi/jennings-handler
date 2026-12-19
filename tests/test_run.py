@@ -45,10 +45,38 @@ def test_extents_are_the_table_play_reads():
     assert [(e.start, e.end, e.stride, e.kind) for e in got] == [(TABLE, TABLE_END, 1, "bytes")]
 
 
+def spans(got):
+    return [(e.start, e.end, e.stride, e.kind) for e in got]
+
+
+def test_extents_hold_forever_without_call_counts(capsys):
+    assert spans(run.extents(jh.sid_image(sid(songs=2)))) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "play certified song 1 forever, song 2 forever" in capsys.readouterr().err
+
+
+def test_extents_of_a_call_count_are_the_table_those_calls_read(capsys):
+    img = jh.sid_image(sid(songs=2))
+    assert spans(run.extents(img, calls={1: 3, 2: 3})) == [(TABLE, TABLE + 3, 1, "bytes")]
+    assert "play certified song 1 for 3 calls, song 2 for 3 calls" in capsys.readouterr().err
+    assert spans(run.extents(img, [2], calls={2: 1})) == [(TABLE, TABLE + 1, 1, "bytes")]
+    assert "play certified song 2 for 1 calls\n" in capsys.readouterr().err
+
+
+def test_extents_of_counted_and_uncounted_songs_join(capsys):
+    img = jh.sid_image(sid(songs=2))
+    assert spans(run.extents(img, calls={1: 3, 2: 5})) == [(TABLE, TABLE + 5, 1, "bytes")]
+    capsys.readouterr()
+    assert spans(run.extents(img, calls={1: 3})) == [(TABLE, TABLE_END, 1, "bytes")]
+    assert "play certified song 1 for 3 calls, song 2 forever" in capsys.readouterr().err
+
+
 def test_uncertified_play_gives_no_extents(capsys):
     image = bytes([0x60, 0x4C, 0x01, 0x10])
-    assert not run.extents(jh.sid_image(sid(init=0x1000, play=0x1001, image=image)))
-    assert "not certified" in capsys.readouterr().err
+    img = jh.sid_image(sid(init=0x1000, play=0x1001, image=image))
+    assert not run.extents(img)
+    assert "no extents: play is not certified (song 1 forever)" in capsys.readouterr().err
+    assert not run.extents(img, calls={1: 4})
+    assert "no extents: play is not certified (song 1 for 4 calls)" in capsys.readouterr().err
 
 
 @needs_roms

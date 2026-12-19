@@ -36,8 +36,11 @@ The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails wi
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
 each instruction read or stored, and interrupt entries) are dejennings' oracle. For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`, `facts.certify`). darc-cyty's layout of the certified facts gives its
-presentation extents (`Layout.extents`) to dejennings, so the tables play reads are listed as
+`provenance.starts`): for every call (`facts.certify`), or, for a song whose play-call count
+`run.extents(..., calls={song: N})` is given, for its first `N` calls (awhbitahl length mode,
+`runfacts.certify(..., calls=N)`), the songs of each kind joined (`facts.joined`). The scope
+held per song goes to stderr; the CLI gives no counts. darc-cyty's layout of the certified
+facts gives its presentation extents (`Layout.extents`) to dejennings, so the tables play reads are listed as
 data rows with their strides and split word tables. When play can't be certified, the reason
 goes to stderr and the listing has no extents. `--run` gives the facts itself, so it can't be
 combined with `--facts`.
@@ -81,7 +84,7 @@ the sidecar built from its rows. `listing.descended` gives the dejennings `Listi
 
 `python -m jennings_handler.sites STATE --pc ENTRY ADDR... [--calls N] [--around BYTES]` lists,
 for a RAM dump, the instructions of an entry's calls that load or store each address (awhbitahl
-`segments.cut`), each disassembled with the bytes after it.
+length mode, `runfacts.certify(..., calls=N)`), each disassembled with the bytes after it.
 
 ## `debug`
 
