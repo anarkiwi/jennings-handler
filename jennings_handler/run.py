@@ -27,6 +27,7 @@ __all__ = [
     "RunError",
     "beams",
     "chips",
+    "copies",
     "describe",
     "documented_calls",
     "end_state",
@@ -295,6 +296,14 @@ def beams(facts):
     for (pc, addr, kind), at in sorted(facts.io_beams.items()):
         out.setdefault(pc, []).append("%s $%04X at %s" % (kind, addr, _positions(at)))
     return out
+
+
+def copies(facts):
+    """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs (``Facts.copies``): one per
+    run and source, whether it was stored under I/O or not, as dejennings places a copy by its
+    addresses alone; a destination copied from several sources keeps each, and dejennings
+    places none of those that overlap."""
+    return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in facts.copies))
 
 
 def describe(state):

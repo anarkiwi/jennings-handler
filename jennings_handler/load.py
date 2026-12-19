@@ -15,16 +15,14 @@ import dejennings
 from pypsid import PSID_MAGIC, RSID_MAGIC, SidFile, SidFormatError
 from vagrant_moses.c64 import psid_iomap
 from vagrant_moses.images import disks
-from vagrant_moses.media import DISK_EXTS, GEOMETRY_BY_SIZE, iter_prgs
-
-from .drives import model_of
+from vagrant_moses.media import DISK_EXTS, GCR_EXTS, GEOMETRY_BY_SIZE, iter_prgs
 
 __all__ = ["RSID_PORT", "disk_kind", "load", "load_bytes", "members", "sid_image"]
 
 #: The ``$01`` an RSID's code runs under (BASIC, KERNAL and I/O banked in).
 RSID_PORT = 0x37
-#: The disk image kinds vagrant-moses ``media`` reads files from.
-SECTOR_KINDS = ("d64", "d71", "d81")
+#: The extensions of the disk images vagrant-moses ``media`` reads files from.
+EXTS = DISK_EXTS + GCR_EXTS
 
 
 def sid_image(data):
@@ -93,29 +91,15 @@ def disk_kind(data):
         return None
 
 
-def _sectors(kind, data):
-    """A disk image of ``kind`` as the sector image ``media`` reads files from: a GCR image
-    decoded (``images.disks.from_disk``) to a D71 for a G71, else a D64."""
-    if kind in SECTOR_KINDS:
-        return data
-    return disks.from_disk(disks.load(data, kind), "d71" if kind == "g71" else "d64")
-
-
 def _found(name, data, on_error):
     """``[(path, bytes, disk)]`` of the files inside ``data``, ``disk`` the ``(kind, bytes)``
     of the disk image a file was read from, else None."""
     out = []
     for path, inner in iter_prgs(name, data, on_error, disks=False):
         kind = disk_kind(inner)
-        if kind is not None:
-            try:
-                sectors = _sectors(kind, inner)
-            except ValueError as e:
-                on_error(path, e)
-                continue
-            out += [(p, d, (kind, inner)) for p, d in iter_prgs(path, sectors, on_error)]
-        elif len(inner) in GEOMETRY_BY_SIZE or path.lower().endswith(DISK_EXTS):
-            out += [(p, d, None) for p, d in iter_prgs(path, inner, on_error)]
+        disk = None if kind is None else (kind, inner)
+        if disk is not None or len(inner) in GEOMETRY_BY_SIZE or path.lower().endswith(EXTS):
+            out += [(p, d, disk) for p, d in iter_prgs(path, inner, on_error)]
         else:
             out.append((path, inner, None))
     return out
@@ -172,7 +156,7 @@ def _keep(img, data, disk=None):
         img.vsf = bytes(data)
     if disk is not None:
         kind, raw = disk
-        img.disk, img.disk_model = disks.load(raw, kind), model_of(kind)
+        img.disk, img.disk_model = disks.load(raw, kind), disks.DRIVE_MODELS[kind]
     return img
 
 

@@ -24,20 +24,6 @@ def parsed(*argv):
     return ap.parse_args(list(argv))
 
 
-def test_model_of_each_disk_kind():
-    assert [drives.model_of(k) for k in disks.KINDS] == [
-        "1541",
-        "1571",
-        "1541",
-        "1571",
-        "1541",
-        "1541",
-        "1541",
-        "1541",
-        "1581",
-    ]
-
-
 def test_spec_empty_drives():
     assert drives.spec("8:1541") == (8, "1541", None)
     assert drives.spec("11:1581:") == (11, "1581", None)
@@ -122,8 +108,14 @@ def test_files_read_from_a_gcr_image(kind, model):
 def test_an_empty_or_unreadable_disk_image_is_a_load_error():
     with pytest.raises(dejennings.LoadError, match="holds no file"):
         jh.load_bytes(b"GCR-1541" + bytes(100), name="e.g64")
-    with pytest.raises(dejennings.LoadError, match="t.g64: G64 entry 0 lies outside"):
+    with pytest.raises(
+        dejennings.LoadError, match="t.g64: unreadable GCR image: G64 entry 0 lies outside"
+    ):
         jh.load_bytes(disks.load(D64).to_image("g64")[:2000], name="t.g64")
+    with pytest.raises(
+        dejennings.LoadError, match="h.g71: unreadable GCR image: truncated G64 head"
+    ):
+        jh.load_bytes(b"GCR-1571", name="h.g71")
     assert disk_kind(ONE) is None
 
 

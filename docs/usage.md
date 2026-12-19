@@ -13,7 +13,7 @@ commands.
 | `.sid` (PSID/RSID, v1-v5) | pypsid `SidFile` | init (the load address when 0) and play (when not 0). With the `[sid]` extra, each `JMP` of the slot table at the load address is a `slot` entry (pysidtracker `slots.add_slots`). A PSID takes the `$01` sidplayfp's driver banks in at each address (vagrant-moses `c64.psid_iomap`). An RSID takes `$37`, its slots too. An RSID at `$0801` without init is a BASIC program entered at its `SYS` line |
 | PRG, VICE snapshot (`.vsf`), 64 KiB dump, `PATH@ADDR` | dejennings `load` | the BASIC `SYS` target, or the snapshot's PC |
 | zip, gzip, D64/D71/D81, T64, PC64 `.p00`, nested in any order | vagrant-moses `media.iter_prgs` | those of the file inside |
-| G64, G71, NIB, NBZ, P64 | vagrant-moses `images.disks`, decoded to a D64 (a D71 for a G71) | those of the file inside |
+| G64, G71, NIB, NBZ, P64 | vagrant-moses `media` (`gcr_sectors`: decoded to a D64, a D71 for a two-sided image) | those of the file inside |
 
 A file from a disk image keeps the disk (vagrant-moses `images.disks.load`) for the drive its
 runs put it in (*Drives on the serial bus*).
@@ -84,13 +84,30 @@ run CPU jammed at $0812, cycle 20: A=$01 X=$00 Y=$0A SP=$F1 P=$30 $00=$2F $01=$3
 
 A CPU that stops at a `JAM` ends the run there, reported with its PC.
 
+The blocks the run's CPU copied unchanged (awhbitahl `Facts.copies`: a load and a store of the
+same byte, not transformed between them) are given to dejennings as `--copy` would give them
+(`FrontEnd.copies`): a copied block whose source is in the load image and whose run address no
+other span or copy takes is listed at its run address, each row's comment naming where it was
+loaded. A copy into the RAM under I/O is one like any other; a destination copied from several
+sources gets one copy per source, and dejennings places none of those that overlap. A copy
+from outside the load image (a ROM, or bytes the run made) is not placed. When the run made
+more copies in a frame than awhbitahl keeps, stderr says how many it dropped.
+
+```
+0400  EE 20 D0  D0400: INC VIC_EXTCOL  ; loaded at $0866; read $D020 at line 303 cycle 20; ...
+D000  A9 02     DD000: LDA #$02  ; loaded at $086F
+```
+
 `--stages` (with `--run`, on a program that is not a `.sid`) lists the run by generation
 instead: awhbitahl `freerun.stages` cuts the run at each first execution of a byte it wrote,
 and dejennings lists each stage under a `; ==== stageN (c64) ====` heading from its memory at
 the cut and its own facts (dejennings `sections.listings(stages=...)`; docs/rules.md,
 *Stages*). Stage 0 is the load image from the run's entry; each later stage's cut PC is a
 `STAGE` entry and its spans add the bytes earlier stages wrote. `dis`, `xref` and `info` list
-every stage; the end state is still reported on stderr.
+every stage; the end state is still reported on stderr. Every stage is given the copies of the
+whole run (each stage's `Facts.copies` joined), so a stage lists a copied block at its run
+address where that stage's spans leave it free: stage 0 shows where each block goes, and a
+later stage whose spans hold bytes earlier stages wrote there lists those bytes instead.
 
 ```
 jennings-handler dis cracked.prg --run --frames 100 --stages
@@ -147,6 +164,11 @@ first checkpoint (awhbitahl `peripherals.attach`, vagrant-moses `Machine.attach_
 ROMs come from vagrant-moses `roms.drive_rom`. A malformed option is an error; a drive the
 library refuses (a unit attached twice, a disk of the wrong kind for its model) is an error of
 the run or the session; without `--run`, `dis`, `xref` and `info` refuse both options.
+
+What each drive's CPU ran over the run, code a program uploads with `M-W` and runs with `M-E`
+included, is in `run.observe(...).drives[UNIT]` (awhbitahl `Facts.drives`, in the drive's own
+address space). The listing does not have a drive's space yet: awhbitahl gives what the drive
+ran, not the drive's memory to list it from ([gaps.md](gaps.md), P6b).
 
 ## Queries over the run
 

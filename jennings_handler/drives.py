@@ -10,20 +10,12 @@ import argparse
 from awhbitahl.peripherals import MODELS
 from vagrant_moses.images import disks
 
-__all__ = ["DEFAULT_UNIT", "MODELS", "UNITS", "chosen", "model_of", "options", "spec"]
+__all__ = ["DEFAULT_UNIT", "MODELS", "UNITS", "chosen", "options", "spec"]
 
 #: The units a drive may take.
 UNITS = range(8, 12)
 #: The unit a disk image's own drive takes.
 DEFAULT_UNIT = 8
-#: The drive model of a vagrant-moses ``images.disks`` kind other than a 1541's.
-_MODEL_OF = {"d71": "1571", "g71": "1571", "d81": "1581"}
-
-
-def model_of(kind):
-    """The drive model a disk image of ``kind`` (a vagrant-moses ``images.disks.KINDS``
-    name) is made for: a D71 or G71 a 1571, a D81 a 1581, any other a 1541."""
-    return _MODEL_OF.get(kind, "1541")
 
 
 def spec(text):

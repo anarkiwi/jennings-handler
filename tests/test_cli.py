@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from conftest import (
@@ -18,7 +19,7 @@ from conftest import (
 )
 from vagrant_moses import roms
 
-from jennings_handler.cli import main
+from jennings_handler.cli import Front, main
 
 needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
 
@@ -290,3 +291,14 @@ def test_run_notes_interrupt_beams_and_reports_a_snapshot_without_chip_state(cap
     path = write("c.vsf", vsf_chips(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20)))
     code, out, err = run_main(capsys, "info", path, "--run", "--frames", "2")
     assert code == 0 and "chip state" not in err and "$FF48" not in out
+
+
+def test_run_copies_report_what_the_run_dropped(capsys):
+    facts = SimpleNamespace(copies=[[0x0400, 0x0866, 9, False]], copies_dropped=0)
+    args = SimpleNamespace(run_facts=facts)
+    assert [(c.src, c.dst, c.n) for c in Front().copies(args, None)] == [(0x0866, 0x0400, 9)]
+    assert not capsys.readouterr().err
+    facts.copies_dropped = 3
+    assert len(Front().copies(args, None)) == 1
+    assert capsys.readouterr().err == "the run dropped 3 copies\n"
+    assert not Front().copies(SimpleNamespace(), None)

@@ -328,3 +328,20 @@ def test_joined_facts_hold_every_stages_starts_and_entries():
     assert len(staged) == 2 and {0x1000, 0x1008, 0x1009} <= set(got.starts)
     assert set(got.starts) == set().union(*(s.facts.starts for s in staged))
     assert got.entries == {k: v for s in staged for k, v in s.facts.entries.items()}
+
+
+def test_copies_are_one_per_run_and_source_whatever_the_bank():
+    facts = SimpleNamespace(
+        copies=[
+            [0x0400, 0x0866, 9, False],
+            [0x0400, 0x2000, 2, False],
+            [0xD000, 0x086F, 6, False],
+            [0xD000, 0x086F, 6, True],
+        ]
+    )
+    assert run.copies(facts) == [
+        dejennings.Copy(0x0866, 0x0400, 9),
+        dejennings.Copy(0x2000, 0x0400, 2),
+        dejennings.Copy(0x086F, 0xD000, 6),
+    ]
+    assert not run.copies(SimpleNamespace(copies=[]))
