@@ -131,19 +131,26 @@ never `eval`ed.
 How it works, each part a library call:
 
 - A step is vagrant-moses' `Machine.run(cycle + 1, boundary=True)`; a run is `Machine.run` to
-  an instruction boundary with a trap (`set_trap`) on the breakpoints' pcs that stops at their
-  decode. Both stop at instruction boundaries; conditions are checked at each arrival.
+  an instruction boundary. Breakpoints are the machine's native pc breakpoints
+  (`Machine.breakpoint`, one per address; `next` and `until` add one on their return or target
+  pc for the command), which stop at the decode before the instruction runs (`last_stop`
+  reason `break`) and never at the decode a run starts on, so `run` leaves the breakpoint it
+  stands at. Conditions are checked at each arrival.
 - Watchpoints are the machine's native data watchpoints (`Machine.watchpoint`, one per
   `watch`), checked on the CPU's own loads, stores, read-modify-writes, pointer reads and stack
   accesses (not opcode or operand fetches, nor the host). A hit stops the run at the next decode
   after the access (the handler's first decode when an interrupt is taken first) and its
-  condition is evaluated there over the access (`Machine.last_stop`); a false one runs on. An
-  instruction with several watched accesses (`INC` under `rw`, a `JSR`'s two pushes) stops once
-  per access at the same decode, oldest first. A read has no `old`. Dummy accesses (an indexed
-  mode's access at the uncarried address, an I/O read-modify-write's write of the old byte)
-  are passed over; `Session.watch(..., dummy=True)` stops at them too (`(dummy)` in the stop).
-  Steps, `profile` and `seek` pass over watch hits. A replay's machine is a clone, which
-  carries no watchpoints: the session sets them again on the machine it runs next.
+  condition is evaluated there over the access (`Machine.last_stop`: the watchpoints it met,
+  whether it wrote and the chip it reached); a false one runs on. An access meeting several
+  watchpoints stops when any of their conditions holds. An instruction with several watched
+  accesses (`INC` under `rw`, a `JSR`'s two pushes) stops once per access at the same decode,
+  oldest first. A watch hit and a breakpoint at one decode stop twice, the hit first. A read
+  has no `old`. Dummy accesses (an indexed mode's access at the uncarried address, an I/O
+  read-modify-write's write of the old byte) are passed over by the machine;
+  `Session.watch(..., dummy=True)` stops at them too (`(dummy)` in the stop). Steps,
+  `profile` and `seek` pass over watch hits and breakpoints. A replay's machine is a clone,
+  which carries no watchpoints or breakpoints: the session sets them again on the machine it
+  runs next.
 - `who` replays a clone of the start under vagrant-moses' SMC `Recorder` to now (`writer`,
   `writes`). Each write row carries its `target` (`smc.TARGETS`:
   `ram`, `vic`, `sid`, `colour`, `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent
@@ -158,8 +165,12 @@ How it works, each part a library call:
   (256 kept besides the start, which is never dropped), run by `Machine.run(limit, boundary=True)`;
   `back` and `seek` replay from the latest one before the target, the start when the target is older
   than the kept ones, and a replay passing a checkpoint whose `Machine.digest()` differs is an
-  error. A machine with drives attached refuses `clone()`, so it has no reverse execution or
-  `who`; its watchpoints and breakpoints work.
+  error.
+- Drives: a session on a machine with drives attached (`Session(machine)` after vagrant-moses'
+  `Machine.attach_drive`) has every command, reverse execution, `who` and `profile` included:
+  `clone()` copies the drives with their disks and `digest()` covers the serial bus. A machine
+  that refuses `clone()` (vagrant-moses refuses it with the SMC recorder armed) runs forward
+  only: `back`, `seek` and `who` are errors.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
