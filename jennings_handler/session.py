@@ -12,7 +12,7 @@ import numpy as np
 from awhbitahl import freerun
 from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
-from vagrant_moses import kernal, smc
+from vagrant_moses import kernal, smc, vsf
 from vagrant_moses import memmap as mm
 from vagrant_moses import roms as vroms
 from vagrant_moses.machine import Machine
@@ -155,14 +155,21 @@ class Session:
         """A session on a dejennings ``Image`` (``jennings_handler.load``): placed in a C64
         booted with the real ROMs (vagrant-moses ``kernal.boot``) and entered as ``--run``
         enters it, or with ``stub`` on vagrant-moses' ROM-less set, reset next to the entry
-        and moved onto it (so the start is a moved decode either way)."""
+        and moved onto it (so the start is a moved decode either way). A VICE snapshot with
+        chip state (:func:`jennings_handler.run.chips`) resumes with it instead of booting."""
         ntsc = img.header.get("clock") == "NTSC"
         try:
             roms = vroms.rom_less() if stub else freerun.real_roms()
         except RomFetchError as e:
             raise SessionError("no ROMs: %s (try --stub)" % e) from e
-        m = Machine(ntsc=ntsc, roms=roms)
         regs, port = _entry(img, song)
+        chips = None if stub or img.entries.get(regs["pc"]) != "pc" else run.chips(img)
+        if chips is not None:
+            ram = np.asarray(img.mem, np.uint8)[:0x10000].tobytes()
+            m = vsf.machine(chips, ram, regs, roms)
+            m.run(m.cycle + 1, boundary=True)
+            return cls(m, roms, **kw)
+        m = Machine(ntsc=ntsc, roms=roms)
         if stub:
             _place(m, img)
             m.reset((regs["pc"] - 1) & 0xFFFF)

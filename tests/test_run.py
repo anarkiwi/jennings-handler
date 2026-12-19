@@ -1,8 +1,21 @@
+from types import SimpleNamespace
+
 import dejennings
 import pytest
 from awhbitahl import facts as certified
-from awhbitahl import provenance
-from conftest import BASIC, SYS, TABLE, TABLE_END, prg, sid, songlengths, vsf
+from awhbitahl import freerun, provenance
+from conftest import (
+    BASIC,
+    SYS,
+    TABLE,
+    TABLE_END,
+    prg,
+    sid,
+    snapshot_mem,
+    songlengths,
+    vsf,
+    vsf_chips,
+)
 from darc_cyty import extents as layout
 from vagrant_moses import roms
 from vagrant_moses.regnames import lookup
@@ -183,3 +196,101 @@ def test_settle_gives_the_image_the_end_state_ram_and_keeps_its_segments():
     assert run.describe(end).startswith("run ended at $")
     assert run.settle(img, end) is img
     assert (img.mem == end.ram).all() and img.merged() == segments and img.entries == entries
+
+
+#: At $1000: LDA #$E8, STA $1008, JMP $1008; $1008 is BRK until the store makes it INX, then
+#: JMP $1009 loops.
+SMC = bytes([0xA9, 0xE8, 0x8D, 0x08, 0x10, 0x4C, 0x08, 0x10, 0x00, 0x4C, 0x09, 0x10])
+#: The bytes the store completes: INX, JMP $1009.
+LOOP = bytes([0xE8, 0x4C, 0x09, 0x10])
+
+
+def smc():
+    img = jh.load_bytes(SMC, base=0x1000)
+    img.entry(0x1000, "entry")
+    return img
+
+
+def test_chips_are_a_snapshots_bytes_when_it_holds_x64sc_chip_state():
+    data = vsf_chips(snapshot_mem(), 0xC000)
+    assert run.chips(jh.load_bytes(data)) == data
+    assert run.chips(jh.load_bytes(vsf(snapshot_mem(), 0xC000))) is None
+    assert run.chips(jh.load_bytes(prg(0x0801, BASIC))) is None
+    bare = jh.load_bytes(data)
+    bare.vsf = bare.vsf.replace(b"C64SC", b"C64\0\0")
+    assert run.chips(bare) is None
+
+
+@needs_roms
+@pytest.mark.parametrize("model, ntsc", [(0, False), (3, True)])
+def test_snapshot_with_chip_state_resumes_with_its_chips(model, ntsc):
+    snap = jh.load_bytes(vsf_chips(snapshot_mem(), 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20), model))
+    facts = run.observe(snap, 2)
+    assert {0xC000, 0xC003} <= set(facts.starts) and facts.writes[0x400] == [0x5A]
+    assert not facts.entries
+    end = run.end_state(snap, 2)
+    assert 0 <= end.cycle - 2 * freerun.frame_cycles(ntsc) < 8 and end.ram[0x400] == 0x5A
+    assert [s.pc for s in run.stages(snap, 1)] == [0xC000]
+
+
+@needs_roms
+def test_where_finds_a_value_at_each_cut():
+    got = run.where(smc(), 1, LOOP, ("cycle=0", "end", "pc=2000"))
+    assert [name for name, _, _ in got] == ["cycle=0", "end", "pc=2000"]
+    assert got[0][2] == [] and got[1][2] == [0x1008] and got[1][1].pc == 0x1009
+    assert got[2][1] is None and got[2][2] is None
+
+
+@needs_roms
+def test_who_writes_names_the_last_writer_of_each_byte():
+    got = run.who_writes(smc(), 1, 0x1007, 0x1008)
+    assert list(got.last) == [0x1008]
+    w = got.last[0x1008]
+    assert (w["kind"], w["pc"], w["op"]) == ("cpu", 0x1002, 0x8D) and w["cycle"] > 0
+    assert [(r["addr"], r["old"], r["value"]) for r in got.log] == [(0x1008, 0x00, 0xE8)]
+    assert run.who_writes(smc(), 1, 0x1008, at="pc=2000") is None
+    assert len(run.who_writes(smc(), 1, 0x1008, limit=1).log) == 1
+
+
+def test_queries_need_a_program_that_is_not_a_sid_and_a_cut():
+    img = jh.sid_image(sid())
+    with pytest.raises(run.RunError, match="where needs a program that is not a .sid"):
+        run.where(img, 1, b"\x01")
+    with pytest.raises(run.RunError, match="who-writes needs a program"):
+        run.who_writes(img, 1, 0x1000)
+    with pytest.raises(run.RunError, match="where needs a value"):
+        run.where(smc(), 1, b"")
+    with pytest.raises(run.RunError, match="not a cut"):
+        run.who_writes(smc(), 1, 0x1000, at="soon")
+
+
+def test_interrupt_entries_are_named_from_the_facts_where_the_image_has_none():
+    img = smc()
+    facts = SimpleNamespace(entries={0x1000: "irq", 0x1008: "nmi", 0xFF48: "irq"})
+    assert run.name_entries(img, facts) is img
+    assert img.entries == {0x1000: "entry", 0x1008: "nmi", 0xFF48: "irq"}
+
+
+def test_beams_are_one_line_per_handler():
+    many = [[line, 3] for line in range(run.BEAMS + 2)]
+    facts = SimpleNamespace(
+        entries={0x085E: "irq"}, entry_beams={0x085E: [[48, 7], [49, 8]], 0x08CE: many}
+    )
+    got = run.beams(facts)
+    assert got[0] == "irq $085E entered at raster line 48 cycle 7, line 49 cycle 8"
+    assert got[1].startswith("entry $08CE entered at raster line 0 cycle 3, line 1 cycle 3")
+    assert got[1].endswith("line %d cycle 3 and 2 more" % (run.BEAMS - 1))
+
+
+def test_a_sid_with_init_runs_as_a_tune_anything_else_as_a_program():
+    assert not run.program(jh.sid_image(sid()))
+    assert run.program(smc()) and run.program(jh.load_bytes(prg(0x0801, BASIC)))
+
+
+@needs_roms
+def test_joined_facts_hold_every_stages_starts_and_entries():
+    staged = run.stages(smc(), 1)
+    got = run.joined(staged)
+    assert len(staged) == 2 and {0x1000, 0x1008, 0x1009} <= set(got.starts)
+    assert set(got.starts) == set().union(*(s.facts.starts for s in staged))
+    assert got.entries == {k: v for s in staged for k, v in s.facts.entries.items()}

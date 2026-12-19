@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 from asm import assemble
-from conftest import BASIC, SYS, prg, sid, vsf
+from conftest import BASIC, SYS, prg, sid, vsf, vsf_chips
 from vagrant_moses import kernal, roms, smc
 
 import jennings_handler as jh
@@ -582,3 +582,17 @@ def test_a_snapshot_on_a_booted_c64():
     s.break_at(0xEA31)
     assert s.cont().pc == 0xEA31
     assert s.run_to(0xC003).pc == 0xC003
+
+
+@needs_roms
+def test_a_snapshot_with_chip_state_resumes_with_it():
+    mem = bytearray(0x10000)
+    mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])
+    mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
+    snap = jh.load_bytes(vsf_chips(mem, 0xC000, 0x37, (0x5A, 0, 0, 0xF6, 0x20), model=3))
+    s = Session.from_image(snap)
+    assert s.pc == 0xC000 and s.m.ntsc and s.regs()["a"] == 0x5A
+    assert s.step().pc == 0xC003 and s.peek(0x400) == 0x5A
+    assert s.back().pc == 0xC000 and s.peek(0x400) == 0
+    s.break_at(0xEA31)
+    assert s.cont(100_000).reason == "limit"

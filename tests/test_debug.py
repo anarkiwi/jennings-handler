@@ -143,7 +143,7 @@ def test_interactive_reads_stdin(capsys, loop, monkeypatch):
 def test_help_lists_debug(capsys):
     assert main(["--help"]) == 0
     out = capsys.readouterr().out
-    assert "{dis,xref,find,info,hex,trace,debug}" in out and "    debug " in out
+    assert "{dis,xref,find,info,hex,trace,debug," in out and "    debug " in out
     with pytest.raises(SystemExit):
         main(["debug", "--help"])
     assert "--stub" in capsys.readouterr().out

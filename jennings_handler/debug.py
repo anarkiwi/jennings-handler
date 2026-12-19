@@ -13,7 +13,7 @@ from .expr import ExprError
 from .load import load
 from .session import KINDS, VIEWS, Session, SessionError, known_old, names
 
-__all__ = ["COMMANDS", "Debugger", "file_option", "main"]
+__all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
 
 #: Frames a run, step over, step out or run-to may take by default.
 FRAMES = 100
@@ -380,6 +380,16 @@ def file_option(group):
     )
 
 
+def image_options(ap, what="any input the app loads"):
+    """IMAGE (``what``) and the options that load it: ``--file``, ``--base``, ``--kind`` and
+    ``--entry``."""
+    ap.add_argument("image", metavar="IMAGE", help=what)
+    file_option(ap)
+    ap.add_argument("--base", metavar="ADDR", help="raw load address")
+    ap.add_argument("--kind", choices=("prg", "vsf", "dump", "raw"))
+    ap.add_argument("--entry", metavar="ADDR", help="enter here instead")
+
+
 def parser(prog):
     ap = argparse.ArgumentParser(
         prog=prog,
@@ -387,11 +397,7 @@ def parser(prog):
         "and out, breakpoints with conditions, read and write watchpoints, reverse steps, who "
         "wrote a byte, banked memory views and a profile. Commands: %s." % ", ".join(COMMANDS),
     )
-    ap.add_argument("image", metavar="IMAGE", help="any input the app loads")
-    file_option(ap)
-    ap.add_argument("--base", metavar="ADDR", help="raw load address")
-    ap.add_argument("--kind", choices=("prg", "vsf", "dump", "raw"))
-    ap.add_argument("--entry", metavar="ADDR", help="enter here instead")
+    image_options(ap)
     ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
     ap.add_argument(
         "--stub",
