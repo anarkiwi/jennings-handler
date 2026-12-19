@@ -19,7 +19,7 @@ of its own. Each capability it presents belongs to a library:
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
 | Step into, over, out, run to | vagrant-moses `Machine.run(limit, boundary=True)`, `drop_hits`, native `breakpoint` on the return or target pc |
 | Breakpoints | vagrant-moses `Machine.breakpoint`, `clear_breakpoint`, `last_stop` (`"break"`); conditions in the app |
-| Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`; conditions in the app |
+| Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`, `pending_break`; conditions in the app |
 | Who wrote this | vagrant-moses SMC `Recorder.watch`, `writes` (each row's `target`, `smc.TARGETS`), `writer` on a clone of the start (`Checkpoints.first()`) |
 | Reverse step, seek (drives attached too) | jennings `replay.Checkpoints` (`step_back`, `seek`, `Nondeterministic`, `run=`, `pin_first`, `first()`, `start`) over vagrant-moses `Machine.clone()`, `digest()`, `run(limit, boundary=True)` |
 | Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
