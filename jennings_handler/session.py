@@ -353,9 +353,7 @@ class Session:
         CPU jams."""
         m = self.m
         m.drop_hits()
-        start = m.cycle
-        while not m.jammed and m.cycle == start:
-            m.run(start + 1, boundary=True)
+        m.run(m.cycle + 1, boundary=True)
         m.drop_hits()
         return not m.jammed
 
@@ -450,13 +448,10 @@ class Session:
         breakpoints are checked at a decode once its hits are passed over."""
         m = self.m
         while m.cycle < end:
-            start = m.cycle
-            m.run(start + 1, boundary=True)
+            m.run(m.cycle + 1, boundary=True)
             if m.jammed:
                 return self._stop("jam")
             hit = m.last_stop
-            if hit is None and m.cycle == start:
-                continue
             stop = self._watched(hit)
             if stop is not None:
                 return stop
@@ -474,7 +469,7 @@ class Session:
         breakpoint behind the hit ``hit``."""
         if hit is None or hit.reason == "break":
             return True
-        return not self.m.pending_hits() and self.m.mpu.pc not in self._bids
+        return not self.m.pending_hits() and self.m.pending_break() is None
 
     def _broken(self):
         b = self.breaks.get(self.m.mpu.pc)
@@ -613,9 +608,9 @@ def _takes(tap, end, step):
 
 def _boundary(m, limit):
     """``Machine.run`` to the first instruction boundary at or after ``limit``, passing over
-    watch hits, breakpoints and a run that returns at the decode it starts on."""
+    watch hits and breakpoints."""
     m.run(limit, boundary=True)
-    while m.cycle < limit and not m.jammed:
+    while m.cycle < limit and m.last_stop is not None and not m.jammed:
         m.run(limit, boundary=True)
 
 
