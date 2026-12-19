@@ -16,7 +16,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import debug, query, run
+from . import debug, inputs, query, run
 from .load import load
 
 __all__ = ["Front", "main"]
@@ -71,13 +71,19 @@ class Front(FrontEnd):
             "in this HVSC Songlengths.md5 (needs the sid extra); an unlisted song, and every "
             "song without this option, is certified forever",
         )
+        inputs.options(group)
 
     def load(self, args, loader, path, base, kind):
         return load(path, base, kind, args.file)
 
     def facts(self, args, img):
         if not args.run:
-            for dest, flag in (("songlengths", "--songlengths"), ("staged", "--stages")):
+            needs = (
+                ("songlengths", "--songlengths"),
+                ("staged", "--stages"),
+                ("inputs", "--keys, --joy or --restore"),
+            )
+            for dest, flag in needs:
                 if getattr(args, dest):
                     raise run.RunError("%s needs --run" % flag)
             return None, []
@@ -88,22 +94,22 @@ class Front(FrontEnd):
         if args.staged:
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
-            args.run_stages = run.stages(img, args.frames, progress)
+            args.run_stages = run.stages(img, args.frames, progress, args.inputs)
             args.run_facts = run.joined(args.run_stages)
-            _end(img, args.frames, progress)
+            _end(img, args, progress)
             return None, []
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
             calls = run.documented_calls(img, args.songlengths, args.song)
         if run.program(img):
-            staged = run.stages(img, args.frames, progress)
+            staged = run.stages(img, args.frames, progress, args.inputs)
             facts, observed = run.joined(staged), dejennings.end_facts(staged)
         else:
-            facts = run.observe(img, args.frames, args.song, progress)
+            facts = run.observe(img, args.frames, args.song, progress, args.inputs)
             observed = run.oracle(facts)
         args.run_facts = facts
         run.name_entries(img, facts)
-        state = _end(img, args.frames, progress)
+        state = _end(img, args, progress)
         if state is not None:
             run.settle(img, state)
         return observed, run.extents(img, args.song, calls)
@@ -126,9 +132,9 @@ def _resumed(img):
         )
 
 
-def _end(img, frames, progress):
+def _end(img, args, progress):
     """The end state of ``img``'s run (None for a .sid), reported on stderr."""
-    state = run.end_state(img, frames, progress)
+    state = run.end_state(img, args.frames, progress, args.inputs)
     if state is not None:
         print(run.describe(state), file=sys.stderr)
     return state

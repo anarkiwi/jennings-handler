@@ -1,0 +1,119 @@
+"""``--keys``, ``--joy`` and ``--restore``: the inputs a run or a debugger session takes, as
+vagrant-moses input events (``vagrant_moses.inputs``) timed in frames from the run's start,
+then placed in cycles by the image's clock (``freerun.frame_cycles``)."""
+
+from __future__ import annotations
+
+import argparse
+import re
+
+from awhbitahl import freerun
+from vagrant_moses import inputs as vm
+
+__all__ = ["DIRS", "KEY_GAP", "KEY_HOLD", "cycles", "joy", "keys", "options", "restore"]
+
+#: Frames each typed key is held down.
+KEY_HOLD = 3
+#: Frames between one typed key's release and the next key.
+KEY_GAP = 3
+#: The joystick directions ``--joy`` names, as vagrant-moses joystick bits.
+DIRS = {
+    "up": vm.JOY_UP,
+    "down": vm.JOY_DOWN,
+    "left": vm.JOY_LEFT,
+    "right": vm.JOY_RIGHT,
+    "fire": vm.JOY_FIRE,
+}
+_RETURN = re.compile(r"\\r|\{return\}", re.IGNORECASE)
+
+
+def _frame(text):
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not a frame: %r" % text) from None
+    if n < 0:
+        raise argparse.ArgumentTypeError("a frame is at least 0: %r" % text)
+    return n
+
+
+def _checked(events):
+    try:
+        return vm.normalise(events)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
+def keys(text):
+    """Events of ``FRAME:TEXT``: ``TEXT`` typed as PETSCII from ``FRAME`` (vagrant-moses
+    ``key_events``, each key held :data:`KEY_HOLD` frames, :data:`KEY_GAP` apart), ``\\r`` or
+    ``{return}`` a RETURN."""
+    at, sep, typed = text.partition(":")
+    if not sep or not typed:
+        raise argparse.ArgumentTypeError("not FRAME:TEXT: %r" % text)
+    try:
+        codes = vm.petscii(_RETURN.sub("\r", typed))
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+    return _checked(vm.key_events(codes, _frame(at), KEY_HOLD, KEY_GAP))
+
+
+def joy(text):
+    """Events of ``FRAME:PORT:DIRS``: joystick ``PORT`` holds the comma list ``DIRS`` of
+    :data:`DIRS` from ``FRAME`` on; an empty list releases it."""
+    parts = text.split(":")
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError("not FRAME:PORT:DIRS: %r" % text)
+    at, port, dirs = parts
+    names = [d.strip().lower() for d in dirs.split(",") if d.strip()]
+    bad = [d for d in names if d not in DIRS]
+    if bad:
+        raise argparse.ArgumentTypeError(
+            "no direction %s: one of %s" % (", ".join(bad), ", ".join(DIRS))
+        )
+    try:
+        port = int(port)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not a joystick port: %r" % port) from None
+    bits = 0
+    for d in names:
+        bits |= DIRS[d]
+    return _checked([(_frame(at), "joy", port, bits)])
+
+
+def restore(text):
+    """Events of ``FRAME``: RESTORE pressed at ``FRAME`` and released a frame later."""
+    at = _frame(text)
+    return _checked([(at, "restore", True), (at + 1, "restore", False)])
+
+
+def options(group):
+    """``--keys``, ``--joy`` and ``--restore`` on ``group``, all into one list ``inputs`` of
+    events timed in frames."""
+    group.set_defaults(inputs=[])
+    for flag, fn, metavar, what in (
+        ("--keys", keys, "FRAME:TEXT", "type TEXT from FRAME (\\r or {return} is RETURN)"),
+        (
+            "--joy",
+            joy,
+            "FRAME:PORT:DIRS",
+            "joystick PORT holds DIRS (comma list of up, "
+            "down, left, right, fire; empty releases) from FRAME",
+        ),
+        ("--restore", restore, "FRAME", "press RESTORE at FRAME"),
+    ):
+        group.add_argument(
+            flag,
+            dest="inputs",
+            type=fn,
+            action="extend",
+            metavar=metavar,
+            help="%s; frames count from the run's start (repeatable)" % what,
+        )
+
+
+def cycles(events, ntsc, start=0):
+    """``events`` timed in frames as machine cycles from ``start``, a frame of the clock
+    ``ntsc`` names long."""
+    per = freerun.frame_cycles(ntsc)
+    return [(start + at * per, kind, *args) for at, kind, *args in events]

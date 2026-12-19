@@ -274,14 +274,37 @@ def test_interrupt_entries_are_named_from_the_facts_where_the_image_has_none():
 def test_beams_are_one_note_per_handler():
     many = [[line, 3] for line in range(run.BEAMS + 2)]
     facts = SimpleNamespace(
-        entries={0x085E: "irq"}, entry_beams={0x085E: [[48, 7], [49, 8]], 0x08CE: many}
+        entries={0x085E: "irq"},
+        entry_beams={0x085E: [[48, 7], [49, 8]], 0x08CE: many},
+        io_beams={},
     )
     got = run.beams(facts)
     assert got[0x085E] == ["line 48 cycle 7, line 49 cycle 8"]
     (nmi,) = got[0x08CE]
     assert nmi.startswith("line 0 cycle 3, line 1 cycle 3")
     assert nmi.endswith("line %d cycle 3 and 2 more" % (run.BEAMS - 1))
-    assert not run.beams(SimpleNamespace(entries={}, entry_beams={}))
+    assert not run.beams(SimpleNamespace(entries={}, entry_beams={}, io_beams={}))
+
+
+def test_io_beams_are_one_note_per_access_site_after_the_entry_beams():
+    many = [[line, 1] for line in range(run.BEAMS + 1)]
+    facts = SimpleNamespace(
+        entry_beams={0x085E: [[48, 7]]},
+        io_beams={
+            (0x086E, 0xD019, "write"): [[48, 41]],
+            (0x086E, 0xD019, "read"): [[48, 39], [303, 14]],
+            (0x085E, 0xD020, "write"): many,
+        },
+    )
+    got = run.beams(facts)
+    assert got[0x086E] == [
+        "read $D019 at line 48 cycle 39, line 303 cycle 14",
+        "write $D019 at line 48 cycle 41",
+    ]
+    entry, io = got[0x085E]
+    assert entry == "line 48 cycle 7"
+    assert io.startswith("write $D020 at line 0 cycle 1, ")
+    assert io.endswith("line %d cycle 1 and 1 more" % (run.BEAMS - 1))
 
 
 def test_oracle_names_interrupt_entries_by_kind():

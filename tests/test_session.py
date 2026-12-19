@@ -5,6 +5,7 @@ from conftest import BASIC, SYS, prg, sid, vsf, vsf_chips
 from vagrant_moses import kernal, roms, smc
 
 import jennings_handler as jh
+from jennings_handler import inputs
 from jennings_handler.session import Session, SessionError, known_old, names
 
 needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
@@ -596,3 +597,11 @@ def test_a_snapshot_with_chip_state_resumes_with_it():
     assert s.back().pc == 0xC000 and s.peek(0x400) == 0
     s.break_at(0xEA31)
     assert s.cont(100_000).reason == "limit"
+
+
+def test_inputs_are_scheduled_in_frames_from_the_sessions_start():
+    s, start = stub(inputs=inputs.joy("2:2:fire")), stub().cycle
+    assert s.cycle == start
+    assert s.m.inputs == [(start + 2 * s.interval, "joy", 2, 0x10)]
+    with pytest.raises(SessionError, match="inputs: "):
+        stub(inputs=[(0, "mouse", 1)])

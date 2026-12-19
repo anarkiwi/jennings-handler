@@ -20,6 +20,7 @@ jennings-handler dis packed.prg --run --frames 100                  # the run's 
 jennings-handler dis packed.prg --run --frames 100 --stages         # one listing per stage
 jennings-handler where packed.prg A9 03 --at stage=1 --at end       # a value's addresses per cut
 jennings-handler who-writes packed.prg 0400-0407 --at unpacked      # last writer of each byte
+jennings-handler dis game.prg --run --keys '50:RUN\r' --joy 200:2:up,fire --restore 300  # inputs
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"

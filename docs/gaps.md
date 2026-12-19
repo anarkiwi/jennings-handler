@@ -55,11 +55,11 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P9 | Drive address space in listings | dejennings | library (dejennings 0.2.0 `--space`); drive facts wait on P6 |
 | P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | open |
 | P11 | VSF chip state on resume | vagrant-moses, awhbitahl | done (awhbitahl 0.8.0 `chips=` on `freerun.resume`, `states`, `stages` and `who_writes`; vagrant-moses `vsf.machine` for `debug`): an x64sc snapshot resumes its CIAs, VIC-II, SIDs and REU, PAL or NTSC |
-| P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | library (vagrant-moses 0.35 `inputs`, `Machine.schedule_inputs`); awhbitahl `freerun` takes no input schedule ([hooks](design.md#library-hooks-wanted)), so the app options wait on it |
+| P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | done (awhbitahl 0.8.2 `inputs=` on `freerun`'s runs, vagrant-moses `inputs` and `Machine.schedule_inputs`: `--keys`, `--joy` and `--restore` on `--run`, `--stages`, `where`, `who-writes` and `debug`) |
 | P13 | CRT cartridges and freezer behaviour | vagrant-moses | open |
 | P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | done (awhbitahl 0.8.0 `freerun.where` over `states`, `freerun.who_writes`: `where`, `who-writes`) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
-| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done for interrupt entries (awhbitahl 0.8.0 `Facts.entry_beams` as dejennings 0.3.5 `FrontEnd.notes`: a comment on the handler's row and its `info` entry line); I/O accesses open: `freerun` reports no beam per access ([hooks](design.md#library-hooks-wanted)) |
+| P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done (awhbitahl 0.8.0 `Facts.entry_beams` and 0.8.2 `Facts.io_beams` as dejennings 0.3.5 `FrontEnd.notes`: a comment on the handler's row and its `info` entry line, and one per I/O register and access kind on the accessing instruction's row) |
 | P17 | `--run` descent cost | dejennings, cloudchaymber | done with D1 (P3 removed the ROM part) |
 | P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty | open |
