@@ -272,10 +272,10 @@ def _spaces(args, img, ends, staged=()):
 
 
 COMMANDS = {
-    "display": (display, "render a VIC-II frame and trace pixels to their source writes"),
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
     "tape": (inspection, "list, analyse or extract KERNAL tape files"),
     "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
+    "display": (display, "render a VIC-II frame and trace pixels to their source writes"),
     "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
     "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
