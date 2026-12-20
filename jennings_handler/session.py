@@ -18,6 +18,7 @@ from vagrant_moses import memmap as mm
 from vagrant_moses import roms as vroms
 from vagrant_moses.machine import Machine
 from vagrant_moses.program import R, Program, peekable
+from vagrant_moses.reu import SIZES
 from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
@@ -201,12 +202,17 @@ class Session(Expansion, DriveStops):
     # Building
 
     @classmethod
-    def from_image(cls, img, stub=False, song=None, **kw):
+    def from_image(cls, img, stub=False, song=None, reu=None, **kw):
         """A session on a dejennings ``Image``, booted with the real ROMs or ``stub``'s.
 
         Entered as ``--run`` enters it; a VICE snapshot with chip state resumes with it; a
         cartridge or a tape as :meth:`from_media` starts it.
         """
+        if reu is not None:
+            if img.kind in (media.CRT, media.TAP, "vsf"):
+                raise SessionError("--reu requires a program or raw dump")
+            if len(reu) not in {kb << 10 for kb in SIZES}:
+                raise SessionError(f"REU size in KiB must be one of {SIZES}")
         if img.kind in (media.CRT, media.TAP):
             return cls.from_media(img, stub, **kw)
         ntsc = img.header.get("clock") == "NTSC"
@@ -221,7 +227,9 @@ class Session(Expansion, DriveStops):
             m = vsf.machine(chips, ram, regs, roms)
             m.run(m.cycle + 1, boundary=True)
             return cls(m, roms, **kw)
-        m = Machine(ntsc=ntsc, roms=roms)
+        m = Machine(ntsc=ntsc, roms=roms, reu=len(reu) >> 10 if reu else None)
+        if reu:
+            m.reu.ram[:] = reu
         if stub:
             _place(m, img)
             m.reset(regs["pc"])

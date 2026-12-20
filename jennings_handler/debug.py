@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 import dejennings
 from vagrant_moses import smc
 
-from . import drives, inputs, live
+from . import drives, inputs, live, inspection
 from .expr import ExprError
 from .load import load
 from .drivecpu import cpu_name, tag
@@ -448,6 +449,13 @@ def _freeze(d, args):
     _cart(d, ())
 
 
+def _reu(d, args):
+    try:
+        inspection.reu_command(d, args)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+
+
 def _tape(d, args):
     if len(args) == 2 and args[0].lower() == "seek":
         try:
@@ -495,6 +503,7 @@ def _help(d, args):
 
 COMMANDS = {
     "cpu": _cpu,
+    "reu": _reu,
     "break": _break,
     "delete": _delete,
     "watch": _watch,
@@ -544,6 +553,7 @@ ALIASES = {
     "p": "print",
 }
 HELP = {
+    "reu [mem|dis BANK LO HI|save PATH]": "inspect or save expansion RAM",
     "cpu [c64|UNIT]": "the CPU the other commands act on: the C64's or drive UNIT's",
     "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
     "delete [ADDR]": "remove a breakpoint (all without ADDR)",
@@ -620,9 +630,11 @@ def parser(prog):
         "CPUs: run, step into, over and out, breakpoints with conditions, read and write "
         "watchpoints, reverse steps, who wrote a byte, banked memory views and a profile. "
         "A .crt is attached and reset; a .tap is in the datasette of a C64 booted to READY. "
+        "Remote: debug --connect HOST:PORT or debug --vice IMAGE. "
         "Commands: %s." % ", ".join(COMMANDS),
     )
     image_options(ap)
+    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
     ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
     ap.add_argument(
         "--stub",
@@ -680,6 +692,7 @@ def open_session(args):
     return Session.from_image(
         img,
         stub=args.stub,
+        reu=args.reu.read_bytes() if getattr(args, "reu", None) else None,
         song=args.song,
         interval=args.interval,
         progress=sys.stderr.isatty(),

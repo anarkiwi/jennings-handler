@@ -21,6 +21,7 @@ from dejennings.cli import main as dejennings_main
 
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
+from . import remote, inspection
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -271,6 +272,8 @@ def _spaces(args, img, ends, staged=()):
 
 COMMANDS = {
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "tape": (inspection, "list, analyse or extract KERNAL tape files"),
+    "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
     "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
     "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
@@ -302,6 +305,8 @@ def main(argv=None):
     ``debug`` (:func:`jennings_handler.debug.main`) or a query
     (:func:`jennings_handler.query.main`)."""
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:2] in (["debug", "--connect"], ["debug", "--vice"]):
+        return remote.main(argv[1:], prog=PROG + " debug")
     if argv and argv[0] in COMMANDS:
         return COMMANDS[argv[0]][0].main(argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] and argv[0] in query.COMMANDS:

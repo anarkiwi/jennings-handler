@@ -29,12 +29,13 @@ dependencies = [
     "darc-cyty>=0.9.0",
     "cloudchaymber>=0.16.0",
     "numpy>=1.24",
+    "vice-driver[numpy]>=0.8.1",
     "tqdm>=4.60",
 ]
 
 [project.optional-dependencies]
 sid = ["pysidtracker[survey]>=0.75.0", "zstandard"]
-dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0", "vice-driver>=0.7.1"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
 
 [project.scripts]
 jennings-handler = "jennings_handler.cli:main"

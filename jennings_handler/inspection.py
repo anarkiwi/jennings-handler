@@ -1,0 +1,105 @@
+"""Tape directory, REU banks and monitor history comparisons."""
+
+import argparse
+import sys
+from pathlib import Path
+
+import dejennings
+import numpy as np
+from dejennings.linear import sweep
+from tqdm import tqdm
+from vagrant_moses import media, tape
+from vice_driver.history import HISTORY_DTYPE
+
+
+def cassette(args):
+    raw = args.image.read_bytes()
+    info = tape.parse_tap(raw)
+    if args.action == "analyse":
+        pulses = tape.full_waves(info)
+        print(
+            f"TAP v{info.version} platform={info.platform} video={info.video} waves={len(pulses)}"
+        )
+        widths, counts = np.unique(pulses, return_counts=True)
+        for i in counts.argsort()[::-1][:10]:
+            print(f"{widths[i]} cycles x {counts[i]}")
+    entries = media.read_tap(raw)
+    if args.action == "extract":
+        args.out.mkdir(parents=True, exist_ok=False)
+    for i, item in enumerate(tqdm(entries, unit="block", disable=not sys.stderr.isatty()), 1):
+        if item.error:
+            print(f"{i}: {item.error}")
+            continue
+        addr = int.from_bytes(item.data[:2], "little")
+        print(f"{i}: ${addr:04X} {len(item.data)-2} {item.name}")
+        if args.action == "extract":
+            (args.out / f"{i:04}.prg").write_bytes(item.data)
+
+
+def reu_command(d, args):
+    chip = d.s.m.reu
+    if chip is None:
+        raise ValueError("no REU attached")
+    ram = memoryview(chip.ram)
+    match args:
+        case []:
+            d.say(f"REU {len(ram)//1024} KiB")
+        case ["save", path]:
+            with open(path, "xb") as dest:
+                dest.write(ram)
+        case ["mem" | "dis" as op, bank, lo, hi]:
+            offset = int(bank, 16) << 16
+            start, end = int(lo, 16), int(hi, 16)
+            if not (0 <= offset < len(ram) and 0 <= start <= end <= 0xFFFF):
+                raise ValueError("outside REU bank")
+            data = np.frombuffer(ram, np.uint8, 65536, offset)
+            if op == "mem":
+                d.say(data[start : end + 1].tobytes().hex(" "))
+            else:
+                for pc in sweep(data, start, end + 1):
+                    d.say(f"{bank}:${pc:04X} {dejennings.insn_text(data,pc)[1]}")
+        case _:
+            raise ValueError("reu [save PATH | mem|dis BANK START END]")
+
+
+def compare(args):
+    left, right = (np.load(p, mmap_mode="r", allow_pickle=False) for p in args.files)
+    for rows in (left, right):
+        if not isinstance(rows, np.ndarray) or rows.dtype != HISTORY_DTYPE or rows.ndim != 1:
+            raise ValueError("expected vice-driver CPU history")
+    n = min(len(left), len(right))
+    fields = [f for f in HISTORY_DTYPE.names if f != "clock" or args.clock]
+    for start in tqdm(range(0, n, 65536), unit="chunk", disable=not sys.stderr.isatty()):
+        span = slice(start, min(n, start + 65536))
+        different = left[span][fields] != right[span][fields]
+        if different.any():
+            i = start + int(different.argmax())
+            print(f"instruction {i}: {left[i]} != {right[i]}")
+            return 1
+    if len(left) != len(right):
+        print(f"instruction {n}: lengths {len(left)} != {len(right)}")
+        return 1
+    print(f"{n} instructions match")
+    return 0
+
+
+def main(argv, prog):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
+    if prog.endswith("history-diff"):
+        parser.add_argument("files", nargs=2, metavar="TRACE.npy")
+        parser.add_argument("--clock", action="store_true", help="include absolute cycle numbers")
+        parser.set_defaults(fn=compare)
+    else:
+        sub = parser.add_subparsers(dest="action", required=True)
+        for name in ("list", "analyse", "extract"):
+            command = sub.add_parser(name)
+            command.add_argument("image", type=Path)
+            if name == "extract":
+                command.add_argument("--out", type=Path, required=True)
+        parser.set_defaults(fn=cassette)
+    args = parser.parse_args(argv)
+    try:
+        return args.fn(args) or 0
+    except (ValueError, OSError, EOFError, media.MediaError) as exc:
+        print(f"{prog}: {exc}", file=sys.stderr)
+        return 2

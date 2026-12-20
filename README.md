@@ -45,6 +45,12 @@ jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"
 jennings-handler debug game.d64 --do "cpu 8; break 0500; run; step; back"   # a drive's CPU
+jennings-handler debug --connect 127.0.0.1:6502 --do "until 1000; regs; history 64 run.npy"
+jennings-handler debug --vice game.d64 --do "until 0810; display frame.png"
+jennings-handler history-diff run.npy reference.npy
+jennings-handler tape analyse game.tap
+jennings-handler tape extract game.tap --out programs
+jennings-handler debug game.prg --reu data.reu --do "reu dis 1 1000 10ff"
 jennings-handler serve game.prg --port 6502          # a VICE binary-monitor server, until QUIT
 ```
 
