@@ -18,6 +18,10 @@ def test_raster_init(tmp_path, write):
     status, out, err = run_cli("why", path, "pc:100F", "--frames", "2")
     assert status == 0 and "executed $100F" in out, err
     assert ask.main([path, "fact:load:100F:FB"], "ask") == 0
+    dest = str(tmp_path / "raster")
+    status, _, err = run_cli("dis", path, "--run", "--synth", "--save", dest, "--frames", "2")
+    assert status == 0, err
+    assert "song state" in run_cli("why", dest, "pc:100F")[1]
     assert (
         reduce.main(
             [path, str(tmp_path / "out.sid"), "--test", "true", "--passes", "trim"], "reduce"
@@ -44,6 +48,7 @@ def test_port_selected_play(tmp_path, write):
     status, out, err = run_cli("why", dest, "pc:1014")
     assert status == 0 and "song state 1 (banked exact)" in out, err
     assert run_cli("why", dest, "cell:FB")[0] == 2
+    assert "banked play" in run_cli("why", dest, "sides")[2]
     assert "banked play" in run_cli("dis", path, "--run", "--synth", "--frames", "1")[2]
     assert ask.main([path, "fact:load:1014:2194", "--calls", "1,2"], "ask") == 0
     assert ask.main([path, "fact:load:1014@synthetic", "--frames", "2"], "ask") == 2
@@ -58,6 +63,7 @@ def test_under_kernal(write):
     assert states[0].memory[1] & 7 == 5
     got = proof.analyze(img, run.observe(img, 1))
     assert got.got.banks[play] == {5}
+    assert play in got.joined.starts and not got.notes
     assert got.lay.kind(0xE005) == "data"
     path = write("kernal.sid", raw)
     assert "banked exact" in run_cli("why", path, "pc:E001", "--frames", "1")[1]

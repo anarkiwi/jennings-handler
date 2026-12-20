@@ -196,6 +196,8 @@ def explain(data, query):
     if kind == "side":
         return _single_side(data, query, text, src, origins, scope)
     if text == "sides" and not kind:
+        if data.synthetic is None:
+            raise run.RunError("banked play has no synthetic side analysis")
         lines = [_side(data, k, src, origins)[0] for k in sorted(data.sides)]
         return answer(query, lines or ["no one-way sides"], scope, _origin(origins))
     if kind not in ("pc", "end", ""):

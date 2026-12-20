@@ -24,7 +24,7 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
 
     @property
     def joined(self):
-        both = synth.join(self.got, self.synthetic)
+        both = self.got if self.synthetic is None else synth.join(self.got, self.synthetic)
         return self.observed.union(
             trace.Facts(
                 starts=both.executed,
@@ -38,6 +38,8 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
     def notes(self):
         """``{pc: [text]}``: each one-way side's outcome on its branch's row, with how synth's
         search ended it where that differs (its ``Evidence`` record's ``kind``)."""
+        if self.synthetic is None:
+            return {}
         records = self.synthetic.evidence.records or {}
         out = {}
         for (pc, target), outcome in sorted(self.sides.items()):

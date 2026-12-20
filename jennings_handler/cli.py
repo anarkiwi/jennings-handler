@@ -267,8 +267,8 @@ def _spaces(args, img, ends, staged=()):
 
 
 COMMANDS = {
-    "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
     "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
     "sidtrace": (sidtrace, "trace or compare SID writes per frame"),

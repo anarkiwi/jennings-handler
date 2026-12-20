@@ -20,21 +20,24 @@ def starts(img, init, play, songs, volatile, *, traces=None, limit=provenance.MA
     if img.kind == "psid":
         freerun.mask(base)
     base.mpu.sp = native.mpu_of().sp
-    for lo, hi in img.merged():
+    segments = img.merged()
+    for lo, hi in segments:
         base.ram[lo:hi] = img.mem[lo:hi].tobytes()
+
+    idle = 2  # Match provenance.native and the play orbit's return frame.
 
     def machine(mem, pc, a):
         m = base.clone()
         rec = smc.Recorder(m, bytes(m.ram))
-        tracer = smc.Tracer(rec, smc.trace_table(), 2, volatile[0])
+        tracer = smc.Tracer(rec, smc.trace_table(), idle, volatile[0])
         rec.begin()
         # pylint: disable=protected-access
-        host = freerun._Host(m, None, 2, [], rec=rec, tracer=tracer)
+        host = freerun._Host(m, None, idle, [], rec=rec, tracer=tracer)
         host._enter(m, freerun.Call(pc, a, img.ports[pc], True))
-        m.breakpoint(2)
+        m.breakpoint(idle)
         start = m.cycle
         m.run(start + limit)
-        if m.mpu.pc != 2 or m.jammed:
+        if m.mpu.pc != idle or m.jammed:
             raise RuntimeError(f"init at ${pc:04X} with A=${a:02X}: did not return")
         log, idx, _ = tracer.snap()
         got = tracer.facts()

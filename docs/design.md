@@ -29,6 +29,8 @@ of its own. Each capability it presents belongs to a library:
 | The end state's facts, each address by its last generation | dejennings `end_facts` over awhbitahl `freerun.stages` |
 | Stages and their listings (`--stages`) | awhbitahl `freerun.stages` (`Stage`: cut `pc`, `cycle`, `end`, `facts`, `state`) into dejennings `cli.FrontEnd.stages`, read by `sections.Stage.of` and listed by `sections.listings(stages=...)` |
 | Start states, certified facts | `song.starts` supplies a vagrant-moses C64 to awhbitahl `provenance.starts`. `workers.certify` uses `facts.certify` for flat play and `runfacts.certify(machine=...)` with vagrant-moses page maps for banked play. |
+| Disk directory and file creation | vagrant-moses `media.read_directory`, `format`, `write_file` and `write_p00` |
+| Observed data types | darc-cyty `typed.rows` on end or stage facts, plus mapped colour RAM from `Facts.io_beams` |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |

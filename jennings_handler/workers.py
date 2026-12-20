@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import argparse
 import os
-
 from collections import defaultdict
 from dataclasses import replace
 from functools import lru_cache
+
 import numpy as np
 from awhbitahl import facts, bankmap, freerun, runfacts
 from vagrant_moses import memmap
@@ -73,7 +73,8 @@ def _machine():
     for base, data in freerun.real_roms().items():
         rom[base : base + len(data)] = data
     pages = np.arange(0, 65536, 256)
-    source = np.array([0, 1, 1, 1, 2], np.uint8)
+    source = np.ones(len(memmap.REGIONS), np.uint8)
+    source[memmap.RAM], source[memmap.IO] = 0, 2
     configs = [source[memmap.region(pages, bits)] for bits in range(8)]
     return bankmap.from_pages(configs=configs, rom=rom)
 

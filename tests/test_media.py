@@ -575,7 +575,6 @@ def test_freeze_takes_the_action_replay_into_its_nmi_handler():
 
 
 @needs_roms
-@needs_roms
 def test_a_runs_freeze_enters_the_action_replays_nmi_handler(write):
     path = write("ar.crt", action_replay())
     img = jh.load(path)
