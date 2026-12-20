@@ -1,7 +1,7 @@
 """``jennings-handler tracks``: the track map of a GCR disk image (D64, D71, G64, NIB, P64, or
-a flux dump: SCP, KryoFlux), one row per track from vagrant-moses ``images.diskmap.disk_map``:
-its kind against clean DOS, sectors and errors, density, syncs, and the regions that differ
-from a DOS-formatted track."""
+a flux dump: SCP, KryoFlux) or a 1581 MFM one (D81, IMD), one row per track from vagrant-moses
+``images.diskmap.disk_map``: its kind against clean DOS, sectors and errors, density or mode,
+syncs, and the regions that differ from a DOS-formatted track."""
 
 from __future__ import annotations
 
@@ -27,19 +27,21 @@ STANDARD = "standard"
 EMPTY = "empty"
 #: Whole tracks DOS formats on one side.
 DOS_TRACKS = 42
+#: A 1581 track map's sector errors and layout anomalies (``images.diskmap`` MFM rows).
+MFM_ERRORS = ("bad_id", "bad_data", "rnf")
+MFM_LAYOUT = ("missing", "extra", "deleted", "odd_size", "odd_gap", "interleave")
 #: The ``SectorError`` codes, OK left out.
 ERRORS = {e.value: e for e in SectorError if e != SectorError.OK}
 
 
 def disk_image(kind, source, name, progress=False):
-    """The vagrant-moses ``images.image.DiskImage`` (captures by track key) of a disk image of
-    ``kind`` (:func:`jennings_handler.load.disk_images`).
+    """The vagrant-moses disk image ``disk_map`` maps (``images.image.DiskImage``, captures by
+    track key, or an ``images.mfmcap.MfmDisk`` for a D81 or IMD) of a disk image of ``kind``
+    (:func:`jennings_handler.load.disk_images`).
 
     Raises:
-      CommandError: an MFM (1581) disk, or one the library cannot read.
+      CommandError: a disk image the library cannot read.
     """
-    if kind in disks.MFM_KINDS:
-        raise CommandError("%s is a 1581 (MFM) disk: the track map reads GCR disks" % name)
     try:
         if kind == KRYOFLUX:
             return captures.from_kryoflux(disks.parse(source, kind)[1], progress=progress)
@@ -91,17 +93,26 @@ def _region(r):
     }
 
 
+def _odd(dmap, key):
+    """The regions of track ``key``, those of them that differ from clean DOS, and their
+    ``{class: count}``."""
+    regs = dmap.regions[dmap.regions["track"] == key]
+    odd = regs[KIND_CLASS[regs["kind"]] > Cls.STANDARD]
+    counts = np.bincount(odd["cls"], minlength=len(Cls))
+    return regs, odd, {Cls(c).name.lower(): int(n) for c, n in enumerate(counts) if n}
+
+
 def rows(dmap):
     """One dict per track of the ``DiskMap`` ``dmap``: its name (``.5`` a halftrack), side,
     kind (:data:`STANDARD`, killer, unformatted, weak, non-standard or :data:`EMPTY`), bits,
     zones, sectors, ``{DOS error: count}``, syncs, ``{class: count}`` of its anomalies and
-    the regions that differ from clean DOS."""
+    the regions that differ from clean DOS; a 1581 disk's by :func:`mfm_rows`."""
+    if "cylinder" in dmap.tracks.dtype.names:
+        return mfm_rows(dmap)
     out = []
     for key, t in zip(dmap.keys.tolist(), dmap.tracks):
-        regs = dmap.regions[dmap.regions["track"] == key]
-        odd = regs[KIND_CLASS[regs["kind"]] > Cls.STANDARD]
+        regs, odd, anomalies = _odd(dmap, key)
         errors = _errors(t["errors"])
-        counts = np.bincount(odd["cls"], minlength=len(Cls))
         out.append(
             {
                 "track": captures.track_name(key),
@@ -115,7 +126,44 @@ def rows(dmap):
                 "errors": errors,
                 "syncs": int(t["n_sync"]),
                 "sync_max": int(t["sync_max"]),
-                "anomalies": {Cls(c).name.lower(): int(n) for c, n in enumerate(counts) if n},
+                "anomalies": anomalies,
+                "regions": [_region(r) for r in odd],
+            }
+        )
+    return out
+
+
+def _mfm_kind(t, regs):
+    if t["standard"]:
+        return STANDARD
+    if Kind.UNFORMATTED in set(regs["kind"].tolist()):
+        return "unformatted"
+    if t["weak"] or (regs["stability"] == Stability.UNSTABLE).any():
+        return "weak"
+    return "non-standard"
+
+
+def mfm_rows(dmap):
+    """One dict per cylinder and head of a 1581 disk's ``DiskMap``: the cylinder as its name
+    and the physical head as its side (both from 0), kind (as :func:`rows`), bits, IMD mode,
+    readable sectors of those expected, ``{error: count}`` of bad IDs, bad data and records
+    not found, the layout's anomalies and the regions that differ from clean DOS."""
+    out = []
+    for key, t in zip(dmap.keys.tolist(), dmap.tracks):
+        regs, odd, anomalies = _odd(dmap, key)
+        errors = {k: int(t[k]) for k in MFM_ERRORS if t[k]}
+        out.append(
+            {
+                "track": str(int(t["cylinder"])),
+                "side": int(t["head"]),
+                "kind": _mfm_kind(t, regs),
+                "bits": int(t["rev_len"]),
+                "mode": int(t["mode"]),
+                "sectors": int(t["ok"]),
+                "expected": int(t["expected"]),
+                "errors": errors,
+                "layout": {k: int(t[k]) for k in MFM_LAYOUT if t[k]},
+                "anomalies": anomalies,
                 "regions": [_region(r) for r in odd],
             }
         )
@@ -158,27 +206,34 @@ def _regions(row):
 
 
 ROW = "%-6s %-12s %-5s %-8s %-5s %-14s %s"
+MFM_ROW = "%-6s %-12s %-5s %-8s %-20s %s"
 
 
 def map_lines(name, got, every=False):
     """Text lines of the track map ``got`` (:func:`rows`) of the disk image ``name``: the
     standard and empty tracks summarised, then a row and its regions per other track (per
     track with ``every``)."""
-    head = "%s: %d tracks" % (name, len(got))
+    head_line = "%s: %d tracks" % (name, len(got))
     for kind in (STANDARD, EMPTY):
         count = sum(r["kind"] == kind for r in got)
         if count or kind == STANDARD:
-            head += ", %d %s" % (count, kind) + (" (%s)" % _spans(got, kind) if count else "")
+            head_line += ", %d %s" % (count, kind) + (" (%s)" % _spans(got, kind) if count else "")
     shown = [r for r in got if every or r["kind"] not in (STANDARD, EMPTY)]
     if not shown:
-        return [head]
-    out = [head, ROW % ("TRACK", "KIND", "ZONE", "SECTORS", "SYNCS", "ERRORS", "ANOMALIES")]
+        return [head_line]
+    mfm = "mode" in shown[0]
+    head = ("MODE", "SECTORS", "ERRORS") if mfm else ("ZONE", "SECTORS", "SYNCS", "ERRORS")
+    out = [head_line, (MFM_ROW if mfm else ROW) % ("TRACK", "KIND", *head, "ANOMALIES")]
     for r in shown:
-        zone = str(r["zone"]) + ("" if r["zone"] == r["std_zone"] else "!")
         sectors = "%d/%s" % (r["sectors"], "-" if r["expected"] is None else r["expected"])
-        errors = " ".join("%d:%d" % e for e in sorted(r["errors"].items())) or "-"
         odd = ", ".join("%s %d" % a for a in r["anomalies"].items()) or "-"
-        out.append(ROW % (_name(r), r["kind"], zone, sectors, r["syncs"], errors, odd))
+        if mfm:
+            errors = " ".join("%s:%d" % e for e in r["errors"].items()) or "-"
+            out.append(MFM_ROW % (_name(r), r["kind"], r["mode"], sectors, errors, odd))
+        else:
+            zone = str(r["zone"]) + ("" if r["zone"] == r["std_zone"] else "!")
+            errors = " ".join("%d:%d" % e for e in sorted(r["errors"].items())) or "-"
+            out.append(ROW % (_name(r), r["kind"], zone, sectors, r["syncs"], errors, odd))
         out += _regions(r)
     return out
 
@@ -187,8 +242,9 @@ def parser(prog):
     ap = argparse.ArgumentParser(
         prog=prog,
         description="The track map of a GCR disk image (D64, D71, G64, NIB, NBZ, P64, SCP, a "
-        "KryoFlux stream set): each track's kind against clean DOS, sectors, errors, density, "
-        "syncs and the regions that differ; standard tracks summarised.",
+        "KryoFlux stream set) or a 1581 MFM one (D81, IMD): each track's kind against clean "
+        "DOS, sectors, errors, density or mode, syncs and the regions that differ; standard "
+        "tracks summarised. A 1581 disk's tracks are cylinder/head, both from 0.",
     )
     ap.add_argument(
         "image",
@@ -215,4 +271,4 @@ def tracks(args):
 
 
 #: ``tracks`` as a query command (:data:`jennings_handler.query.COMMANDS`).
-COMMAND = ("the track map of a GCR disk image: tracks that differ from clean DOS", parser, tracks)
+COMMAND = ("the track map of a disk image: tracks that differ from clean DOS", parser, tracks)

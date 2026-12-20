@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from asm import assemble
 from conftest import BASIC, SYS, prg, sid, vsf, vsf_chips
+from profref import reference
 from vagrant_moses import kernal, roms, smc
 
 import jennings_handler as jh
@@ -523,6 +524,34 @@ def test_profile_totals_are_the_run_cycles():
         assert abs(cycles - per * n) <= per
     lines = s.m.beam(np.array([start, s.cycle]))[1]
     assert set(p.lines) <= set(range(312)) and lines[0] in p.lines
+
+
+def same_profile(s, cycles):
+    """The native profile of ``s`` and the decode hook's (:mod:`profref`) on a clone: the same
+    routines, calls and cycles. Lines differ: the hook places an instruction on its decode's
+    line, the native profile each cycle on its own; each routine's total over them agrees."""
+    ref = reference(s.m.clone(), cycles, s.interval)
+    got = s.profile(cycles)
+    assert (got.cycles, got.routines) == (ref.cycles, ref.routines)
+    for p in (got, ref):
+        per = {}
+        for row in p.lines.values():
+            for k, c in row.items():
+                per[k] = per.get(k, 0) + c
+        assert per == {k: c for k, (c, _) in p.routines.items() if c}
+    return got, ref
+
+
+def test_the_native_profile_is_the_decode_hooks():
+    got, ref = same_profile(stub(), 9000)
+    assert set(got.routines) == {None, SUB, LEAF} and got.lines != ref.lines
+
+
+@needs_roms
+def test_the_native_profile_is_the_decode_hooks_through_interrupts():
+    s = Session.from_image(jh.load_bytes(prg(0x0801, BASIC)))
+    got, _ = same_profile(s, 100_000)
+    assert names(0xFF48) == "PULS" and got.routines[0xFF48][1] > 1
 
 
 def test_a_jam_stops_every_command():

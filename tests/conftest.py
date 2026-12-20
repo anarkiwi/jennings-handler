@@ -14,8 +14,7 @@ import pytest
 from pypsid import write_psid
 from vagrant_moses import vsf as vice
 from vagrant_moses.images import d81 as d81_format
-from vagrant_moses.images import disks, gcr, imd, kryoflux, mfmcap, p64, scp
-from vagrant_moses.images import image as captures
+from vagrant_moses.images import disks, imd, kryoflux, mfmcap, scp, synthesize_flux
 
 from jennings_handler.cli import main
 
@@ -111,28 +110,24 @@ def d81(files):
     return _disk(files, D81_SECTORS, (40, 3), None)
 
 
-def flux_tracks(disk):
-    """``{halftrack: scp.FluxTrack}`` of one revolution of each track of the GCR disk image
-    ``disk``, its cells as pulses at 16 MHz (vagrant-moses ``images.image.to_p64``)."""
-    pulses = captures.to_p64(captures.loads(disk))
-    out = {}
-    for key, track in pulses.tracks.items():
-        times, index = p64.track_times(track)
-        out[key] = scp.FluxTrack(np.diff(times, prepend=0), index.astype(float), gcr.CLOCK_HZ)
-    return out
+def flux(disk, revolutions=1, **kw):
+    """vagrant-moses' synthetic indexed flux (``images.synthesize_flux``) of the GCR disk image
+    ``disk``: ``revolutions`` turns of each track, ``kw`` its jitter, seed and defects."""
+    return synthesize_flux(disks.load(disk), revolutions=revolutions, **kw)
 
 
-def scp_image(disk):
-    """An SCP flux image of the one-sided GCR disk image ``disk``, a revolution per track."""
-    tracks = {key - 2: t for key, t in flux_tracks(disk).items()}
-    return scp.write_scp(scp.SCP(tracks, heads=1))
+def scp_image(disk, revolutions=1, **kw):
+    """An SCP flux image of the GCR disk image ``disk`` (:func:`flux`)."""
+    return scp.write_scp(flux(disk, revolutions, **kw))
 
 
-def kryoflux_streams(disk, prefix="track"):
-    """``{name: bytes}`` of a KryoFlux stream file per track of the one-sided disk ``disk``."""
+def kryoflux_streams(disk, prefix="track", revolutions=1, **kw):
+    """``{name: bytes}`` of a KryoFlux stream file per track of the GCR disk ``disk``
+    (:func:`flux`)."""
+    tracks = flux(disk, revolutions, **kw).tracks
     return {
-        "%s%02d.0.raw" % (prefix, key // 2 - 1): kryoflux.write_stream(t)
-        for key, t in flux_tracks(disk).items()
+        "%s%02d.%d.raw" % (prefix, *divmod(n, 2)): kryoflux.write_stream(t)
+        for n, t in tracks.items()
     }
 
 
@@ -252,13 +247,13 @@ def run_cli(*argv):
 
 @pytest.fixture
 def streams(tmp_path):
-    """Write a disk's KryoFlux stream set (:func:`kryoflux_streams`) into the directory
-    ``dump``, returning its path."""
+    """Write a disk's KryoFlux stream set (:func:`kryoflux_streams`, its keywords) into the
+    directory ``dump``, returning its path."""
 
-    def make(disk, prefix="track"):
+    def make(disk, prefix="track", **kw):
         folder = tmp_path / "dump"
         folder.mkdir(exist_ok=True)
-        for name, data in kryoflux_streams(disk, prefix).items():
+        for name, data in kryoflux_streams(disk, prefix, **kw).items():
             (folder / name).write_bytes(data)
         return folder
 

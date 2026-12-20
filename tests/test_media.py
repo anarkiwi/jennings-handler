@@ -10,7 +10,7 @@ from vagrant_moses import cartridge as C
 from vagrant_moses import roms, tape
 
 import jennings_handler as jh
-from jennings_handler import media
+from jennings_handler import media, run
 from jennings_handler.session import Session, SessionError
 
 needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
@@ -165,10 +165,13 @@ def test_a_crt_inside_a_container(write, pack):
     assert out.startswith("cartridge magic_desk") and "roml1" in out
 
 
-def test_a_zip_lists_its_crt_and_tap_whole(write):
+def test_a_zip_lists_its_crt_whole_and_its_tapes_files(write):
     path = write("m.zip", zipped([("md.crt", magic_desk()), ("b.tap", border_tap())]))
     code, _, err = run_cli("info", path)
-    assert code == 1 and "m.zip/md.crt\n  m.zip/b.tap" in err
+    assert code == 1 and "m.zip/md.crt\n  m.zip/b.tap/BORDER" in err
+    with pytest.raises(dejennings.LoadError, match="m.zip/md.crt\n  m.zip/b.tap$"):
+        jh.load(path, tapes=False)
+    assert jh.load(path, file="b.tap", tapes=False).kind == media.TAP
 
 
 @pytest.mark.parametrize(
@@ -178,41 +181,64 @@ def test_a_zip_lists_its_crt_and_tap_whole(write):
         ("dis", "--run", "--stages", "{crt}"),
         ("where", "{crt}", "00"),
         ("who-writes", "{crt}", "d020"),
-        ("dis", "--run", "{tap}"),
-        ("where", "{tap}", "00"),
     ],
 )
-def test_runs_refuse_a_cartridge_or_tape(write, argv):
-    paths = {"crt": write("md.crt", magic_desk()), "tap": write("b.tap", border_tap())}
+def test_runs_refuse_a_cartridge(write, argv):
+    paths = {"crt": write("md.crt", magic_desk())}
     code, out, err = run_cli(*(a.format(**paths) for a in argv))
     assert code == 1 and not out
     assert "awhbitahl#56" in err and "Traceback" not in err
 
 
-def test_a_tap_has_no_listing_but_points_at_debug(write):
-    path = write("b.tap", border_tap())
+def test_a_run_refuses_a_whole_tape():
+    with pytest.raises(run.RunError, match="a run cannot take a tape yet"):
+        run.runnable(jh.load_bytes(border_tap(), name="b.tap", tapes=False))
+
+
+def two_files_tap():
+    """A tape of two KERNAL files: BORDER, then a PRG at $C000."""
+    first = tape.kernal_tape(prg(0x0801, BASIC), b"BORDER", leader=4000, data_leader=1500)
+    second = tape.kernal_tape(prg(0xC000, b"\xee\x21\xd0\x60"), b"BG", data_leader=1500)
+    return tape.write_tap(list(first) + list(second))
+
+
+def test_a_tap_lists_and_picks_its_kernal_files(write):
+    code, out, err = run_cli("dis", write("b.tap", border_tap()))
+    assert code == 0, err
+    assert "080D  EE 20 D0  SYS:   INC VIC_EXTCOL" in out
+    assert jh.load(write("b.tap", border_tap())).header["file"] == "b.tap/BORDER"
+    path = write("two.tap", two_files_tap())
     code, _, err = run_cli("dis", path)
-    assert code == 1
-    assert "vagrant-moses#102" in err and "jennings-handler debug %s" % path in err
+    assert code == 1 and "two.tap holds 2 files" in err and "two.tap/BORDER\n  two.tap/BG" in err
+    code, out, err = run_cli("dis", path, "--file", "BG")
+    assert code == 0 and out.startswith("C000  EE ")
+    img = jh.load(path, file="B*R")
+    assert img.kind == "prg" and img.header["file"] == "two.tap/BORDER"
+
+
+def test_a_tap_without_kernal_files_is_a_load_error():
+    raw = tape.write_tap([400] * 6000)
+    with pytest.raises(dejennings.LoadError, match="t.tap"):
+        jh.load_bytes(raw, name="t.tap")
 
 
 def test_a_tap_image_keeps_its_bytes_and_header():
     data = border_tap()
-    img = jh.load_bytes(data, name="b.tap")
+    img = jh.load_bytes(data, name="b.tap", tapes=False)
     assert img.kind == "tap" and img.tap == data and not img.merged()
     assert img.header["clock"] == "PAL" and img.header["pulses"] > 4000
 
 
 def test_a_damaged_tap_is_a_load_error():
     with pytest.raises(dejennings.LoadError, match="TAP"):
-        jh.load_bytes(tape.SIGNATURE + b"\x01", name="d.tap")
+        jh.load_bytes(tape.SIGNATURE + b"\x01", name="d.tap", tapes=False)
 
 
 # Sessions
 
 
 def session(data, name, **kw):
-    return Session.from_image(jh.load_bytes(data, name=name), **kw)
+    return Session.from_image(jh.load_bytes(data, name=name, tapes=False), **kw)
 
 
 def test_a_stub_session_refuses_a_cartridge():

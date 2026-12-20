@@ -15,7 +15,7 @@ from .load import load
 from .drivecpu import cpu_name, tag
 from .media import CRT, TAP
 from .expansion import TAPE_KEYS
-from .session import KINDS, VIEWS, Session, SessionError, known_old, names
+from .session import KINDS, LOOPBACK, PORT, VIEWS, Session, SessionError, known_old, names
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
 
@@ -380,6 +380,23 @@ def _tape(d, args):
     )
 
 
+def _serve(d, args):
+    if len(args) > 1:
+        raise CommandError("serve [PORT]")
+    port = PORT
+    if args:
+        try:
+            port = int(args[0], 10)
+        except ValueError as e:
+            raise CommandError("bad port %r" % args[0]) from e
+        if not 0 < port <= 0xFFFF:
+            raise CommandError("port out of range: %r" % args[0])
+    d.say("serving on %s:%d until QUIT (VICE binary monitor)" % (LOOPBACK, port))
+    d.s.serve(LOOPBACK, port)
+    d.say("served: the reverse history starts here")
+    d.where()
+
+
 def _help(d, args):
     del args
     for name, text in HELP.items():
@@ -410,6 +427,7 @@ COMMANDS = {
     "cart": _cart,
     "freeze": _freeze,
     "tape": _tape,
+    "serve": _serve,
     "help": _help,
 }
 ALIASES = {
@@ -455,6 +473,8 @@ HELP = {
     "freeze": "press the cartridge's freeze button (history starts anew)",
     "tape [play|stop|rewind]": "the datasette's button, position and motor; press a key "
     "(history starts anew)",
+    "serve [PORT]": "serve the machine to a VICE binary-monitor client on 127.0.0.1 until it "
+    "sends QUIT (history starts anew)",
     "help": "this list",
 }
 
@@ -523,7 +543,7 @@ def parser(prog):
 def open_session(args):
     """The :class:`Session` of parsed ``args``."""
     base = None if args.base is None else _addr(args.base)
-    img = load(args.image, base, args.kind, args.file)
+    img = load(args.image, base, args.kind, args.file, tapes=False)
     if args.entry is not None:
         if img.kind in (CRT, TAP):
             raise CommandError("--entry: a cartridge starts at its reset, a tape at READY")

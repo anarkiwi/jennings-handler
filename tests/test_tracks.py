@@ -5,7 +5,7 @@ import json
 
 import numpy as np
 import pytest
-from conftest import BASIC, d64, d81, prg, run_cli, scp_image, zipped
+from conftest import BASIC, d64, d81, imd_image, prg, run_cli, scp_image, zipped
 from vagrant_moses.images import (
     D71,
     G64Track,
@@ -18,6 +18,7 @@ from vagrant_moses.images import (
     write_p64,
 )
 from vagrant_moses.images import image as captures
+from vagrant_moses.images import imd
 from vagrant_moses.images.convert import d64_to_g64
 from vagrant_moses.images.sector import SectorError
 
@@ -63,20 +64,25 @@ def odd(got):
     return {r["track"]: r["kind"] for r in got["tracks"] if r["kind"] != STANDARD}
 
 
+D81 = d81([("ONE", ONE)])
+
+
 @pytest.mark.parametrize(
-    "name,data",
+    "name,data,count,span",
     [
-        ("c.d64", CLEAN),
-        ("c.g64", g64(CLEAN)),
-        ("c.scp", scp_image(CLEAN)),
+        ("c.d64", CLEAN, 35, "1-35"),
+        ("c.g64", g64(CLEAN), 35, "1-35"),
+        ("c.scp", scp_image(CLEAN), 35, "1-35"),
+        ("c.d81", D81, 160, "0-79/1"),
+        ("c.imd", imd_image(D81), 160, "0-79/1"),
     ],
 )
-def test_a_clean_disk_has_every_track_standard(write, name, data):
+def test_a_clean_disk_has_every_track_standard(write, name, data, count, span):
     got = tracks(write(name, data))
-    assert len(got["tracks"]) == 35 and not odd(got)
+    assert len(got["tracks"]) == count and not odd(got)
     assert all(r["sectors"] == r["expected"] and not r["errors"] for r in got["tracks"])
     code, out, _ = cli(write(name, data))
-    assert (code, out) == (0, "%s: 35 tracks, 35 standard (1-35)\n" % name)
+    assert (code, out) == (0, "%s: %d tracks, %d standard (%s)\n" % (name, count, count, span))
 
 
 def test_a_clean_stream_set_has_every_track_standard(streams):
@@ -142,7 +148,7 @@ def test_a_container_picks_its_disk_image(write):
 @pytest.mark.parametrize(
     "name,data,why",
     [
-        ("d.d81", d81([("ONE", ONE)]), "d.d81 is a 1581 (MFM) disk"),
+        ("i.imd", b"IMD 1.18\r\n", "i.imd: "),
         ("t.g64", b"GCR-1541", "t.g64: truncated"),
         ("x.prg", ONE, "x.prg holds no disk image"),
     ],
@@ -162,6 +168,28 @@ def test_weak_pulses_read_differently_each_revolution(write):
     assert "weak" in got["tracks"][KILLER - 1]["anomalies"]
 
 
+WEAK = {2 * KILLER: [(20000, 800)]}
+
+
+@pytest.mark.parametrize("dump", ["scp", "kryoflux"])
+def test_weak_cells_over_several_revolutions_of_a_flux_dump(write, streams, dump):
+    """Three jittered revolutions (vagrant-moses ``synthesize_flux``): the weak span of the
+    killer track's cells reads differently each turn; without it every track is standard."""
+
+    def made(weak):
+        kw = {"revolutions": 3, "jitter": 0.05, "seed": 7, "weak": weak}
+        if dump == "scp":
+            return write("w.scp", scp_image(CLEAN, **kw))
+        prefix = "weak" if weak else "clean"
+        return str(streams(CLEAN, prefix, **kw) / ("%s00.0.raw" % prefix))
+
+    assert not odd(tracks(made({})))
+    got = tracks(made(WEAK))
+    assert odd(got) == {str(KILLER): "weak"}
+    row = got["tracks"][KILLER - 1]
+    assert "weak" in row["anomalies"] and {r["stability"] for r in row["regions"]} >= {"unstable"}
+
+
 def test_a_halftrack_of_its_neighbour_is_empty(write):
     data = d64_to_g64(read_d64(CLEAN), progress=False).tracks[2 * KILLER].data
     got = tracks(write("h.g64", halftrack(CLEAN, data)))
@@ -177,3 +205,33 @@ def test_a_halftrack_without_syncs_is_unformatted(write):
     assert (row["track"], row["expected"], row["syncs"]) == ("20.5", None, 0)
     out = cli(write("u.g64", halftrack(CLEAN, np.full(7000, 0x55))))[1]
     assert "\n20.5   unformatted  2     0/-  " in out and "(1-20, 21-35)" in out
+
+
+def damaged_imd():
+    """An IMD of :data:`D81` whose cylinder 5 head 0 has a sector with a data error and whose
+    cylinder 10 head 0 lacks its last sector."""
+    image = imd.read_imd(imd_image(D81))
+    image.tracks[10].error[3] = True
+    short = image.tracks[20]
+    for field in ("r", "c", "h", "sizes", "deleted", "error"):
+        setattr(short, field, getattr(short, field)[:-1])
+    short.data = short.data[:-1]
+    return imd.write_imd(image)
+
+
+def test_a_1581_disks_bad_data_and_missing_sector_are_flagged(write):
+    got = tracks(write("d.imd", damaged_imd()))
+    assert odd(got) == {"5": "non-standard", "10": "non-standard"}
+    bad, short = got["tracks"][10], got["tracks"][20]
+    assert (bad["sectors"], bad["errors"], bad["regions"][0]["kind"]) == (
+        9,
+        {"bad_data": 1},
+        "DATA_CHECKSUM",
+    )
+    assert (short["sectors"], short["errors"], short["layout"]) == (9, {"rnf": 1}, {"missing": 1})
+    lines = cli(write("d.imd", damaged_imd()))[1].splitlines()
+    assert lines[0] == "d.imd: 160 tracks, 158 standard (0-4/1, 5/1-9/1, 10/1-79/1)"
+    assert lines[1].split() == ["TRACK", "KIND", "MODE", "SECTORS", "ERRORS", "ANOMALIES"]
+    assert lines[2].split()[:5] == ["5", "non-standard", "5", "9/10", "bad_data:1"]
+    assert lines[4].split() == ["10", "non-standard", "5", "9/10", "rnf:1", "header", "1"]
+    assert lines[5].split() == ["ID_MISSING", "whole", "track,", "unconfirmed"]

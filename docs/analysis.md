@@ -62,6 +62,7 @@ at one, with frame zero reserved for initialization. `--times K` multiplies the 
 
 `--json` gives lists of writes for one song or a mapping by song for several songs.
 Each write contains cycles from the boundary, register offset from $D400 and value.
-`--detail` appends the instruction PC. An initialization group appears first if it
+`--detail` appends the instruction PC (vagrant-moses `NativeSid(pc=True)`; `pc host`, -1 in
+`--json`, for a write no instruction made). An initialization group appears first if it
 contains writes. The Python API `run.sid_writes(img, frames, song=1)` returns play
 frames by default. Use `include_init=True` to always include the initialization group.

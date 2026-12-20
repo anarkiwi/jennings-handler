@@ -31,10 +31,14 @@ jennings-handler dis game.d64 --run --drive 9:1571   # disk in drive 8, empty 15
 jennings-handler dis cart.crt                      # bank 0, then each bank as romlN/romhN
 jennings-handler debug cart.crt --do "break 8009; run; cart; back"   # attached and reset
 jennings-handler debug game.tap --keys '0:LOAD\r' --do "run 100f; tape play; run 1000f"
+jennings-handler dis game.tap --file "GAME*"           # a KERNAL file on the tape
 jennings-handler tracks game.scp                     # track map: killer, weak, non-standard tracks
+jennings-handler tracks game.d81                     # a 1581 disk's map per cylinder and head
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"
+jennings-handler debug game.d64 --do "cpu 8; break 0500; run; step; back"   # a drive's CPU
+jennings-handler serve game.prg --port 6502          # a VICE binary-monitor server, until QUIT
 ```
 
 ```python
@@ -50,7 +54,7 @@ print(dj.text(dj.descend(img)))
 - [Proof queries, run snapshots and SID traces](docs/analysis.md)
 - [Scriptable predicates and SID reduction](docs/ask-reduce.md)
 - [docs/usage.md](docs/usage.md): inputs, commands, options, `--run`, `where` and `who-writes`,
-  coverage listings and `debug`.
+  coverage listings, `debug` and `serve`.
 - [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is
   waiting for.
 - [docs/gaps.md](docs/gaps.md): the gaps to a first-choice RE tool, with owner and state.

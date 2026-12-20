@@ -5,10 +5,10 @@ of its own. Each capability it presents belongs to a library:
 
 | Step | Library call |
 |---|---|
-| Open containers | vagrant-moses `media.iter_prgs`, GCR disk images (G64, G71, NIB, NBZ, P64), SCP and IMD included; `images.disks.sniff` names a disk image's kind |
-| KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files; `media.gcr_sectors` of the set's `{name: bytes}` gives its D64 for `media.iter_prgs` |
-| A disk image's disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81 or IMD; a KryoFlux set's `{name: bytes}`), kept as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
-| Track map (`tracks`) | vagrant-moses `images.image.loads` (`from_kryoflux` over `images.disks.parse` for a stream set) into a `DiskImage`, `images.diskmap.disk_map` (`DiskMap.tracks` survey rows, `regions` with `Kind`, `KIND_CLASS`, `Stability`), `image.track_name`, `gcr.sectors_per_track`, `sector.SectorError.dos_code` |
+| Open containers | vagrant-moses `media.iter_prgs(..., disks=False, tapes=...)`: a CRT whole, a TAP's KERNAL files (`debug` and `serve`: the TAP whole); `images.disks.sniff` names a disk image's kind |
+| KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files into the set's `{name: bytes}` |
+| A disk image's files and disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81 or IMD; a KryoFlux set's `{name: bytes}`), decoded once: `media.iter_prgs` of that `Disk` lists its files, and a file keeps it as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
+| Track map (`tracks`) | vagrant-moses `images.image.loads` (`from_kryoflux` over `images.disks.parse` for a stream set) into a `DiskImage`, or an `images.mfmcap.MfmDisk` for a D81 or IMD; `images.diskmap.disk_map` (`DiskMap.tracks` survey rows, a 1581's per cylinder and head; `regions` with `Kind`, `KIND_CLASS`, `Stability`), `image.track_name`, `gcr.sectors_per_track`, `sector.SectorError.dos_code` |
 | Read a `.sid` | pypsid `SidFile.parse` |
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
@@ -35,22 +35,23 @@ of its own. Each capability it presents belongs to a library:
 | Commands, descent, listing, source, round trip | dejennings `cli.main(loader=..., front=...)` |
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
 | CRT cartridges, static | vagrant-moses `cartridge.read_crt` (`Cartridge`, `Chip`, `HW_TYPES`); the app places each chip by window and bank (`media.windows`) as dejennings `Image`s, bank 0 the image and the others through `cli.FrontEnd.spaces`; entries from the CBM80 signature or the Ultimax vectors |
-| CRT and TAP inside zip and gzip | the app's own walk (`media.found`): vagrant-moses `media.iter_prgs` reads any `C64` signature as a T64 |
 | CRT in `debug` | vagrant-moses `Machine.attach_cartridge`, `reset`, `cart_state`, `cartridge_freeze`, `pages` (the cartridge's pages are `None`), `Stop.bank`, the `roml`/`romh`/`open` chips; the cartridge in `clone()` and `digest()` |
 | TAP in `debug` | vagrant-moses `tape.parse_tap`, `Machine.insert_tape`, `eject_tape` (rewind), `tape_play`, `tape_stop`, `tape_button`, `tape_position`, `tape_length`, `tape_motor`; the tape in `clone()` and `digest()`; a key or freeze starts new `Checkpoints` |
-| `--run` and the queries on a CRT or TAP | refused (`run.runnable`): awhbitahl `freerun` takes no cartridge or tape ([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)) |
+| `--run` and the queries on a CRT, or a TAP taken whole | refused (`run.runnable`): awhbitahl `freerun` takes no cartridge or tape ([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)); a file picked from a TAP runs as a PRG |
 | Step into, over, out, run to | vagrant-moses `Machine.run(limit, boundary=True)`, `drop_hits`, native `breakpoint` on the return or target pc |
 | Breakpoints | vagrant-moses `Machine.breakpoint`, `clear_breakpoint`, `last_stop` (`"break"`); conditions in the app |
 | Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`, `pending_break`; conditions in the app |
 | Who wrote this | vagrant-moses SMC `Recorder.watch`, `writes` (each row's `target`, `smc.TARGETS`), `writer` on a clone of the start (`Checkpoints.first()`) |
 | Reverse step, seek (drives attached too) | jennings `replay.Checkpoints` (`step_back`, `seek`, `Nondeterministic`, `run=`, `pin_first`, `first()`, `start`) over vagrant-moses `Machine.clone()`, `digest()`, `run(limit, boundary=True)` |
 | Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
-| Profile | vagrant-moses `set_decode_hook`, `beam`; routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
+| Profile | vagrant-moses native call-stack profile (`profile_arm`, `profile`: `profile.Profile` `routines`, `routine_raster`; `profile_disarm`); routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
 | Disassembly in the session | dejennings `insn_text` |
 | The current CPU: a drive's registers and memory | vagrant-moses `Machine.drive_cpu`, `drive_read`; its names and views from dejennings `space.space(MODEL)` (`hardware_name`, `region`) |
 | Drive breakpoints and watchpoints | vagrant-moses `Machine.drive_breakpoint`, `drive_clear_breakpoint`, `drive_watchpoint(..., dummy=)`, `drive_watchpoints`, `drive_clear_watchpoint`; `last_stop` (`unit`, `chip` from `machine.DRIVE_CHIPS`, `cycle` the drive's), `pending_hits(unit)`, `pending_break(unit)`, `drop_hits(unit)`; conditions in the app |
-| Drive step, over, out, run to | vagrant-moses drive breakpoints on every address the next instruction may start at (`drivecpu.next_pcs` over dejennings `decode`), `Machine.run(limit, boundary=True)`, `drop_hits(unit)` |
-| Drive reverse step | jennings `Checkpoints` (`saved` clones, `seek`) and the drive step on a clone; a drive breakpoint on the target, matched by its drive cycle |
+| Drive step, over, out, run to | vagrant-moses `drive_step(unit, limit)` (`Stop.reason` `step` or `interrupt`), `pending_step(unit)`, `drop_hits(unit)`; a drive breakpoint for `until` and `next`'s return |
+| Checkpoints at drive stops | jennings `Checkpoints(run=...)`: a replay reaching such a checkpoint's C64 cycle runs to it by vagrant-moses `run_until_drive(unit, cycle, limit)` |
+| Drive reverse step | vagrant-moses `drive_history_arm`, `drive_history` on the live machine (kept across replays), else on a clone of a checkpoint run to the drive's cycle (`run_until_drive`); jennings `Checkpoints.seek`, then `run_until_drive` to the target |
+| VICE binary-monitor server (`serve`, `debug`'s `serve`) | vagrant-moses `binmon.serve` on the session's machine; a client's changes start new `Checkpoints` |
 | Who wrote a drive byte | vagrant-moses `drive_watchpoint(unit, addr, addr, "w", dummy=True)` on a clone of the start (`Checkpoints.first()`) |
 
 The app's `Front` is a dejennings `cli.FrontEnd`: it adds the app's options to dejennings'
@@ -74,9 +75,8 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 
 | Library | Hook | Why |
 |---|---|---|
-| vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
-| vagrant-moses | a drive step: run until drive UNIT starts its next instruction, as `run(cycle + 1, boundary=True)` does for the C64 | a drive step sets drive breakpoints on the 6502 successors the app works out (`drivecpu.next_pcs`) |
-| vagrant-moses | a drive instruction trace on a `Machine` (starts and cycles, as the standalone `Drive(trace=True)` gives) | a drive's `back` lists its instruction starts by stepping a clone one instruction at a time |
-| vagrant-moses | `media.iter_prgs` that yields a CRT or TAP image whole instead of reading it as a T64 | the app walks zip and gzip itself for them (`media.found`) and drops the T64 leaves read from them |
 | vagrant-moses | the freeze button and tape keys as scheduled input events (`schedule_inputs`) | they act on the live machine outside any replay, so the session's reverse history restarts after each |
 | vagrant-moses | `tape_rewind` (or a tape position setter) | `tape rewind` ejects and inserts the tape again |
+| vagrant-moses | `run_until_drive(unit, cycle, limit)` stopping the C64 at its first instruction start at or after `limit`, as `run(limit, boundary=True)` does | it stops at the first one after it, so a replay passes `limit - 1` |
+| vagrant-moses | a way to drop a drive's waiting step or run to a cycle without its waiting hits | `drop_hits(unit)` drops both, so the app drops a step left waiting only when no hit waits |
+| vagrant-moses | `binmon.serve` reporting the port it bound (port 0), or taking a bound listener | the tests pick a free port and bind it again |

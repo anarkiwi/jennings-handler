@@ -2,7 +2,6 @@
 drive 8, built from synthetic D64 and D81 images."""
 
 import argparse
-import importlib
 from pathlib import Path
 
 import dejennings
@@ -17,7 +16,6 @@ from jennings_handler import drives
 from jennings_handler.cli import main
 from jennings_handler.load import disk_images, read_input
 
-load_module = importlib.import_module("jennings_handler.load")
 ONE = prg(0x0801, BASIC)
 D64 = d64([("ONE", ONE)])
 SCP = scp_image(D64)
@@ -74,7 +72,7 @@ def test_a_directory_of_two_sets_lists_both(dump, streams):
     [
         ("z.scp", b"SCP" + bytes(1000), "holds no file"),
         ("t.scp", SCP[: len(SCP) // 2], "t.scp: unreadable GCR image"),
-        ("i.imd", b"IMD 1.18\r\n", "i.imd: unreadable MFM image"),
+        ("i.imd", b"IMD 1.18\r\n", "i.imd: not an IMD image"),
         ("track00.0.raw", b"\x0d" * 64, "holds no file"),
     ],
 )
@@ -97,7 +95,7 @@ def test_a_disk_the_library_cannot_make_is_a_load_error(monkeypatch):
         raise ValueError("no media for %s" % kind)
 
     monkeypatch.setattr(disks, "load", refuse)
-    with pytest.raises(dejennings.LoadError, match="scp disk: no media for scp"):
+    with pytest.raises(dejennings.LoadError, match="d.scp: no media for scp"):
         jh.load_bytes(SCP, name="d.scp")
 
 
@@ -134,12 +132,30 @@ def test_run_options_on_a_dump_need_run(capsys, write):
 
 
 def test_a_stream_set_the_library_cannot_decode_is_a_load_error(monkeypatch):
-    def unreadable(data):
-        raise MediaError("unreadable GCR image: %d streams" % len(data))
+    def unreadable(data, kind=None):
+        raise MediaError("unreadable %s image: %d streams" % (kind, len(data)))
 
-    monkeypatch.setattr(load_module, "gcr_sectors", unreadable)
-    with pytest.raises(dejennings.LoadError, match="^track: unreadable GCR image: 35 streams"):
+    monkeypatch.setattr(disks, "load", unreadable)
+    with pytest.raises(dejennings.LoadError, match="^track: unreadable kryoflux image: 35 streams"):
         jh.load_bytes(STREAMS, name="s")
+
+
+def test_a_dump_is_decoded_once_for_its_files_and_its_drive(monkeypatch):
+    calls, load = [], disks.load
+
+    def counted(data, kind=None):
+        calls.append(kind)
+        return load(data, kind)
+
+    monkeypatch.setattr(disks, "load", counted)
+    for name, data, kind in (
+        ("d.scp", SCP, "scp"),
+        ("s", STREAMS, "kryoflux"),
+        ("d.imd", IMD, "imd"),
+    ):
+        calls.clear()
+        img = jh.load_bytes(data, name=name)
+        assert calls == [kind] and drives.chosen(img)[0][2] is img.disk
 
 
 def test_an_unreadable_stream_file_is_a_load_error(dump, monkeypatch):

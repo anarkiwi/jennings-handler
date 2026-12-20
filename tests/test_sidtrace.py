@@ -4,7 +4,7 @@ import c64prot
 from conftest import BASIC, PLAYER, SYS, prg, sid
 from test_cli import run_main
 
-from jennings_handler import run
+from jennings_handler import run, sidtrace
 from jennings_handler.load import load_bytes
 
 
@@ -52,3 +52,10 @@ def test_irq_frames():
     frames = run.sid_writes(img, 4)
     assert [w[2] for f in frames for w in f] == [0, 6, 14, 3, 1, 3, 14, 6] * 2
     assert all(bool(a) != bool(b) for a, b in zip(frames, frames[1:]))
+
+
+def test_a_host_write_has_no_pc(capsys):
+    sidtrace.show(1, [[(5, 0, 1, -1), (9, 1, 2, 0x1001)]])
+    assert capsys.readouterr().out == (
+        "song 1 init cycle 5 $D400 $01 pc host\nsong 1 init cycle 9 $D401 $02 pc $1001\n"
+    )
