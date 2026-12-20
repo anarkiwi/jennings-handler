@@ -21,7 +21,8 @@ marked expected to fail, naming the gap.
 
 - **Track map (P8):** a track map in `info` from vagrant-moses track statistics. Disks are
   done: a disk image's own drive 8, `--drive` for 1541, 1571 and 1581 units (P6a, P7), what
-  each drive ran (P6b), and uploaded drive code listed in the drive's space (P6, P9).
+  each drive ran (P6b), uploaded drive code listed in the drive's space (P6, P9), and each
+  drive's CPU debugged in `debug` (G11).
 
 ## Later
 

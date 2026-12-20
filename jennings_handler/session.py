@@ -3,7 +3,9 @@ instruction boundaries, pc breakpoints and read and write watchpoints by its nat
 ``breakpoint`` and ``watchpoint``, who-wrote-this by its SMC ``Recorder``, reverse execution
 by jennings' ``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``),
 and a profile. Disk drives on the serial bus are attached before the first checkpoint, so
-every replay has them."""
+every replay has them; each drive's CPU is debugged as the C64's is, by vagrant-moses' drive
+breakpoints and watchpoints (``drive_breakpoint``, ``drive_watchpoint``), in the address space
+of its model (dejennings ``space``)."""
 
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ from typing import NamedTuple, Optional
 
 import numpy as np
 from awhbitahl import freerun, peripherals
+from dejennings.space import space as address_space
 from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
 from vagrant_moses import kernal, smc, vsf
@@ -22,6 +25,7 @@ from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
 from . import run
+from .drivecpu import drive_names, drive_step, drop_all, next_pcs, tag
 from .expr import Expr
 
 __all__ = [
@@ -30,6 +34,7 @@ __all__ = [
     "SessionError",
     "Stop",
     "VIEWS",
+    "DriveWho",
     "Who",
     "names",
 ]
@@ -61,12 +66,14 @@ class SessionError(RuntimeError):
 
 class Stop(NamedTuple):
     """Why a command stopped (``step``, ``break``, ``watch``, ``done``, ``limit``, ``jam``,
-    ``back``, ``start``), the machine's cycle and pc there, and the detail."""
+    ``back``, ``start``), the cycle and pc there of the CPU it reports on, and the detail;
+    ``unit`` that CPU's drive (None for the C64's), its cycle the drive's own clock."""
 
     reason: str
     cycle: int
     pc: int
     detail: str = ""
+    unit: Optional[int] = None
 
 
 class Who(NamedTuple):
@@ -82,6 +89,17 @@ class Who(NamedTuple):
     target: np.ndarray
 
 
+class DriveWho(NamedTuple):
+    """The writes to drive ``unit``'s byte ``addr`` since the session's start, the latest
+    ``writes`` (vagrant-moses ``Stop`` watch hits: ``pc``, ``value``, ``old``, ``cycle`` in the
+    drive's clock, ``chip`` and ``dummy``) and ``dropped`` the older ones not kept."""
+
+    unit: int
+    addr: int
+    writes: list
+    dropped: int
+
+
 class Profile(NamedTuple):
     """Cycles of a run by routine (``{entry: (cycles, calls)}``, ``None`` the routine the run
     began in) and by raster line of each instruction's decode (``{line: {entry: cycles}}``)."""
@@ -94,6 +112,7 @@ class Profile(NamedTuple):
 class _Break(NamedTuple):
     pc: int
     cond: Optional[Expr]
+    unit: Optional[int] = None
 
 
 class _Watch(NamedTuple):
@@ -102,6 +121,7 @@ class _Watch(NamedTuple):
     cond: Optional[Expr]
     kind: str = "w"
     dummy: bool = False
+    unit: Optional[int] = None
 
 
 def known_old(target):
@@ -124,14 +144,11 @@ def condition(text, access=False):
 
 
 class Session:
-    """A machine under debug. ``roms`` (``{base: bytes}``) answers the ROM view; checkpoints
-    (jennings ``Checkpoints``) are taken every ``interval`` cycles (default a frame), ``keep``
-    of them besides the start. A machine that refuses ``clone()`` (vagrant-moses, with the SMC
-    recorder armed) runs forward only: reverse execution and ``who`` raise. ``inputs`` are
-    input events timed in frames from the session's start (:mod:`jennings_handler.inputs`),
-    scheduled on the machine (``Machine.schedule_inputs``); ``drives`` the ``(unit, model,
-    disk)`` put on its serial bus (awhbitahl ``peripherals.attach``, by
-    ``Machine.attach_drive``) before the first checkpoint."""
+    """A machine under debug, its C64 and the drives on its serial bus (``drives``).
+
+    Checkpoints are kept every ``interval`` cycles where no CPU owes a stop; ``cpu`` is the
+    CPU commands act on (None the C64's, else a drive unit; :meth:`select`).
+    """
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
@@ -143,6 +160,8 @@ class Session:
         self.interval = interval or freerun.frame_cycles(machine.ntsc)
         self.keep, self.progress = keep, progress
         self.breaks, self.watches = {}, []
+        self.units = {unit: model for unit, model, _ in drives}
+        self.cpu = None
         self._live, self.cps, self.refused = machine, None, None
         try:
             peripherals.attach(machine, drives)
@@ -170,11 +189,10 @@ class Session:
 
     @classmethod
     def from_image(cls, img, stub=False, song=None, **kw):
-        """A session on a dejennings ``Image`` (``jennings_handler.load``): placed in a C64
-        booted with the real ROMs (vagrant-moses ``kernal.boot``) and entered as ``--run``
-        enters it, or with ``stub`` on vagrant-moses' ROM-less set, reset next to the entry
-        and moved onto it (so the start is a moved decode either way). A VICE snapshot with
-        chip state (:func:`jennings_handler.run.chips`) resumes with it instead of booting."""
+        """A session on a dejennings ``Image``, booted with the real ROMs or ``stub``'s.
+
+        Entered as ``--run`` enters it; a VICE snapshot with chip state resumes with it.
+        """
         ntsc = img.header.get("clock") == "NTSC"
         try:
             roms = vroms.rom_less() if stub else freerun.real_roms()
@@ -200,6 +218,15 @@ class Session:
         _enter(m, regs, port, push=img.entries.get(regs["pc"]) != "pc")
         return cls(m, roms, **kw)
 
+    # The current CPU
+
+    def select(self, unit):
+        """Make the C64's CPU (``unit`` None) or attached drive ``unit``'s the current one."""
+        if unit is not None and unit not in self.units:
+            have = ", ".join(map(str, sorted(self.units))) or "none"
+            raise SessionError("no drive %d attached (drives: %s)" % (unit, have))
+        self.cpu = unit
+
     # State
 
     @property
@@ -208,10 +235,23 @@ class Session:
 
     @property
     def pc(self):
-        return self.m.mpu.pc
+        """The current CPU's pc."""
+        return self._pc(self.cpu)
+
+    def _pc(self, unit):
+        return self.m.mpu.pc if unit is None else self.m.drive_cpu(unit)[0]
+
+    def _clock(self, unit):
+        return self.m.cycle if unit is None else self.m.drive_cpu(unit)[6]
 
     def regs(self):
-        """``{a, x, y, sp, p, pc, port, port_dir, cycle}`` now."""
+        """``{a, x, y, sp, p, pc, cycle}`` of the current CPU, ``cycle`` in its own clock.
+
+        The C64's also has ``port`` and ``port_dir``.
+        """
+        if self.cpu is not None:
+            pc, a, x, y, sp, p, cycle = self.m.drive_cpu(self.cpu)
+            return {"a": a, "x": x, "y": y, "sp": sp, "p": p, "pc": pc, "cycle": cycle}
         r = self.m.mpu
         return {
             "a": r.a,
@@ -233,19 +273,27 @@ class Session:
     def _decode_cycle(self):
         return self.m.cycle - 1
 
-    def peek(self, addr, view="cpu"):
-        """The byte at ``addr`` in ``view`` (:data:`VIEWS`) with no side effect, or None
-        where the view has none (no ROM there, a chip with no side-effect-free read)."""
+    def peek(self, addr, view="cpu", unit=...):
+        """The byte at ``addr`` in ``view`` of CPU ``unit`` (default the current one), or None.
+
+        None where the view has none (no ROM, a chip with no side-effect-free read). A drive's
+        ``ram``, ``rom`` and ``io`` are the parts its model's dejennings ``space`` names so.
+        """
         # pylint: disable=too-many-return-statements
         addr &= 0xFFFF
+        if view not in VIEWS:
+            raise SessionError("no view %r: one of %s" % (view, ", ".join(VIEWS)))
+        unit = self.cpu if unit is ... else unit
+        if unit is not None:
+            if view != "cpu" and address_space(self.units[unit]).region(addr, 0) != view:
+                return None
+            return self.m.drive_read(unit, addr, 1)[0]
         if view == "ram":
             return self.m.ram[addr]
         if view == "rom":
             return self._rom(addr)
         if view == "io":
             return self._io(addr)
-        if view != "cpu":
-            raise SessionError("no view %r: one of %s" % (view, ", ".join(VIEWS)))
         kind = int(mm.region(addr, self.m.bits | 0x30))
         if addr < 2:
             return self.m.port_dir if addr == 0 else self.m.port_data
@@ -268,94 +316,105 @@ class Session:
         return out.outputs[0]
 
     def mem(self, addr, n=16, view="cpu"):
-        """``n`` bytes of ``view`` from ``addr`` (None where it has none)."""
+        """``n`` bytes of the current CPU's ``view`` from ``addr`` (None where it has none)."""
         return [self.peek(addr + k, view) for k in range(n)]
 
     def image(self):
-        """The CPU's view as a uint8 [65536], I/O read as the RAM under it."""
+        """The current CPU's view as a uint8 [65536].
+
+        The C64's with I/O read as the RAM under it; a drive's as its CPU reads it.
+        """
+        if self.cpu is not None:
+            return np.frombuffer(self.m.drive_read(self.cpu, 0, 0x10000), np.uint8).copy()
         img = np.frombuffer(bytes(self.m.ram), np.uint8).copy()
         for lo, hi in mm.rom_ranges(self.m.bits | 0x30):
             if lo in self.roms:
                 img[lo:hi] = np.frombuffer(bytes(self.roms[lo]), np.uint8)[: hi - lo]
         return img
 
-    def values(self, extra=None):
-        """The names a condition reads, now."""
-        r = self.m.mpu
+    def labels(self):
+        """``{address: name}`` naming the current CPU's operands: a drive's; None for the C64."""
+        return None if self.cpu is None else drive_names(self.units[self.cpu])
+
+    def values(self, extra=None, unit=...):
+        """The names a condition reads now on CPU ``unit`` (default the current one).
+
+        Its registers and cycle; the beam and ``port`` are the C64's.
+        """
+        unit = self.cpu if unit is ... else unit
         frame, line, lc = self.beam()
-        v = {
-            "a": r.a,
-            "x": r.x,
-            "y": r.y,
-            "sp": r.sp,
-            "p": r.p,
-            "pc": r.pc,
-            "cycle": self.m.cycle,
-            "frame": frame,
-            "line": line,
-            "lc": lc,
-            "port": self.m.port_data,
-        }
+        if unit is None:
+            r = self.m.mpu
+            v = {"a": r.a, "x": r.x, "y": r.y, "sp": r.sp, "p": r.p, "pc": r.pc}
+            v["cycle"] = self.m.cycle
+        else:
+            pc, a, x, y, sp, p, cycle = self.m.drive_cpu(unit)
+            v = {"a": a, "x": x, "y": y, "sp": sp, "p": p, "pc": pc, "cycle": cycle}
+        v.update({"frame": frame, "line": line, "lc": lc, "port": self.m.port_data})
         v.update(extra or {})
         return v
 
-    def evaluate(self, expr, extra=None):
-        """``expr`` (an :class:`Expr` or text) now; unreadable memory reads as 0."""
+    def evaluate(self, expr, extra=None, unit=...):
+        """``expr`` (an :class:`Expr` or text) now on CPU ``unit``; unreadable memory is 0."""
+        unit = self.cpu if unit is ... else unit
         if isinstance(expr, str):
             expr = condition(expr, access=bool(extra))
-        calls = {view: (lambda a, view=view: self.peek(a, view) or 0) for view in VIEWS}
-        return expr(self.values(extra), calls)
+        calls = {view: (lambda a, view=view: self.peek(a, view, unit) or 0) for view in VIEWS}
+        return expr(self.values(extra, unit), calls)
 
     # Breakpoints and watchpoints
 
     def break_at(self, pc, cond=None):
-        """Stop before executing ``pc`` when ``cond`` (text) holds."""
-        self.breaks[pc & 0xFFFF] = _Break(pc & 0xFFFF, condition(cond))
+        """Stop before the current CPU executes ``pc`` when ``cond`` (text) holds."""
+        pc &= 0xFFFF
+        self.breaks[(self.cpu, pc)] = _Break(pc, condition(cond), self.cpu)
 
     def delete(self, pc=None):
-        """Remove the breakpoint at ``pc`` (every one when None)."""
+        """Remove the current CPU's breakpoint at ``pc`` (every CPU's when None)."""
         if pc is None:
             self.breaks.clear()
-        elif self.breaks.pop(pc & 0xFFFF, None) is None:
-            raise SessionError("no breakpoint at $%04X" % pc)
+        elif self.breaks.pop((self.cpu, pc & 0xFFFF), None) is None:
+            raise SessionError("no breakpoint %sat $%04X" % (tag(self.cpu), pc))
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def watch(self, lo, hi=None, cond=None, kind="w", dummy=False):
-        """Stop after an instruction that reads (``kind`` ``"r"``), writes (``"w"``) or does
-        either (``"rw"``) to ``lo..hi`` (inclusive) when ``cond`` holds; ``value``, ``old``,
-        ``addr`` and ``wpc`` are the access's (vagrant-moses ``Machine.watchpoint``). A read
-        has no ``old``, nor has a store that reaches an I/O chip without a side-effect-free
-        read (SID, the I/O expansion areas): a condition reading it does not hold there.
-        Dummy accesses (an indexed mode's access at the uncarried address, an I/O
-        read-modify-write's write of the old byte) are passed over unless ``dummy``."""
+        """Stop after the current CPU reads (``r``), writes (``w``) or either (``rw``) lo..hi.
+
+        When ``cond`` holds over the access's ``value``, ``old``, ``addr`` and ``wpc``; a read,
+        or a C64 store to SID or I/O expansion, has no ``old``. Dummies only with ``dummy``.
+        """
         hi = lo if hi is None else hi
         if not 0 <= lo <= hi <= 0xFFFF:
             raise SessionError("bad watch range $%04X-$%04X" % (lo, hi))
         if kind not in KINDS:
             raise SessionError("bad watch kind %r: one of %s" % (kind, ", ".join(KINDS)))
-        self.watches.append(_Watch(lo, hi, condition(cond, access=True), kind, dummy))
+        self.watches.append(_Watch(lo, hi, condition(cond, access=True), kind, dummy, self.cpu))
         self._wids = None
 
     def unwatch(self):
-        """Remove every watchpoint."""
+        """Remove every watchpoint, on every CPU."""
         self.watches.clear()
         self._wids = None
 
     def _arm(self, pcs):
-        """Set the watchpoints (once per change) and a breakpoint on each of ``pcs`` on the live
-        machine, once per machine (a replay's clone carries neither); setting the watchpoints
-        anew drops hits not yet stopped at."""
+        """Set the watchpoints and a breakpoint on each ``(unit, pc)`` of ``pcs`` on the live
+        machine, once per machine and change; setting watchpoints anew drops waiting hits."""
         m = self.m
         if self._armed is not m:
             self._armed, self._wids, self._bids = m, None, {}
         if self._wids is None:
-            for w in m.watchpoints():
-                m.clear_watchpoint(w.id)
-            self._wids = {m.watchpoint(w.lo, w.hi, w.kind, dummy=w.dummy): w for w in self.watches}
-        for pc in set(self._bids) - pcs:
-            m.clear_breakpoint(self._bids.pop(pc))
-        for pc in pcs - set(self._bids):
-            self._bids[pc] = m.breakpoint(pc)
+            _clear_watches(m, self.units)
+            self._wids = {(w.unit, _set_watch(m, w)): w for w in self.watches}
+        for key in set(self._bids) - pcs:
+            _clear_break(m, key[0], self._bids.pop(key))
+        for key in pcs - set(self._bids):
+            self._bids[key] = _set_break(m, *key)
+
+    def _disarm(self):
+        """Clear the live machine's breakpoints and watchpoints; the next run sets them."""
+        self._arm(set())
+        _clear_watches(self.m, self.units)
+        self._armed = None
 
     # Checkpoints
 
@@ -365,29 +424,53 @@ class Session:
             raise SessionError("no %s: the machine refuses clone() (%s)" % (what, self.refused))
         return self.cps
 
+    def _quiet(self):
+        """Whether a checkpoint here replays: no CPU owes a stop and no drive stands at one
+        behind where a run with no stops leaves it."""
+        m = self.m
+        hit = m.last_stop
+        if hit is not None and hit.unit is not None:
+            return False
+        units = (None, *self.units)
+        return all(not m.pending_hits(u) and m.pending_break(u) is None for u in units)
+
     def _mark(self):
-        if self.cps is not None and self.m.cycle - self.cps.saved[-1].cycle >= self.interval:
+        due = self.cps is not None and self.m.cycle - self.cps.saved[-1].cycle >= self.interval
+        if due and self._quiet():
             self.cps.checkpoint()
 
-    def _stop(self, reason, detail=""):
+    def _stop(self, reason, detail="", unit=...):
+        unit = self.cpu if unit is ... else unit
         self._mark()
-        return Stop(reason, self.m.cycle, self.m.mpu.pc, detail)
+        return Stop(reason, self._clock(unit), self._pc(unit), detail, unit)
+
+    def _drop(self):
+        drop_all(self.m, self.units)
 
     def _step1(self):
-        """Execute one instruction, passing over watch hits and breakpoints; False when the
-        CPU jams."""
+        """Execute one C64 instruction, passing over every CPU's hits; False when it jams.
+
+        A drive's stop behind the C64 ends a run before it moves, so the run goes on.
+        """
         m = self.m
-        m.drop_hits()
-        m.run(m.cycle + 1, boundary=True)
-        m.drop_hits()
+        start = m.cycle
+        while True:
+            self._drop()
+            m.run(start + 1, boundary=True)
+            if m.cycle > start or m.jammed:
+                break
+        self._drop()
         return not m.jammed
 
     # Forward
 
     def step(self, n=1):
-        """Execute ``n`` instructions (an interrupt entry is not one)."""
+        """Execute ``n`` instructions of the current CPU (an interrupt entry is not one)."""
         for _ in range(n):
-            if not self._step1():
+            if self.cpu is not None:
+                if not drive_step(self.m, self.cpu, self.m.cycle + STEP_BUDGET, self._drop):
+                    return self._stop("limit")
+            elif not self._step1():
                 return self._stop("jam")
             self._mark()
         return self._stop("step")
@@ -401,38 +484,50 @@ class Session:
                 stop = self.step()
                 continue
             ret = (self.pc + 3) & 0xFFFF
-            stop = self._go(limit, extra={ret: _at_or_above(self.m, self.m.mpu.sp)}, done="step")
+            extra = {(self.cpu, ret): self._sp_at_or_above(self.regs()["sp"])}
+            stop = self._go(limit, extra=extra, done="step")
             if stop.reason != "step":
                 return stop
         return stop
 
+    def _sp_at_or_above(self, sp0):
+        if self.cpu is None:
+            return _at_or_above(self.m, sp0)
+        m, unit = self.m, self.cpu
+        return lambda: m.drive_cpu(unit)[4] >= sp0
+
     def finish(self, limit=None):
         """Step out: run until the stack is above its height now, as the current routine's
         ``RTS`` (or ``RTI``) leaves it; one instruction at a time."""
-        sp0, m = self.m.mpu.sp, self.m
-        return self._go(limit, until=lambda: m.mpu.sp > sp0, done="step")
+        sp0, unit, m = self.regs()["sp"], self.cpu, self.m
+        if unit is None:
+            return self._go(limit, until=lambda: m.mpu.sp > sp0, done="step")
+        return self._go(limit, until=lambda: m.drive_cpu(unit)[4] > sp0, done="step")
 
     def run_to(self, addr, limit=None):
-        """Run until about to execute ``addr``."""
-        return self._go(limit, extra={addr & 0xFFFF: lambda: True}, done="done")
+        """Run until the current CPU is about to execute ``addr``."""
+        return self._go(limit, extra={(self.cpu, addr & 0xFFFF): lambda: True}, done="done")
 
     def cont(self, limit=None):
-        """Run until a breakpoint or watchpoint, the CPU jams, or ``limit`` cycles pass."""
+        """Run until any CPU's breakpoint or watchpoint, a jam, or ``limit`` cycles pass."""
         return self._go(limit)
 
     def _go(self, limit=None, extra=None, until=None, done="done"):
         limit = self.interval * 100 if limit is None else limit
         end = self.m.cycle + limit
         self._arm(set(self.breaks) | set(extra or ()))
+        starts = {u: self._clock(u) for u in self.units}
         pbar = tqdm(total=limit, disable=not self.progress, unit="cyc", unit_scale=True)
         try:
             while self.m.cycle < end:
                 start = self.m.cycle
                 chunk = min(end, start + self.interval)
                 if until is None:
-                    stop = self._chunk(chunk, extra or {}, done)
-                else:
+                    stop = self._chunk(chunk, extra or {}, done, starts)
+                elif self.cpu is None:
                     stop = self._steps(chunk, until, done)
+                else:
+                    stop = self._dsteps(chunk, until, done)
                 self._mark()
                 pbar.update(self.m.cycle - start)
                 if stop is not None:
@@ -444,11 +539,10 @@ class Session:
             return self._stop("jam")
         return self._stop("limit")
 
-    def _chunk(self, end, extra, done):
-        """Run to ``end`` (an instruction boundary at or after it): the stop at a watch hit
-        whose condition holds, a breakpoint (or ``extra`` pc) whose condition holds or a jam,
-        else None. The machine passes over the breakpoint at the decode a run starts on, so a
-        run leaves the breakpoint it stands at."""
+    def _chunk(self, end, extra, done, starts):
+        """Run to ``end``: the stop at a hit or breakpoint (or ``extra`` ``(unit, pc)``) whose
+        condition holds, or a jam; else None. A run passes over the breakpoint each CPU stands
+        at when the command began (a drive's by its cycle in ``starts``)."""
         m = self.m
         while m.cycle < end:
             m.run(end, boundary=True)
@@ -459,63 +553,114 @@ class Session:
                 continue
             if hit.reason != "break":
                 stop = self._watched(hit)
-            elif m.mpu.pc in extra and extra[m.mpu.pc]():
-                return self._stop(done)
+            elif hit.unit is not None and starts.get(hit.unit) == hit.cycle:
+                continue
+            elif (hit.unit, hit.pc) in extra and extra[(hit.unit, hit.pc)]():
+                return self._stop(done, unit=hit.unit)
             else:
-                stop = self._broken()
+                stop = self._broken(hit.unit)
             if stop is not None:
                 return stop
         return None
 
     def _steps(self, end, until, done):
-        """Run to ``end`` an instruction at a time: the stop at a watch hit or breakpoint
-        whose condition holds, once ``until()`` holds or at a jam, else None. ``until`` and the
+        """Run to ``end`` a C64 instruction at a time: the stop at a hit or breakpoint whose
+        condition holds, once ``until()`` holds or at a jam, else None. ``until`` and the C64's
         breakpoints are checked at a decode once its hits are passed over."""
         m = self.m
         while m.cycle < end:
-            m.run(m.cycle + 1, boundary=True)
+            before = m.cycle
+            m.run(before + 1, boundary=True)
             if m.jammed:
                 return self._stop("jam")
             hit = m.last_stop
             stop = self._watched(hit)
+            if stop is None and hit is not None and hit.unit is not None:
+                stop = self._broken(hit.unit) if hit.reason == "break" else None
             if stop is not None:
                 return stop
-            if not self._settled(hit):
+            if m.cycle == before or not self._settled(hit):
                 continue
             if until():
                 return self._stop(done)
-            stop = self._broken()
+            stop = self._broken(None)
             if stop is not None:
                 return stop
         return None
 
-    def _settled(self, hit):
-        """Whether the decode the run stopped at owes no more stops: no hits wait, nor a
-        breakpoint behind the hit ``hit``."""
-        if hit is None or hit.reason == "break":
-            return True
-        return not self.m.pending_hits() and self.m.pending_break() is None
+    def _dsteps(self, end, until, done):
+        """:meth:`_steps` for the current drive, an instruction at a time by a breakpoint on
+        each address its next instruction may start at (:func:`next_pcs`)."""
+        m, unit = self.m, self.cpu
+        while m.cycle < end:
+            t0 = self._clock(unit)
+            ids = [m.drive_breakpoint(unit, a) for a in next_pcs(m, unit)]
+            try:
+                stop = self._dnext(end, unit, t0)
+            finally:
+                for i in ids:
+                    m.drive_clear_breakpoint(unit, i)
+            if stop is not None or self._clock(unit) <= t0:
+                return stop
+            if until():
+                return self._stop(done)
+            stop = self._broken(unit)
+            if stop is not None:
+                return stop
+        return None
 
-    def _broken(self):
-        b = self.breaks.get(self.m.mpu.pc)
-        if b is None or (b.cond is not None and not self.evaluate(b.cond)):
+    def _dnext(self, end, unit, t0):
+        """Run until drive ``unit`` starts an instruction after its cycle ``t0`` owing no more
+        stops there, or to ``end``: the stop at another CPU's breakpoint or any watch hit whose
+        condition holds, or at a jam; else None."""
+        m = self.m
+        while m.cycle < end:
+            m.run(end, boundary=True)
+            if m.jammed:
+                return self._stop("jam")
+            hit = m.last_stop
+            if hit is None:
+                continue
+            stop = self._watched(hit)
+            if stop is not None:
+                return stop
+            if hit.unit == unit:
+                if self._clock(unit) > t0 and self._settled(hit, unit):
+                    return None
+            elif hit.reason == "break":
+                stop = self._broken(hit.unit)
+                if stop is not None:
+                    return stop
+        return None
+
+    def _settled(self, hit, unit=None):
+        """Whether ``unit``'s decode the run stopped at owes no more stops: no hits wait, nor
+        a breakpoint behind the hit ``hit``."""
+        if hit is None or (hit.reason == "break" and hit.unit == unit):
+            return True
+        return not self.m.pending_hits(unit) and self.m.pending_break(unit) is None
+
+    def _broken(self, unit):
+        b = self.breaks.get((unit, self._pc(unit)))
+        if b is None or (b.cond is not None and not self.evaluate(b.cond, unit=unit)):
             return None
-        return self._stop("break", "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
+        detail = tag(unit) + "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else "")
+        return self._stop("break", detail, unit=unit)
 
     def _watched(self, hit):
         """The stop at watch hit ``hit`` (vagrant-moses ``Stop``; None for none or a
         breakpoint) when the condition of a watchpoint it met holds; else None."""
         if hit is None or hit.reason != "watch":
             return None
-        known = hit.write and hit.chip not in NO_OLD
+        known = hit.write and (hit.unit is not None or hit.chip not in NO_OLD)
         got = {"value": hit.value, "addr": hit.addr, "wpc": hit.pc}
         if known:
             got["old"] = hit.old
         for wid in hit.targets:
-            w = self._wids[wid]
+            w = self._wids[(hit.unit, wid)]
             if w.cond is None:
                 return self._found(hit, known)
-            if (known or "old" not in w.cond.reads) and self.evaluate(w.cond, got):
+            if (known or "old" not in w.cond.reads) and self.evaluate(w.cond, got, hit.unit):
                 return self._found(hit, known)
         return None
 
@@ -525,16 +670,23 @@ class Session:
         else:
             was = "$%02X" % hit.old if known else "--"
             what = "$%04X = $%02X (was %s)" % (hit.addr, hit.value, was)
+        if hit.unit is not None:
+            what += " " + hit.chip
         dummy = " (dummy)" if hit.dummy else ""
-        return self._stop("watch", "%s by $%04X%s" % (what, hit.pc, dummy))
+        detail = "%s%s by $%04X%s" % (tag(hit.unit), what, hit.pc, dummy)
+        return self._stop("watch", detail, unit=hit.unit)
 
     # Backward
 
     def back(self, n=1):
-        """Undo ``n`` instructions: replay from the latest checkpoint before the target (the
-        session's start, past the kept ones), checked against the digests of the checkpoints
-        it passes; the start when fewer than ``n`` ran since it."""
+        """Undo ``n`` instructions of the current CPU; the start when fewer ran since it.
+
+        Replayed from the latest checkpoint before the target, checked by the digests of the
+        checkpoints it passes; a drive's target is reached by a drive breakpoint on it.
+        """
         cps = self._reverse("reverse execution")
+        if self.cpu is not None:
+            return self._dback(cps, self.cpu, n)
         try:
             self._replay(cps.step_back, n)
         except ValueError:
@@ -542,12 +694,63 @@ class Session:
             return self._stop("start")
         return self._stop("back")
 
+    def _dback(self, cps, unit, n):
+        here, now = self.m.cycle, self._clock(unit)
+        for cp in reversed(cps.saved):
+            m = cp.state.clone()
+            if cp.cycle > here or m.drive_cpu(unit)[6] >= now:
+                continue
+            marks = self._dmarks(m, unit, now, here)
+            if len(marks) >= n:
+                self._replay(cps.seek, cp.cycle)
+                cycle, pc = marks[-n]
+                if cycle != self._clock(unit):
+                    self._dreach(unit, cycle, pc, here)
+                return self._stop("back")
+        self._replay(cps.seek, cps.start)
+        return self._stop("start")
+
+    def _dmarks(self, m, unit, now, here):
+        """``[(cycle, pc)]`` of each instruction start of drive ``unit`` on clone ``m`` before
+        its cycle ``now``, stepping it there (:func:`_drive_step`)."""
+        marks, end = [], here + STEP_BUDGET
+        pbar = tqdm(total=now, disable=not self.progress, desc="drive %d" % unit, unit="cyc")
+        pbar.update(m.drive_cpu(unit)[6])
+        try:
+            while True:
+                pc, *_, cycle = m.drive_cpu(unit)
+                if cycle >= now:
+                    return marks
+                marks.append((cycle, pc))
+                if not drive_step(m, unit, end, lambda: drop_all(m, self.units)):
+                    raise SessionError("replay of drive %d stopped short of the run" % unit)
+                pbar.update(m.drive_cpu(unit)[6] - cycle)
+        finally:
+            pbar.close()
+
+    def _dreach(self, unit, cycle, pc, here):
+        """Run the live machine until drive ``unit`` stops at ``pc`` on its cycle ``cycle``."""
+        m, end = self.m, here + STEP_BUDGET
+        self._disarm()
+        b = m.drive_breakpoint(unit, pc)
+        try:
+            while m.cycle < end and not m.jammed:
+                self._drop()
+                m.run(end, boundary=True)
+                hit = m.last_stop
+                if hit is not None and hit.unit == unit and hit.cycle == cycle:
+                    return
+        finally:
+            m.drive_clear_breakpoint(unit, b)
+        raise SessionError("replay of drive %d missed $%04X at cycle %d" % (unit, pc, cycle))
+
     def seek(self, cycle):
-        """Go to the first instruction boundary at or after ``cycle`` (back or forward)."""
+        """Go to the first C64 instruction boundary at or after ``cycle`` (back or forward)."""
         cps = self._reverse("reverse execution")
         if cycle == self.m.cycle:
             return self._stop("step")
         if cycle > self.m.cycle:
+            self._disarm()
             cps.run(cycle)
             return self._stop("jam" if self.m.jammed else "step")
         if cycle <= cps.start:
@@ -565,10 +768,16 @@ class Session:
     # Who wrote this
 
     def who(self, addr, keep=16):
-        """The last writer of ``addr`` and its latest ``keep`` writes since the session's
-        start: a clone of the start replayed to now under an SMC recorder."""
+        """The last writer of ``addr`` and its latest ``keep`` writes since the start.
+
+        A clone of the start replayed to now under an SMC recorder; on a drive, a
+        :class:`DriveWho` replayed under a drive watchpoint on ``addr``.
+        """
         addr &= 0xFFFF
-        tap = _recorder(self._reverse("who").first(), [(addr, addr)], self.interval + MARGIN)
+        first = self._reverse("who").first()
+        if self.cpu is not None:
+            return self._dwho(first, addr, keep)
+        tap = _recorder(first, [(addr, addr)], self.interval + MARGIN)
         log, n = np.zeros(0, smc.WRITE_FIELDS), 0
         for (got,) in _takes(tap, self.m.cycle, self.interval):
             n += len(got)
@@ -576,11 +785,32 @@ class Session:
         target = np.asarray(smc.TARGETS)[log["target"].astype(np.int64)]
         return Who(addr, tap[0].writer(addr), log, n - len(log), target)
 
+    def _dwho(self, m, addr, keep):
+        unit, here = self.cpu, self.m.cycle
+        now = self._clock(unit)
+        m.drive_watchpoint(unit, addr, addr, "w", dummy=True)
+        writes, n = [], 0
+        pbar = tqdm(total=here - m.cycle, disable=not self.progress, unit="cyc", desc="who")
+        try:
+            while m.cycle < here:
+                before = m.cycle
+                m.run(here, boundary=True)
+                pbar.update(m.cycle - before)
+                hit = m.last_stop
+                if hit is not None and hit.unit == unit and hit.cycle < now:
+                    writes = (writes + [hit])[-keep:]
+                    n += 1
+        finally:
+            pbar.close()
+        return DriveWho(unit, addr, writes, n - len(writes))
+
     # Profile
 
     def profile(self, cycles):
-        """Run ``cycles`` cycles (breakpoints ignored) and attribute each instruction's cycles
-        to the routine it ran in (by ``JSR`` target or interrupt entry) and its raster line."""
+        """Run ``cycles`` C64 cycles (breakpoints ignored) and attribute each instruction's
+        cycles to the routine it ran in (by ``JSR`` target or interrupt entry) and its line."""
+        if self.cpu is not None:
+            raise SessionError("profile: the C64's CPU only (cpu c64)")
         m, start = self.m, self.m.cycle
         r = m.mpu
         rows = [(start - 1, r.pc, r.sp, 0)]
@@ -610,6 +840,31 @@ class Session:
         frames, calls = _frames(a[:, 1], a[:, 2], a[:, 3])
         _, line, _ = m.beam(a[:, 0])
         return _tally(spent, frames, calls, line, int(cyc[-1] - cyc[0]))
+
+
+def _set_watch(m, w):
+    if w.unit is None:
+        return m.watchpoint(w.lo, w.hi, w.kind, dummy=w.dummy)
+    return m.drive_watchpoint(w.unit, w.lo, w.hi, w.kind, dummy=w.dummy)
+
+
+def _clear_watches(m, units):
+    for w in m.watchpoints():
+        m.clear_watchpoint(w.id)
+    for unit in units:
+        for w in m.drive_watchpoints(unit):
+            m.drive_clear_watchpoint(unit, w.id)
+
+
+def _set_break(m, unit, pc):
+    return m.breakpoint(pc) if unit is None else m.drive_breakpoint(unit, pc)
+
+
+def _clear_break(m, unit, bid):
+    if unit is None:
+        m.clear_breakpoint(bid)
+    else:
+        m.drive_clear_breakpoint(unit, bid)
 
 
 def _recorder(m, spans, limit):
