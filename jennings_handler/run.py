@@ -51,6 +51,7 @@ __all__ = [
     "name_entries",
     "observe",
     "joined",
+    "keyed",
     "oracle",
     "program",
     "restrict",
@@ -369,14 +370,13 @@ def beams(facts):
     return out
 
 
-def copies(facts, img=None):
+def copies(facts):
     """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs (``Facts.copies``): one per
     run and source, whether it was stored under I/O or not, as dejennings places a copy by its
     addresses alone; a destination copied from several sources keeps each, and dejennings
-    places none of those that overlap. A tape's run (``img``) has none: it places no bytes, so
-    the run made every byte it copies."""
-    if getattr(img, "kind", None) == media.TAP:
-        return []
+    places none of those that overlap. A tape's run has the program's copies alone: awhbitahl
+    keeps none of the KERNAL loader's stores from its receive buffers while the KERNAL is
+    mapped."""
     return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in facts.copies))
 
 
@@ -439,12 +439,13 @@ def _chips(pcs, values):
 
 
 def banked(img, facts):
-    """``(pcs, spaces)`` of a cartridge's run: ``pcs`` the starts of observed ``facts`` the
-    C64's listing takes (every start outside the cartridge's chips and those of bank 0), and
-    ``spaces`` ``{key: (Image, Oracle)}`` of each bank but 0 (:func:`media.cart_spaces`),
-    keyed ``romlN`` or ``romhN``, with the facts of the starts the run fetched from that bank's
-    chip (``Facts.banks``) as its oracle (:func:`restrict`). A start run under several
-    mappings is in each listing it ran in."""
+    """``(views, spaces)`` of a cartridge's run: ``views`` the ``(start, mapping)`` pairs of
+    observed ``facts`` the C64's listing takes, every start run outside the cartridge's chips
+    or from bank 0 under each mapping it ran under (``Facts.banks``; ``mapping`` None for a
+    start the run kept none of), and ``spaces`` ``{key: (Image, Oracle)}`` of each bank but 0
+    (:func:`media.cart_spaces`), keyed ``romlN`` or ``romhN``, with the facts of the starts
+    the run fetched from that bank's chip under the mappings it fetched them under as its
+    oracle (:func:`keyed`). A start run under several mappings is in each listing it ran in."""
     banks = media.cart_spaces(img)
     pairs = [(pc, v) for pc, vs in facts.banks.items() for v in vs]
     pc, value = np.array(pairs, np.int64).reshape(-1, 2).T
@@ -452,13 +453,50 @@ def banked(img, facts):
     keys = np.where(roml, "roml", "romh").astype(object) + (value >> 7).astype(str)
     keys[~(roml | romh) | (value >> 7 == 0)] = None
     on = {}
-    for a, key in zip(pc.tolist(), keys.tolist()):
-        on.setdefault(key if key in banks else None, set()).add(a)
-    pcs = (set(facts.starts) - set(facts.banks)) | on.pop(None, set())
-    seen = facts_oracle(facts)
-    return pcs, {
-        key: (bank_img, restrict(seen, on.get(key, ()))) for key, (bank_img, _) in banks.items()
+    for a, v, key in zip(pc.tolist(), value.tolist(), keys.tolist()):
+        on.setdefault(key if key in banks else None, set()).add((a, v))
+    mapped = {a for a, vs in facts.banks.items() if vs}
+    views = on.pop(None, set()) | {(a, None) for a in set(facts.starts) - mapped}
+    return views, {
+        key: (bank_img, keyed(facts, on.get(key, ()))) for key, (bank_img, _) in banks.items()
     }
+
+
+def _grouped(rows):
+    out = {}
+    for key, values in rows:
+        out.setdefault(key, set()).update(values)
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def keyed(facts, views):
+    """The dejennings ``Oracle`` of observed ``facts`` at ``views``, ``(start, mapping)``
+    pairs: those starts executed, their interrupt entries, and the edges, fetches and
+    accesses the run made at each start under that mapping (``Facts.bank_edges``,
+    ``bank_fetches``, ``bank_accesses``; an edge that changes the mapping is its source
+    mapping's); with ``mapping`` None, every one of the start's (:func:`restrict`)."""
+    views = frozenset(views)
+    flat = frozenset(a for a, v in views if v is None)
+    given = restrict(facts_oracle(facts), {a for a, _ in views})
+    edges = {(p, q) for p, v, q, _ in map(tuple, facts.bank_edges) if (p, v) in views}
+    fetches = _grouped(
+        [(a, ops) for a, ops in given.fetches.items() if a in flat]
+        + [(p, ops) for (p, v), ops in facts.bank_fetches.items() if (p, v) in views]
+    )
+    accesses = _grouped(
+        [(k, at) for k, at in given.accesses.items() if k[0] in flat]
+        + [
+            ((p, bool(store)), at)
+            for (p, store, v), at in facts.bank_accesses.items()
+            if (p, v) in views
+        ]
+    )
+    return dataclasses.replace(
+        given,
+        edges=frozenset(e for e in given.edges if e[0] in flat) | edges,
+        fetches=fetches,
+        accesses=accesses,
+    )
 
 
 def restrict(given, pcs):
@@ -476,15 +514,15 @@ def restrict(given, pcs):
     )
 
 
-def cart_stages(img, stages_, pcs):
+def cart_stages(img, stages_, views):
     """The dejennings ``Stage``\\ s of a cartridge's run ``stages_`` (``freerun.Stage``) the
     C64's listing takes: each stage's memory with bank 0 over the cartridge's windows
-    (:func:`settle`), its facts those of the starts ``pcs`` (:func:`banked`, :func:`restrict`)."""
+    (:func:`settle`), its facts those of ``views`` (:func:`banked`, :func:`keyed`)."""
     out = []
     for k, st in enumerate(stages_):
         got = dejennings.Stage.of(st, k)
         mem = _bank0(img, np.array(got.mem, np.uint8))
-        out.append(dataclasses.replace(got, mem=mem, oracle=restrict(got.oracle, pcs)))
+        out.append(dataclasses.replace(got, mem=mem, oracle=keyed(st.facts, views)))
     return out
 
 

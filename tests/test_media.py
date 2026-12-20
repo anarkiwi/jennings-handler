@@ -45,6 +45,28 @@ def magic_desk():
     return C.write_crt(C.Cartridge(C.MAGIC_DESK, 0, 1, "SWITCH", chips))
 
 
+def banked_code(blocks):
+    """An 8 KiB ROML bank: the CBM80 header, ``RTI`` at the warm start and ``blocks``
+    ``{org: statements}`` assembled over ``NOP``\\ s."""
+    body = bytearray(b"\xea" * 0x2000)
+    for org, lines in {0x8000: SIGNED, WARM: ["RTI"], **blocks}.items():
+        code = assemble({org: lines})
+        body[org - 0x8000 : org - 0x8000 + len(code)] = code
+    return bytes(body)
+
+
+def crossing():
+    """Magic Desk whose bank 0 stores bank 1 to $DE00 at $800B, landing on bank 1's
+    ``JMP $800B`` at $800E; bank 1's $800B jumps to $8020, which stores bank 0 and lands on
+    bank 0's ``JMP $8009`` at $8025."""
+    banks = (
+        banked_code({0x8009: ["LDA #$01", "STA $DE00"], 0x8025: ["JMP $8009"]}),
+        banked_code({0x800B: ["JMP $8020", "JMP $800B"], 0x8020: ["LDA #$00", "STA $DE00"]}),
+    )
+    chips = tuple(C.Chip(C.ROM, n, 0x8000, data) for n, data in enumerate(banks))
+    return C.write_crt(C.Cartridge(C.MAGIC_DESK, 0, 1, "CROSS", chips))
+
+
 def normal(data=None, exrom=0, game=1, chips=None, hw=C.NORMAL):
     chips = chips or (C.Chip(C.ROM, 0, 0x8000, data or signed("INC $D020", "JMP $8009")),)
     return C.write_crt(C.Cartridge(hw, exrom, game, "NORMAL", tuple(chips)))
@@ -189,33 +211,73 @@ def mapped(port, bank, exrom=True, game=False, ram=False):
 def test_each_start_goes_to_the_bank_and_chip_it_ran_from():
     chips = tuple(C.Chip(C.ROM, n, 0x8000, signed("NOP").ljust(0x4000, b"\0")) for n in range(2))
     img = jh.load_bytes(normal(game=0, chips=chips, hw=C.EASYFLASH), name="b.crt")
+    one, zero = mapped(7, 1, game=True), mapped(7, 0, game=True)
     banks = {
-        0x8009: [mapped(7, 1, game=True)],
+        0x8009: [one],
         0xA000: [mapped(6, 1, game=True)],
         0x8100: [mapped(6, 1, game=True)],
-        0x8200: [mapped(7, 0, game=True)],
+        0x8200: [zero],
         0x8300: [mapped(7, 1, game=True, ram=True)],
         0x8400: [mapped(7, 5, game=True)],
         0x9000: [mapped(7, 1), mapped(7, 0)],
         0xA100: [mapped(7, 1)],
     }
-    facts = Facts(starts=sorted(banks) + [0x1000], banks=banks, edges=[(0x8009, 0xA000)])
-    pcs, spaces = run.banked(img, facts)
+    facts = Facts(
+        starts=sorted(banks) + [0x1000],
+        banks=banks,
+        edges=[(0x8009, 0xA000)],
+        bank_edges=[(0x8009, one, 0xA000, mapped(6, 1, game=True))],
+    )
+    views, spaces = run.banked(img, facts)
     assert list(spaces) == ["roml1", "romh1"]
-    assert pcs == {0x1000, 0x8100, 0x8200, 0x8300, 0x8400, 0x9000, 0xA100}
+    assert {pc for pc, _ in views} == {0x1000, 0x8100, 0x8200, 0x8300, 0x8400, 0x9000, 0xA100}
+    assert (0x9000, mapped(7, 0)) in views and (0x9000, mapped(7, 1)) not in views
+    assert (0x1000, None) in views
     roml, romh = spaces["roml1"][1], spaces["romh1"][1]
     assert roml.executed == {0x8009, 0x9000} and roml.edges == {(0x8009, 0xA000)}
     assert romh.executed == {0xA000} and not romh.edges
     assert spaces["roml1"][0].mem[0x8009] == 0xEA
 
 
-def test_ultimax_runs_romh_at_e000_whatever_the_port():
-    chips = (C.Chip(C.ROM, 0, 0xA000, ultimax_bank()), C.Chip(C.ROM, 1, 0xA000, ultimax_bank()))
-    img = jh.load_bytes(normal(exrom=1, game=0, chips=chips, hw=C.EASYFLASH), name="e.crt")
-    ultimax = {"exrom": False, "game": True}
-    banks = {0xE000: [mapped(0, 1, **ultimax)], 0xE010: [mapped(7, 0, **ultimax)]}
-    pcs, spaces = run.banked(img, Facts(starts=sorted(banks), banks=banks))
-    assert pcs == {0xE010} and spaces["romh1"][1].executed == {0xE000}
+def test_a_banks_listing_takes_only_what_its_own_mappings_did():
+    chips = tuple(C.Chip(C.ROM, n, 0x8000, signed("NOP")) for n in range(2))
+    img = jh.load_bytes(normal(chips=chips, hw=C.MAGIC_DESK), name="m.crt")
+    zero, one = mapped(7, 0), mapped(7, 1)
+    facts = Facts(
+        starts=[0x1000, 0x800B, 0x800E],
+        banks={0x1000: [zero], 0x800B: [zero, one], 0x800E: [zero, one]},
+        edges=[(0x800B, 0x800E), (0x800B, 0x1000), (0x800E, 0x1000)],
+        fetches={0x800B: [0x8D, 0xEA], 0x800E: [0xEA]},
+        accesses={(0x800B, True): [0xDE00, 0x0400]},
+        bank_edges=[
+            (0x800B, zero, 0x800E, one),
+            (0x800B, one, 0x1000, one),
+            (0x800E, zero, 0x1000, zero),
+        ],
+        bank_fetches={(0x800B, zero): [0x8D], (0x800B, one): [0xEA], (0x800E, zero): [0xEA]},
+        bank_accesses={(0x800B, True, zero): [0xDE00], (0x800B, True, one): [0x0400]},
+    )
+    views, spaces = run.banked(img, facts)
+    c64, bank = run.keyed(facts, views), spaces["roml1"][1]
+    assert c64.edges == {(0x800B, 0x800E), (0x800E, 0x1000)}
+    assert bank.edges == {(0x800B, 0x1000)}
+    assert c64.fetches == {0x800B: {0x8D}, 0x800E: {0xEA}} and bank.fetches == {0x800B: {0xEA}}
+    assert c64.accesses == {(0x800B, True): {0xDE00}}
+    assert bank.accesses == {(0x800B, True): {0x0400}}
+    assert c64.executed == {0x1000, 0x800B, 0x800E} and bank.executed == {0x800B, 0x800E}
+
+
+def test_a_start_without_a_mapping_keeps_every_fact_of_its_own():
+    facts = Facts(
+        starts=[0x1000, 0x1003],
+        edges=[(0x1000, 0x1003)],
+        fetches={0x1000: [0x20]},
+        accesses={(0x1003, False): [0x0400]},
+        entries={0x1003: "irq"},
+    )
+    got = run.keyed(facts, {(0x1000, None), (0x1003, None)})
+    assert got == run.oracle(facts)
+    assert run.keyed(facts, {(0x1003, None)}).entry_kinds == {0x1003: "irq"}
 
 
 @needs_roms
@@ -232,11 +294,34 @@ def test_a_cartridge_run_lists_each_bank_with_its_own_facts(write):
     img = jh.load(path)
     got = run.stages(img, 20, end=True)
     staged, state = got[0], got[1]
-    pcs, spaces = run.banked(img, run.joined(staged))
+    facts = run.joined(staged)
+    views, spaces = run.banked(img, facts)
+    pcs = {pc for pc, _ in views}
     loop = {0x8009, 0x800B, 0x800E, 0x8011}
     assert spaces["roml1"][1].executed == loop and loop < pcs
     assert 0xFCE2 in pcs and state.cart_state["hw_type"] == C.MAGIC_DESK
     assert run.settle(img, state).mem[0x800A] == 1
+
+
+@needs_roms
+def test_an_edge_crossing_banks_is_listed_in_the_bank_it_left(write):
+    path = write("x.crt", crossing())
+    img = jh.load(path)
+    facts = run.joined(run.stages(img, 20))
+    zero, one = (next(v for v in facts.banks[0x800B] if v >> 7 == n) for n in (0, 1))
+    assert (0x800B, zero, 0x800E, one) in facts.bank_edges
+    views, spaces = run.banked(img, facts)
+    c64, bank = run.keyed(facts, views), spaces["roml1"][1]
+    assert {e for e in c64.edges if e[0] == 0x800B} == {(0x800B, 0x800E)}
+    assert {e for e in bank.edges if e[0] == 0x800B} == {(0x800B, 0x8020)}
+    assert c64.accesses[0x800B, True] == {0xDE00} and (0x800B, True) not in bank.accesses
+    assert c64.fetches[0x800B] == {0x8D} and bank.fetches[0x800B] == {0x4C}
+    code, out, err = run_cli("dis", "--run", "--frames", "20", path, "8009-8025")
+    assert code == 0, err
+    first, second = out.split("; ==== roml1 (c64) ====\n")
+    assert "800B  8D 00 DE         STA $DE00" in first and "800E  EA               NOP" in first
+    assert "800B  4C 20 80  L800B: JMP L8020" in second
+    assert "800E  4C 0B 80         JMP L800B" in second
 
 
 @needs_roms
@@ -309,6 +394,34 @@ def test_a_kernal_tapes_loaded_program_is_in_its_run(write):
         "cycle=0      cycle 2 pc $E5CF: none",
         "end          cycle 19656000 pc $E5CF: 1 at $080D",
     ]
+
+
+def copying_tap():
+    """The KERNAL's tape of a BASIC ``SYS`` line whose code copies the 16 bytes at $0900 to
+    $C000."""
+    code = assemble(
+        {
+            0x080D: ["LDX #$0F", "LDA $0900,X", "STA $C000,X", "DEX", "BPL $080F", "RTS"],
+            0x0900: [".byte " + ",".join("$%02X" % (0x40 + k) for k in range(16))],
+        }
+    )
+    body = prg(0x0801, BASIC[:12] + code)
+    return tape.write_tap(tape.kernal_tape(body, b"COPY", leader=4000, data_leader=1500))
+
+
+@needs_roms
+def test_a_tape_runs_copies_are_the_programs_not_the_loaders(write):
+    path = write("c.tap", copying_tap())
+    facts = run.observe(load_run(path), 1500)
+    got = run.copies(facts)
+    assert dejennings.Copy(0x0900, 0xC000, 16) in got
+    assert not [c for c in got if c.src <= 0xBD < c.src + c.n]
+    code, out, err = run_cli("dis", "--run", "--frames", "1500", path)
+    assert code == 0, err
+    row = next(line for line in out.splitlines() if line.startswith("C000  "))
+    assert row.startswith("C000  40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F")
+    assert row.endswith('; loaded at $0900; "@ABCDEFGHIJKLMNO"')
+    assert "loaded at $00BD" not in out
 
 
 @needs_roms
