@@ -1,6 +1,7 @@
 """Differential playback of port-selected certificates on the C64."""
 
 from awhbitahl import facts, freerun, native
+from cloudchaymber.isa import pointer_bytes
 from jennings.devices.mpu6502 import HOME
 from vagrant_moses import memmap, smc
 
@@ -22,7 +23,18 @@ def _sets(rows):
     return {key: set(vs) for key, vs in rows}
 
 
-def _play(img, image, pc, count, regs=None, sample=None):
+def _indirect(m, jumps):
+    q = m.mpu.pc
+    if m[q] != 0x6C:
+        return
+    bank = (m.port_data | ~m.port_dir) & 7
+    lo, hi = pointer_bytes(m, q)
+    if memmap.region(lo, bank) == memmap.IO:
+        raise facts.Unproven(f"indirect jump through mapped I/O at ${lo:04X}")
+    jumps.add((q, bank, lo, m[lo] | m[hi] << 8))
+
+
+def _play(img, image, pc, count, regs=None, sample=None, watch=()):
     m = song.ready(img.header["clock"] == "NTSC", sidlog.devices(img)).clone()
     freerun.mask(m)
     m.ram[:] = image
@@ -38,9 +50,13 @@ def _play(img, image, pc, count, regs=None, sample=None):
     host = freerun._Host(m, None, HOME, [], rec=rec, tracer=tracer)
     call = freerun.Call(pc)
     played = 0
+    jumps = set()
 
     def enter(machine):
         nonlocal played
+        if machine.mpu.pc != HOME:
+            _indirect(machine, jumps)
+            return False
         if machine.mpu.sp != initial.sp:
             machine.stop = True
             return False
@@ -62,13 +78,13 @@ def _play(img, image, pc, count, regs=None, sample=None):
         return True
 
     cpu.pc = HOME
-    m.set_trap(enter, {HOME})
+    m.set_trap(enter, {HOME, *watch})
     m.run(m.cycle + count * facts.MAX_CYCLES)
     m.set_trap(None, set())
     _compare("completed calls", count, played)
     if m.jammed or cpu.pc != HOME or cpu.sp != initial.sp:
         raise facts.Unproven("mapped C64 replay failed to return")
-    return tracer.facts(), tracer.operands()
+    return tracer.facts(), tracer.operands(), jumps
 
 
 def replay(img, image, pc, got, *, witness=None):
@@ -76,7 +92,10 @@ def replay(img, image, pc, got, *, witness=None):
     if HOME in got.executed:
         raise facts.Unproven("mapped replay executes the return sentinel")
     count = 1 if witness else got.certificates[0]["calls"]
-    actual, bus = _play(img, image, pc, count, witness.regs if witness else None)
+    watch = {q for q in got.executed if 0x6C in got.fetches.get(q, ())}
+    actual, bus, jumps = _play(
+        img, image, pc, count, witness.regs if witness else None, watch=watch
+    )
     _compare("starts", got.executed, set(actual.starts))
     _compare("edges", got.edges, set(actual.edges))
     _compare("instruction banks", got.banks, _sets(actual.banks))
@@ -86,6 +105,7 @@ def replay(img, image, pc, got, *, witness=None):
     _compare("data by bank", rows["bank_access"], data)
     _compare("operand values", rows["bank_value"], bus.values)
     _compare("indexed operands", rows["bank_base"], bus.bases)
+    _compare("indirect jumps", rows["bank_jump"], jumps)
     outputs = {(b, a) for _, w, b, a in data if w and memmap.region(a, b) == memmap.IO}
     _compare("output stores", got.outputs, outputs)
 
@@ -95,7 +115,7 @@ def samples(img, data, pc, addr):
     if HOME in data.got.executed:
         raise facts.Unproven("mapped replay executes the return sentinel")
     for state, cert in zip(data.states, data.got.certificates, strict=True):
-        _, bus = _play(img, state.memory, data.play, cert["calls"], sample=(pc, addr))
+        _, bus, _ = _play(img, state.memory, data.play, cert["calls"], sample=(pc, addr))
         for name, rows in (
             ("bank_fetch", bus.fetches),
             ("bank_value", bus.values),

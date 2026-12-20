@@ -153,14 +153,27 @@ byte just before $1010. Device reads are unavailable. `why end:2000` gives
 the observed exclusive end of each mapped indexed run containing $2000.
 Only contiguous indexed RAM data can supply flat listing rows.
 
+An indirect JMP also selects mapped certification. `why pc:1010` reports
+the pointer and destination as a pair for each mapping and origin. A byte
+query for either vector byte shows the same evidence, including a vector
+whose high byte wraps to the beginning of its page. Static descent follows
+nested helpers that read a caller's inline payload through a shared
+pointer when their logical return frames and continuations are unambiguous.
+
 For banked play, `--synth` and `@synthetic` use branch conditions to select
 single or joint changes to RAM read by play. Init stores, play stores, code, the stack and
 CPU port cannot supply edits. Every witness must take the requested side
 in a mapped call and agree with independent C64 replay on instruction
-bytes, mappings, edges, operand slots, addresses, values and indexed bases. A side without a witness
-remains open. To compare the full play prefix as well, run
+bytes, mappings, edges, operand slots, addresses, values and indexed bases. A repeated read of one byte
+shares one edit across dependent conditions. An unreachable side requires
+a separate flag-range proof over an immutable control graph. A side with
+neither a witness nor a proof remains open. `why side:1004-1007` gives
+the deciding flag or the reason the side is open. To compare the full play prefix as well, run
 `python tools/check_banked.py --songlengths FILE TUNE.sid` or supply
-`--calls N` for a fixed prefix.
+`--calls N` for a fixed prefix. With `--save-witnesses FILE` the check
+writes verified branch sides and entry RAM digests keyed by tune digest,
+song and call count. A subsequent `--require-witnesses FILE` requires each
+saved case and witness to reappear and pass replay.
 
 `--run` cannot be combined with `--facts`.
 
@@ -881,6 +894,36 @@ stage's cut. These labels describe the selected memory at that snapshot.
 They cannot establish which video configuration was active at each CPU access.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
+
+## Display a VIC-II frame
+
+```sh
+jennings-handler display demo.prg --frames 60 --png frame.png
+jennings-handler display demo.prg --frames 60 --pixel 0 0 --pixel 160 100 --json
+```
+
+`display` starts the same native C64 session as `debug`. Use its input, drive,
+song and entry options to reproduce a run. With `--stub`, boot is skipped
+and the character ROM contains zeros. The first complete raster counts as
+frame one. `--frames N` selects the last of N complete frames. The PNG shows
+the 320 by 200 active window using the default x64sc PAL palette.
+
+The report groups screen, character, bitmap and sprite regions by their
+raster lines and visible horizontal intervals. This is a separate timeline
+from the snapshot labels in `dis --run` and `why`. Screen bytes latch on
+bad lines and can remain on display after the program switches VIC banks.
+The region size is the size of the selected layout. `--pixel X Y` identifies
+the specific bytes used at that point, including a sprite's pointer and the
+graphics under it. The upper left pixel is (0, 0) on raster line 51. Each
+source names the device, address and value. A writer identifies the latest
+store before the fetch, or `initial` for data present when capture started.
+
+JSON adds the VIC-II and CIA2 bank register timeline, including setup writes.
+The frame and line in each event are machine beam coordinates, and column
+is a zero-based CPU cycle within the line. Pixel source cycles are absolute
+machine cycles. The renderer samples at CPU cycle resolution. It does not
+model subcycle colour latency, open borders, sprite crunch, unstable bad
+lines, cartridge overrides of VIC memory or analogue output.
 
 ## Cartridge aliases
 

@@ -60,6 +60,7 @@ jennings-handler ask "$tune" fact:handler:4f35@observed --songlengths "$lengths"
 ```
 
 The saved `interrupts.json` groups evidence by one-based song. It gives
+the elapsed cycles from driver reset to the end of the observed prefix,
 entry counts by source and destination, SID write counts by instruction,
 register and active handler, and the observed accesses before the first
 frame. A null source denotes foreground execution including driver setup.
@@ -193,3 +194,15 @@ jennings-handler sidtrace edit.sid --song 1 --frames 100 --compare-reglog tune.l
 Comparison requires the same clock origin. It reports the first difference
 including timing or a missing write and exits 1. The ordinary two-image
 comparison still compares register and value within each frame.
+
+### Checking a native translation
+
+`run.interrupt_analysis(image, counts)` returns per-song evidence under
+`interrupts[song]`, including `cycles`. For a run without external inputs,
+pass that count and a trusted shared library implementing the vagrant-moses
+`moses_step_v1` ABI to
+`jennings_handler.interrupt.verify_translation(image, song, cycles, library)`.
+Both machines start at the same driver reset. Each checkpoint compares all
+SID writes with their cycles, instruction PCs and last read addresses,
+the sequence of interrupt events and the canonical machine state.
+The result is the number of matching writes. A mismatch raises an error.

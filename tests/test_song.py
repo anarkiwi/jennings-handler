@@ -1,9 +1,12 @@
 """Native init and port-selected play through the public commands."""
 
 from dataclasses import replace
+import json
 import pytest
 from awhbitahl import facts
+from jennings import acme
 from conftest import run_cli, sid
+from tools import check_banked
 from jennings_handler import ask, mapped, proof, reduce, sid_image, run, snapshot, workers
 
 
@@ -173,3 +176,86 @@ def test_mapped_joint_input_held_by_init(write):
     status, out, err = run_cli("why", path, "side:1010-1013", "--frames", "1")
     assert status == 0, err
     assert "open" in out and "incompatible joint input domains" in out
+
+
+def test_indirect_dispatch_keeps_mapping_and_pointer(write):
+    body, s = acme.assemble("""
+*=$1000
+init lda #<first
+     sta $f9
+     lda #>first
+     sta $fa
+     lda #<second
+     sta $fb
+     lda #>second
+     sta $fc
+     rts
+play lda $01
+     eor #2
+     sta $01
+     and #2
+     ora #$f9
+     sta jump+1
+jump jmp ($00f9)
+first rts
+second rts
+""")
+    raw = sid(image=body, play=s["play"])
+    path = write("indirect.sid", raw)
+    img = sid_image(raw)
+    data = proof.analyze(img, run.observe(img, 1), calls={1: 4})
+    q = s["jump"]
+    assert data.got.bank_jumps == {(q, 5, 0xF9): {s["first"]}, (q, 7, 0xFB): {s["second"]}}
+    image = data.states[0].memory
+    mapped.replay(img, image, data.play, data.got)
+    with pytest.raises(facts.Unproven, match="indirect jumps"):
+        mapped.replay(img, image, data.play, replace(data.got, bank_jumps={}))
+    status, out, err = run_cli("why", path, f"pc:{q:04X}", "--frames", "1")
+    assert status == 0, err
+    assert f'bank 5 dispatch ${q:04X} via ram ($00F9) to ${s["first"]:04X}' in out
+    assert f'bank 7 dispatch ${q:04X} via ram ($00FB) to ${s["second"]:04X}' in out
+    status, _, err = run_cli("dis", path, "--run", "--frames", "2", "--source", "--check")
+    assert status == 0, err
+
+
+@pytest.mark.parametrize(
+    "code", ["a200 ad0011 3d0011 2d0111 d001 ea 60", "ad0011 cd0111 d006 ad0011 d001 ea 60"]
+)
+def test_aliased_and_dependent_sites(code):
+    branch = 0x1010
+    raw = sid(image=bytes.fromhex("60 a935 8501 " + code).ljust(258, b"\0"), play=0x1001)
+    img = sid_image(raw)
+    data = proof.analyze(img, run.observe(img, 1))
+    by = {r.side: r for r in data.synthetic.runs}
+    witness = by[branch, branch + 3]
+    assert [a for a, _, _ in witness.changed] == [0x1100, 0x1101]
+    assert witness.state[0x1100] == witness.state[0x1101] != 0
+
+
+@pytest.mark.parametrize(
+    "condition,target,expected",
+    [("8501 18 b001", "1007", "unreachable"), ("a501 ea d001", "1006", "open")],
+)
+def test_mapped_branch_evidence(write, condition, target, expected):
+    path = write("carry.sid", sid(image=bytes.fromhex("60 " + condition + " ea 60"), play=0x1001))
+    status, out, err = run_cli("why", path, f"side:1004-{target}", "--frames", "1")
+    assert status == 0, err
+    assert expected in out
+    assert ("flag ranges" in out) == (expected == "unreachable")
+    assert "condition $1004" in out
+
+
+def test_saved_verified_witnesses(write, tmp_path):
+    raw = sid(image=bytes.fromhex("60 a935 8501 ad0011 d001 ea 60").ljust(257, b"\0"), play=0x1001)
+    path = write("branch.sid", raw)
+    manifest = tmp_path / "witnesses.json"
+    args = ["--calls", "1", path]
+    assert check_banked.main([*args, "--save-witnesses", str(manifest)]) == 0
+    record = json.loads(manifest.read_text(encoding="utf8"))
+    (key,) = record
+    assert record[key][0].startswith("1008-100B ")
+    require = [*args, "--require-witnesses", str(manifest)]
+    assert check_banked.main(require) == 0
+    record[key].append("missing")
+    manifest.write_text(json.dumps(record), encoding="utf8")
+    assert check_banked.main(require) == 1

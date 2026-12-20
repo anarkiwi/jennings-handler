@@ -62,6 +62,7 @@ def _save(args, img, options, listing):
                         {"pc": pc, "address": a, "source": source, "handler": handler, "count": n}
                         for (pc, a, source, handler), n in info.sites.items()
                     ],
+                    "cycles": info.cycles,
                     "startup": triage.listed(_observed(info.startup), numeric=False),
                 }
                 for song, info in data.interrupts.items()
