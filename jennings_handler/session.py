@@ -110,6 +110,7 @@ class _Break(NamedTuple):
     pc: int
     cond: Optional[Expr]
     unit: Optional[int] = None
+    mapping: Optional[str] = None
 
 
 class _Watch(NamedTuple):
@@ -308,16 +309,26 @@ class Session(Expansion, DriveStops):
             return self._rom(addr)
         if view == "io":
             return self._io(addr)
-        kind = int(mm.region(addr, self.m.bits | 0x30))
         if addr < 2:
-            return self.m.port_dir if addr == 0 else self.m.port_data
-        if self._cart_page(addr):
             return self.m[addr]
-        if kind == mm.RAM:
-            return self.m.ram[addr]
-        if kind == mm.IO:
-            return self._io(addr)
-        return self._rom(addr)
+        page = self.m.pages[addr >> 12]
+        if page is not None:
+            return page[addr]
+        return self._io(addr) if mm.IO_BASE <= addr <= mm.IO_LAST else self.m[addr]
+
+    def mapping(self, addr, unit=...):
+        """Storage currently visible to instruction fetches on the selected CPU."""
+        unit = self.cpu if unit is ... else unit
+        if unit is not None:
+            return address_space(self.units[unit]).region(addr, 0)
+        if addr < 2:
+            return "port"
+        page = self.m.pages[addr >> 12]
+        if page is not None:
+            return "ram" if page is self.m.ram else "rom"
+        if mm.IO_BASE <= addr <= mm.IO_LAST:
+            return "io"
+        return "cart:%d" % self.bank()
 
     def _rom(self, addr):
         for base, data in self.roms.items():
@@ -342,13 +353,16 @@ class Session(Expansion, DriveStops):
         """
         if self.cpu is not None:
             return np.frombuffer(self.m.drive_read(self.cpu, 0, 0x10000), np.uint8).copy()
-        img = np.frombuffer(bytes(self.m.ram), np.uint8).copy()
-        for lo, hi in mm.rom_ranges(self.m.bits | 0x30):
-            if lo in self.roms:
-                img[lo:hi] = np.frombuffer(bytes(self.roms[lo]), np.uint8)[: hi - lo]
-        for lo in range(0, 0x10000, 0x1000):
-            if self._cart_page(lo):
-                img[lo : lo + 0x1000] = [self.m[a] for a in range(lo, lo + 0x1000)]
+        m = self.m
+        img = np.frombuffer(bytes(m.ram), np.uint8).copy()
+        img[:2] = m[0], m[1]
+        for n, page in enumerate(m.pages):
+            lo, hi = n * 4096, (n + 1) * 4096
+            if page is None:
+                if lo != mm.IO_BASE:
+                    img[lo:hi] = [m[a] for a in range(lo, hi)]
+            elif page is not m.ram:
+                img[lo:hi] = np.frombuffer(page[lo:hi], np.uint8)
         return img
 
     def labels(self):
@@ -384,10 +398,10 @@ class Session(Expansion, DriveStops):
 
     # Breakpoints and watchpoints
 
-    def break_at(self, pc, cond=None):
+    def break_at(self, pc, cond=None, *, mapping=None):
         """Stop before the current CPU executes ``pc`` when ``cond`` (text) holds."""
         pc &= 0xFFFF
-        self.breaks[(self.cpu, pc)] = _Break(pc, condition(cond), self.cpu)
+        self.breaks[(self.cpu, pc)] = _Break(pc, condition(cond), self.cpu, mapping)
 
     def delete(self, pc=None):
         """Remove the current CPU's breakpoint at ``pc`` (every CPU's when None)."""
@@ -537,9 +551,14 @@ class Session(Expansion, DriveStops):
             return self._go(limit, until=lambda: m.mpu.sp > sp0, done="step")
         return self._go(limit, until=lambda: m.drive_cpu(unit)[4] > sp0, done="step")
 
-    def run_to(self, addr, limit=None):
+    def run_to(self, addr, limit=None, *, mapping=None):
         """Run until the current CPU is about to execute ``addr``."""
-        return self._go(limit, extra={(self.cpu, addr & 0xFFFF): lambda: True}, done="done")
+        key = self.cpu, addr & 0xFFFF
+
+        def matches():
+            return mapping is None or self.mapping(key[1], key[0]) == mapping
+
+        return self._go(limit, extra={key: matches}, done="done")
 
     def cont(self, limit=None):
         """Run until any CPU's breakpoint or watchpoint, a jam, or ``limit`` cycles pass."""
@@ -671,7 +690,9 @@ class Session(Expansion, DriveStops):
 
     def _broken(self, unit):
         b = self.breaks.get((unit, self._pc(unit)))
-        if b is None or (b.cond is not None and not self.evaluate(b.cond, unit=unit)):
+        if b is None or (b.mapping is not None and b.mapping != self.mapping(b.pc, unit)):
+            return None
+        if b.cond is not None and not self.evaluate(b.cond, unit=unit):
             return None
         detail = tag(unit) + "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else "")
         return self._stop("break", detail, unit=unit)
@@ -741,7 +762,7 @@ class Session(Expansion, DriveStops):
     def _replay(self, how, arg):
         """``how(arg)``, a replay of the checkpoints, keeping each drive's history up to where
         it stands after it."""
-        before = {unit: self._history(unit) for unit in (None, *self.units)}
+        before = {unit: self.recent(unit) for unit in (None, *self.units)}
         try:
             how(arg)
             self._reversed_at = self.m.cycle

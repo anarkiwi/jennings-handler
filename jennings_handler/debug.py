@@ -9,7 +9,7 @@ import sys
 import dejennings
 from vagrant_moses import smc
 
-from . import drives, inputs
+from . import drives, inputs, live
 from .expr import ExprError
 from .load import load
 from .drivecpu import cpu_name, tag
@@ -46,11 +46,6 @@ def _count(text):
     if v < 1:
         raise CommandError("a count must be at least 1: %r" % text)
     return v
-
-
-def _range(text):
-    lo, _, hi = text.partition("-")
-    return _addr(lo), _addr(hi) if hi else None
 
 
 def _split_if(words):
@@ -92,6 +87,18 @@ class Debugger:
         self.s, self.out = session, out or sys.stdout
         self.frame = session.interval
         self.limit = frames * self.frame
+        self.notes = live.Notes(session)
+        self.window = 0
+
+    def target(self, text):
+        """Address and optional mapping guard of a numeric address or symbol."""
+        key = self.notes.lookup(text.removeprefix("@"))
+        if key is not None:
+            return key[2], key[1]
+        return _addr(text), None
+
+    def addr(self, text):
+        return self.target(text)[0]
 
     def say(self, text=""):
         print(text, file=self.out)
@@ -113,7 +120,7 @@ class Debugger:
             raise CommandError("unknown command %r (try help)" % cmd)
         try:
             fn(self, args)
-        except (SessionError, ExprError) as e:
+        except (SessionError, ExprError, OSError, UnicodeError) as e:
             raise CommandError(str(e)) from e
 
     def prompt(self):
@@ -125,10 +132,10 @@ class Debugger:
         if stop is not None:
             bank = "" if stop.bank is None else " (bank %d)" % stop.bank
             self.say(("%s %s" % (stop.reason, stop.detail)).rstrip() + bank)
-        img, pc = self.s.image(), self.s.pc
-        n, text = dejennings.insn_text(img, pc, self.s.labels(), upper=True)
-        raw = " ".join("%02X" % img[(pc + k) & 0xFFFF] for k in range(n))
-        self.say("  %04X  %-8s  %s" % (pc, raw, text))
+        for line in live.listing(
+            self.notes, self.s.pc, self.window or 1, live=bool(self.window), mark=bool(self.window)
+        ):
+            self.say(line)
         r, (f, ln, lc) = self.s.regs(), self.s.beam()
         if self.s.cpu is not None:
             self.say(
@@ -164,11 +171,12 @@ def _spec(args, usage):
 
 def _break(d, args):
     at, cond = _spec(args, "break ADDR [if EXPR]")
-    d.s.break_at(_addr(at), cond)
+    addr, mapping = d.target(at)
+    d.s.break_at(addr, d.notes.expand(cond), mapping=mapping)
 
 
 def _delete(d, args):
-    d.s.delete(_addr(args[0]) if args else None)
+    d.s.delete(d.addr(args[0]) if args else None)
 
 
 def _watch(d, args):
@@ -176,8 +184,13 @@ def _watch(d, args):
     usage = "watch LO[-HI] [%s] [if EXPR]" % "|".join(KINDS)
     if not 1 <= len(words) <= 2 or (len(words) == 2 and words[1].lower() not in KINDS):
         raise CommandError(usage)
-    lo, hi = _range(words[0])
-    d.s.watch(lo, hi, cond, words[1].lower() if len(words) == 2 else "w")
+    lo, _, hi = words[0].partition("-")
+    d.s.watch(
+        d.addr(lo),
+        d.addr(hi) if hi else None,
+        d.notes.expand(cond),
+        words[1].lower() if len(words) == 2 else "w",
+    )
 
 
 def _unwatch(d, args):
@@ -188,7 +201,12 @@ def _unwatch(d, args):
 def _breaks(d, args):
     del args
     for b in d.s.breaks.values():
-        d.say("break %s$%04X" % (tag(b.unit), b.pc) + (" if %s" % b.cond.text if b.cond else ""))
+        scope = " [%s]" % b.mapping if b.mapping else ""
+        d.say(
+            "break %s$%04X" % (tag(b.unit), b.pc)
+            + scope
+            + (" if %s" % b.cond.text if b.cond else "")
+        )
     for w in d.s.watches:
         span = "$%04X" % w.lo + ("-$%04X" % w.hi if w.hi != w.lo else "")
         cond = " if %s" % w.cond.text if w.cond else ""
@@ -229,7 +247,8 @@ def _finish(d, args):
 def _until(d, args):
     if len(args) != 1:
         raise CommandError("until ADDR")
-    d.where(d.s.run_to(_addr(args[0]), d.limit))
+    addr, mapping = d.target(args[0])
+    d.where(d.s.run_to(addr, d.limit, mapping=mapping))
 
 
 def _back(d, args):
@@ -256,31 +275,92 @@ def _mem(d, args):
         raise CommandError("mem ADDR [N] [%s]" % "|".join(VIEWS))
     view = args[-1].lower() if args[-1].lower() in VIEWS else "cpu"
     rest = [a for a in args[1:] if a.lower() not in VIEWS]
-    at, n = _addr(args[0]), _count(rest[0]) if rest else 16
-    got, labels = d.s.mem(at, n, view), d.s.labels() or {}
+    at, n = d.addr(args[0]), _count(rest[0]) if rest else 16
+    got, labels = d.s.mem(at, n, view), d.notes if view == "cpu" else d.s.labels() or {}
     head = view if d.s.cpu is None else "%d:%s" % (d.s.cpu, view)
     for k in range(0, n, 16):
         a = (at + k) & 0xFFFF
-        name = "  %s" % labels[a] if a in labels else ""
+        label = labels.get(a)
+        name = "  %s" % label if label else ""
         d.say("%s %04X  %s%s" % (head, a, " ".join(map(_hex, got[k : k + 16])), name))
 
 
 def _dis(d, args):
-    at = _addr(args[0]) if args else d.s.pc
+    at = d.addr(args[0]) if args else d.s.pc
     n = _count(args[1]) if len(args) > 1 else 8
-    img, labels = d.s.image(), d.s.labels()
-    for _ in range(n):
-        size, text = dejennings.insn_text(img, at, labels, upper=True)
-        raw = " ".join("%02X" % img[(at + k) & 0xFFFF] for k in range(size))
-        mark = ">" if at == d.s.pc else " "
-        d.say("%s %04X  %-8s  %s" % (mark, at, raw, text))
-        at = (at + size) & 0xFFFF
+    for line in live.listing(d.notes, at, n):
+        d.say(line)
+
+
+def _live(d, args):
+    if len(args) > 1:
+        raise CommandError("live [N|off]")
+    if args == ["off"]:
+        d.window = 0
+        return
+    d.window = _count(args[0]) if args else 8
+    d.where()
+
+
+def _label(d, args):
+    if len(args) not in (1, 2):
+        raise CommandError("label ADDR [NAME]")
+    d.notes.label(d.addr(args[0]), args[1] if len(args) == 2 else "")
+
+
+def _comment(d, args):
+    if not args:
+        raise CommandError("comment ADDR [TEXT]")
+    d.notes.comment(d.addr(args[0]), " ".join(args[1:]))
+
+
+def _region(d, args):
+    if not args:
+        for span in sorted(d.notes.extents(), key=lambda e: e.start):
+            d.say("$%04X-$%04X %s %s" % (span.start, span.end - 1, span.kind, span.name or ""))
+        return
+    lo, _, hi = args[0].partition("-")
+    if len(args) not in (2, 3) or not hi or args[1] not in live.KINDS:
+        raise CommandError("region LO-HI %s [NAME]" % "|".join(live.KINDS))
+    d.notes.region(d.addr(lo), d.addr(hi), *args[1:])
+
+
+def _unregion(d, args):
+    if len(args) != 1:
+        raise CommandError("unregion ADDR")
+    d.notes.unregion(d.addr(args[0]))
+
+
+def _symbols(d, args):
+    if args:
+        d.notes.read(" ".join(args))
+        return
+    for name, at in sorted(d.notes.visible()):
+        d.say("%s = $%04X" % (name, at))
+
+
+def _export(d, args):
+    if len(args) not in (1, 2) or len(args) == 2 and args[1] not in ("vice", "acme", "extents"):
+        raise CommandError("export FILE [vice|acme|extents]")
+    d.notes.export(args[0], args[1] if len(args) == 2 else "vice")
+
+
+def _save(d, args):
+    if not args:
+        raise CommandError("save FILE")
+    d.notes.save(" ".join(args))
+
+
+def _load(d, args):
+    if not args:
+        raise CommandError("load FILE")
+    d.notes.load(" ".join(args))
 
 
 def _who(d, args):
     if len(args) != 1:
         raise CommandError("who ADDR")
-    got = d.s.who(_addr(args[0]))
+    got = d.s.who(d.addr(args[0]))
     if d.s.cpu is not None:
         _drive_who(d, got)
         return
@@ -346,7 +426,7 @@ def _profile(d, args):
 def _print(d, args):
     if not args:
         raise CommandError("print EXPR")
-    v = d.s.evaluate(" ".join(args))
+    v = d.s.evaluate(d.notes.expand(" ".join(args)))
     d.say("%d $%X" % (v, v & 0xFFFFFFFF))
 
 
@@ -430,6 +510,15 @@ COMMANDS = {
     "regs": _regs,
     "mem": _mem,
     "dis": _dis,
+    "live": _live,
+    "label": _label,
+    "comment": _comment,
+    "region": _region,
+    "unregion": _unregion,
+    "symbols": _symbols,
+    "export": _export,
+    "save": _save,
+    "load": _load,
     "who": _who,
     "profile": _profile,
     "print": _print,
@@ -473,6 +562,15 @@ HELP = {
     "regs": "registers, $00/$01, cycle and beam",
     "mem ADDR [N] [VIEW]": "N bytes in VIEW: cpu (default), ram, rom or io",
     "dis [ADDR] [N]": "disassemble N instructions (default at pc)",
+    "live [N|off]": "at each stop show N recent instructions and N from pc (default 8)",
+    "label ADDR [NAME]": "name ADDR in this mapping, or remove its labels",
+    "comment ADDR [TEXT]": "annotate ADDR in this mapping, or clear its comment",
+    "region [LO-HI TYPE [NAME]]": "list visible regions or mark %s" % "|".join(live.KINDS),
+    "unregion ADDR": "remove the region containing ADDR, keeping its label",
+    "symbols [FILE]": "list visible labels or import ACME, VICE or ld65 -Ln labels",
+    "export FILE [vice|acme|extents]": "write visible labels or typed extents (default vice)",
+    "save FILE": "write labels, regions and comments to JSON",
+    "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",
     "profile [N|Nf]": "run N cycles or frames: cycles per routine and raster line",
     "print EXPR": (
@@ -544,6 +642,27 @@ def parser(prog):
     ap.add_argument(
         "--do", action="append", default=[], metavar="CMDS", help="commands, ';'-separated"
     )
+    ap.add_argument(
+        "--symbols",
+        "--labels",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="import ACME, VICE or ld65 -Ln labels (repeatable)",
+    )
+    ap.add_argument(
+        "--annotations",
+        metavar="FILE",
+        help="load labels, regions and comments saved by the debugger",
+    )
+    ap.add_argument(
+        "--live",
+        nargs="?",
+        const=8,
+        type=int,
+        metavar="N",
+        help="show the last N and next N instructions at each stop (default 8)",
+    )
     ap.add_argument("--script", metavar="FILE", help="a file of commands")
     inputs.options(ap)
     drives.options(ap)
@@ -576,7 +695,13 @@ def main(argv=None, prog="jennings-handler debug"):
         if args.frames < 1:
             raise CommandError("--frames must be at least 1")
         d = Debugger(open_session(args), args.frames)
-    except (dejennings.LoadError, SessionError, CommandError) as e:
+        if args.live is not None:
+            d.window = _count(str(args.live))
+        if args.annotations:
+            d.notes.load(args.annotations)
+        for path in args.symbols:
+            d.notes.read(path)
+    except (dejennings.LoadError, SessionError, CommandError, OSError, UnicodeError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
         return 1
     script = []

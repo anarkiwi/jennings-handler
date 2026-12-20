@@ -61,26 +61,29 @@ class DriveStops:
 
     def _record(self, before):
         """Arm each CPU's instruction history on the live machine, keeping the starts of
-        ``before`` (``{unit: [(cycle, pc)]}``) that ran before where the CPU stands now."""
+        ``before`` (native instruction records by CPU) that ran before where the CPU stands now."""
         m = self.m
-        self._hist[None] = [r for r in before.get(None, ()) if r[0] < m.cycle - 1]
+        self._hist[None] = [r for r in before.get(None, ()) if r.cycle < m.cycle - 1]
         m.history_arm(HISTORY)
         for unit in self.units:
             now = m.drive_cpu(unit)[6]
-            self._hist[unit] = [r for r in before.get(unit, ()) if r[0] < now]
+            self._hist[unit] = [r for r in before.get(unit, ()) if r.cycle < now]
             m.drive_history_arm(unit, HISTORY)
         self._hm = m
 
     def _history(self, unit):
         """``[(cycle, pc)]`` of the instruction starts CPU ``unit`` ran before where it
         stands, oldest first, as far back as the live history and the replays before it go."""
+        return [(r.cycle, r.pc) for r in self.recent(unit)]
+
+    def recent(self, unit):
+        """Native instruction records including fetch bytes, oldest first, after rewind."""
         m = self.m
         if self._hm is not m or not (
             m.history_armed if unit is None else m.drive_history_armed(unit)
         ):
             return []
-        history = m.history() if unit is None else m.drive_history(unit)
-        rows = [(r.cycle, r.pc) for r in history]
+        rows = m.history() if unit is None else m.drive_history(unit)
         if len(rows) >= HISTORY:
             return rows
         return (self._hist.get(unit, []) + rows)[-HISTORY:]
