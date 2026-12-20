@@ -1,0 +1,89 @@
+"""Play certification, bounded synthesis and whole-state recurrence."""
+
+from dataclasses import dataclass
+from awhbitahl import facts, native, provenance, synth, trace, synthdomain
+from cloudchaymber import frontier
+from darc_cyty import cells, extents
+from vagrant_moses.regnames import lookup
+from . import run
+
+
+@dataclass
+class Analysis:  # pylint: disable=too-many-instance-attributes
+    observed: trace.Facts
+    states: list
+    got: facts.Facts
+    lay: extents.Layout
+    synthetic: synth.Synthesized
+    sides: dict
+    counts: list
+    play: int
+
+    @property
+    def joined(self):
+        both = synth.join(self.got, self.synthetic)
+        return self.observed.union(
+            trace.Facts(
+                starts=both.executed,
+                edges=both.edges,
+                fetches=both.fetches or {},
+                accesses=both.accesses,
+            )
+        )
+
+    @property
+    def notes(self):
+        out = {}
+        for (pc, target), outcome in sorted(self.sides.items()):
+            out.setdefault(pc, []).append(f"side ${target:04X} {outcome}")
+        return out
+
+
+def starts(img, want):
+    entries = {why: pc for pc, why in img.entries.items()}
+    if run.program(img) or "play" not in entries:
+        raise run.RunError("need a .sid with a play address")
+    states = provenance.starts(
+        img.mem.tobytes(), entries["init"], run.VOLATILE, accs=[s - 1 for s in run.songs(img, want)]
+    )
+    return states, entries["play"]
+
+
+def analyze(img, observed, want=(), calls=None):
+    states, play = starts(img, want)
+    counts = [(s, (calls or {}).get(s)) for s in run.songs(img, want)]
+    images = [bytes(s.memory) for s in states]
+    got = facts.certify(images, play, run.VOLATILE, values=True, calls=[n for _, n in counts])
+    lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
+    bounds = cells.synth_bounds(lay)
+    syn = synth.synth(states, play, run.VOLATILE, got, quiet=True, **bounds)
+    targets = synthdomain.dispatched(bounds["dispatch"])[0]
+    missing = frontier.frontier(
+        images[0],
+        set(observed.starts) & got.executed,
+        set(map(tuple, observed.edges)),
+        observed.fetches,
+        targets,
+    )
+    sides = {f[:2]: "taken" for f in missing if f[:2] in got.edges}
+    sides.update({s[:2]: ("open" if s.outcome == "unread" else s.outcome) for s in syn.sides})
+    return Analysis(observed, states, got, lay, syn, sides, counts, play)
+
+
+def repeat(states, play, limit):
+    if limit < 1:
+        raise run.RunError("need a positive call limit")
+    repeats = {}
+    for state in states:
+        status, n, *_ = native.mpu_of(state.memory).orbit(
+            play,
+            0,
+            provenance.MAX_CYCLES,
+            limit,
+            keep=(range(run.VOLATILE[0][0]), range(run.VOLATILE[0][1], 65536)),
+            volatile=tuple(range(*r) for r in run.VOLATILE),
+        )
+        if status not in ("open", "closed"):
+            raise run.RunError(f"orbit ended with {status}")
+        repeats[state.label + 1] = n if status == "closed" else None
+    return repeats

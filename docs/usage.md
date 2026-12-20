@@ -118,9 +118,12 @@ jennings-handler dis cracked.prg --run --frames 100 --stages
 `--songlengths FILE` (with `--run` on a `.sid`, and the `[sid]` extra) gives each wanted song
 the play-call count of its documented length in the HVSC `Songlengths.md5` at FILE
 (pysidtracker `songlength.song_calls`: the seconds listed under the file's MD5 times the play
-rate of its playroutine cadence, rounded up), so its extents are certified for those calls.
-A song the file does not list is certified forever, as is every song without the option.
+rate of its playroutine cadence, rounded up), so observation and certification cover the same calls.
+Unlisted songs use `--frames` for observation and unlimited certification.
 `run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
+
+See [analysis](analysis.md) for `why`, `--synth`, `--save`, `diff` and `sidtrace`, and
+[ask and reduce](ask-reduce.md) for predicates and reduction.
 
 ### Inputs to the run
 

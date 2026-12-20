@@ -15,7 +15,12 @@ jennings-handler info tune.sid                    # header, entries, code/data, 
 jennings-handler dis game.prg --source --check    # ACME source, round trip proven
 jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
 jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
-jennings-handler dis tune.sid --run --songlengths Songlengths.md5   # extents for HVSC lengths
+jennings-handler dis tune.sid --run --songlengths Songlengths.md5   # observe and certify HVSC lengths
+jennings-handler why tune.sid side:1016-1018 --frames 1
+jennings-handler ask tune.sid fact:load:100D:1027
+jennings-handler dis tune.sid --run --synth --save run-a
+jennings-handler diff run-a run-b
+jennings-handler sidtrace tune.sid edit.sid --frames 100
 jennings-handler dis packed.prg --run --frames 100                  # the run's end state, decoded
 jennings-handler dis packed.prg --run --frames 100 --stages         # one listing per stage
 jennings-handler where packed.prg A9 03 --at stage=1 --at end       # a value's addresses per cut
@@ -38,6 +43,8 @@ print(dj.text(dj.descend(img)))
 
 ## Documentation
 
+- [Proof queries, run snapshots and SID traces](docs/analysis.md)
+- [Scriptable predicates and SID reduction](docs/ask-reduce.md)
 - [docs/usage.md](docs/usage.md): inputs, commands, options, `--run`, `where` and `who-writes`,
   coverage listings and `debug`.
 - [docs/design.md](docs/design.md): what each library gives, and the library hooks the app is

@@ -12,12 +12,13 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+from types import SimpleNamespace
 
 import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import debug, drives, inputs, query, run
+from . import ask, reduce, debug, proof, sidtrace, snapshot, drives, inputs, query, run
 from .load import load
 
 __all__ = ["Front", "main"]
@@ -70,10 +71,12 @@ class Front(FrontEnd):
         group.add_argument(
             "--songlengths",
             metavar="FILE",
-            help="with --run on a .sid: certify each song's extents for its documented length "
+            help="with --run on a .sid: run and certify each song for its documented length "
             "in this HVSC Songlengths.md5 (needs the sid extra); an unlisted song, and every "
             "song without this option, is certified forever",
         )
+        group.add_argument("--save", metavar="DIR", help="save a run snapshot")
+        group.add_argument("--synth", action="store_true", help="include synthetic play facts")
         inputs.options(group)
         drives.options(group)
 
@@ -83,6 +86,8 @@ class Front(FrontEnd):
     def facts(self, args, img):
         if not args.run:
             needs = (
+                ("save", "--save"),
+                ("synth", "--synth"),
                 ("songlengths", "--songlengths"),
                 ("staged", "--stages"),
                 ("inputs", "--keys, --joy or --restore"),
@@ -98,12 +103,15 @@ class Front(FrontEnd):
         progress = sys.stderr.isatty()
         args.run_drives = drives.chosen(img, args.drives, args.no_drive)
         _resumed(img)
+        _prepare(args, img)
         if args.staged:
             if args.facts:
                 raise run.RunError("the run gives the facts: drop --facts")
             args.run_stages, state = _staged(img, args, progress)
             args.run_facts = run.joined(args.run_stages)
             _spaces(args, state)
+            if args.save:
+                args.analysis.observed = args.run_facts
             return None, []
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
@@ -115,13 +123,25 @@ class Front(FrontEnd):
             run.settle(img, state)
             _spaces(args, state)
         else:
-            facts, ends = run.observe(
-                img, args.frames, args.song, progress, args.inputs, args.run_drives, end=True
+            frames = (
+                {s: n if n is not None else args.frames for s, n in calls.items()}
+                if calls
+                else args.frames
             )
+            facts, ends = run.observe(
+                img, frames, args.song, progress, args.inputs, args.run_drives, end=True
+            )
+            if calls:
+                print(
+                    ", ".join(f"song {s} ran {n} frames" for s, n in frames.items()),
+                    file=sys.stderr,
+                )
             observed = run.oracle(facts)
             args.run_facts = facts
             _spaces(args, ends)
         run.name_entries(img, facts)
+        if args.synth or args.save:
+            return _analysis(args, img, facts, observed, calls)
         return observed, run.extents(img, args.song, calls)
 
     def stages(self, args, img):
@@ -140,7 +160,35 @@ class Front(FrontEnd):
 
     def notes(self, args, img):
         facts = getattr(args, "run_facts", None)
-        return {} if facts is None else run.beams(facts)
+        notes = {} if facts is None else run.beams(facts)
+        if getattr(args, "synth", False):
+            for pc, lines in args.analysis.notes.items():
+                notes.setdefault(pc, []).extend(lines)
+        return notes
+
+
+def _prepare(args, img):
+    if args.synth and run.program(img):
+        raise run.RunError("--synth needs a .sid")
+    if args.save and run.program(img):
+        writers = run.who_writes(
+            img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=args.run_drives
+        )
+        args.analysis = SimpleNamespace(writers=writers, frames=args.frames)
+
+
+def _analysis(args, img, facts, observed, calls):
+    if run.program(img):
+        args.analysis.observed = facts
+        return observed, []
+    try:
+        args.analysis = proof.analyze(img, facts, args.song, calls)
+    except (RuntimeError, ValueError) as exc:
+        raise run.RunError(str(exc)) from exc
+    print("extents: play certified " + run.scope(args.analysis.counts), file=sys.stderr)
+    if args.synth:
+        observed = run.oracle(args.analysis.joined)
+    return observed, [dejennings.Extent(**e) for e in args.analysis.lay.extents()]
 
 
 def _resumed(img):
@@ -168,7 +216,13 @@ def _spaces(args, ends):
     args.run_spaces = run.drive_spaces(args.run_facts, ends, args.run_drives)
 
 
-DEBUG = "debug", "a debugger session: step, break, watch, reverse, who wrote, profile"
+COMMANDS = {
+    "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "diff": (snapshot, "compare two saved runs"),
+    "sidtrace": (sidtrace, "trace or compare SID writes per frame"),
+    "ask": (ask, "answer a question by exit status"),
+    "reduce": (reduce, "minimize a SID under a test command"),
+}
 
 
 def _help():
@@ -179,7 +233,9 @@ def _help():
             dejennings_main(["--help"], prog=PROG, front=Front())
         except SystemExit:
             pass
-    more = [DEBUG] + [(name, h) for name, (h, _, _) in query.COMMANDS.items()]
+    more = [(name, h) for name, (_, h) in COMMANDS.items()] + [
+        (name, h) for name, (h, _, _) in query.COMMANDS.items()
+    ]
     text = buf.getvalue().replace("trace}", "trace,%s}" % ",".join(n for n, _ in more))
     head, sep, tail = text.partition("\noptions:")
     rows = "".join("\n    %-19s %s" % m for m in more)
@@ -191,11 +247,13 @@ def main(argv=None):
     ``debug`` (:func:`jennings_handler.debug.main`) or a query
     (:func:`jennings_handler.query.main`)."""
     argv = sys.argv[1:] if argv is None else list(argv)
-    if argv[:1] == [DEBUG[0]]:
-        return debug.main(argv[1:], prog="%s %s" % (PROG, DEBUG[0]))
+    if argv and argv[0] in COMMANDS:
+        return COMMANDS[argv[0]][0].main(argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] and argv[0] in query.COMMANDS:
         return query.main(argv[0], argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] in (["-h"], ["--help"]):
         print(_help(), end="")
         return 0
+    if any(a.split("=")[0] == "--save" for a in argv):
+        return snapshot.save_command(argv, PROG, Front())
     return dejennings_main(argv, prog=PROG, front=Front())

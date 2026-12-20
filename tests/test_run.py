@@ -416,3 +416,15 @@ def test_the_observing_pass_gives_its_end_state():
     img = jh.sid_image(sid(songs=2))
     facts, ends = run.observe(img, 9, end=True)
     assert sorted(ends) == [1, 2] and PLAY_STARTS <= set(facts.starts)
+
+
+@needs_roms
+def test_documented_oracle_by_song():
+    img = jh.load_bytes(sid(songs=2))
+    counts = {1: 6, 2: 9}
+    short = run.observe(img, counts, [1])
+    assert 0x1018 not in run.oracle(short).executed
+    both, ends = run.observe(img, counts, end=True)
+    assert 0x1018 in run.oracle(both).executed
+    assert ends[1].cycle < ends[2].cycle
+    assert both == short.union(run.observe(img, 9, [2]))

@@ -24,7 +24,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D10 | Identification of packers, crunchers and players | app, pysidtracker | open (see P15) |
 | D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | done for drive code (dejennings 0.2.0 `--space`, a run's drives listed, see P9); REU and cartridge banks open |
 | D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | done for ROM code (see P3); the rest open |
-| D14 | `dis --run --songlengths` runs each song for its documented length ([#33](https://github.com/anarkiwi/jennings-handler/issues/33)) | awhbitahl (`freerun.play` frames per song, [awhbitahl#53](https://github.com/anarkiwi/awhbitahl/issues/53)), app | open |
+| D14 | `dis --run --songlengths` runs each song for its documented length ([#33](https://github.com/anarkiwi/jennings-handler/issues/33)) | awhbitahl (`freerun.play` frames per song, [awhbitahl#53](https://github.com/anarkiwi/awhbitahl/issues/53)), app | [done](analysis.md) |
 
 ## Debugger
 
@@ -38,14 +38,14 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | G6 | VICE binary-monitor server on the machine | vagrant-moses or app | open |
 | G7 | DAP adapter for VS Code | app | open, after G1 |
 | G8 | Symbols in: KickAss `.dbg`, VICE labels, ld65 debug info | dejennings | open |
-| G9 | Proof-backed queries: is this side reachable and why, what can this cell hold here, does this routine repeat; synth facts in `--run` ([#34](https://github.com/anarkiwi/jennings-handler/issues/34)) | app over awhbitahl `synth` (`synth.explain`, [awhbitahl#54](https://github.com/anarkiwi/awhbitahl/issues/54)) and darc-cyty `synth_bounds` | open |
+| G9 | Proof-backed queries: is this side reachable and why, what can this cell hold here, does this routine repeat; synth facts in `--run` ([#34](https://github.com/anarkiwi/jennings-handler/issues/34)) | app over awhbitahl `synth` (`synth.explain`, [awhbitahl#54](https://github.com/anarkiwi/awhbitahl/issues/54)) and darc-cyty `synth_bounds` | [done](analysis.md) |
 | G10 | Profiler: cycles per routine and per raster line | vagrant-moses decode hook, `beam`; app (call-stack attribution) | done; a native profile is a vagrant-moses hook ([hooks](design.md#library-hooks-wanted)) |
 | G11 | Drive-CPU debugging: a current CPU, drive breakpoints and watchpoints, step into/over/out, run to, reverse steps, who wrote, registers and memory in the drive's space | vagrant-moses 0.43.0 drive stops (`drive_breakpoint`, `drive_watchpoint`, `Stop.unit`), `drive_cpu`, `drive_read`; dejennings `space`; app (`cpu`, the drive step's successors) | done (`debug` `cpu UNIT`); a native drive step and drive trace are vagrant-moses hooks ([hooks](design.md#library-hooks-wanted)) |
-| G12 | `why IMAGE QUERY`: what an address, an object's end or an instruction is, with each fact's origin ([#35](https://github.com/anarkiwi/jennings-handler/issues/35)) | app over darc-cyty (`because`, `Layout.dispatch`) and awhbitahl `factsources` | open |
-| G13 | `--save DIR` snapshot of a run's facts and layout; `diff` of two snapshots ([#36](https://github.com/anarkiwi/jennings-handler/issues/36)) | app over awhbitahl `factsdiff` and darc-cyty | open |
-| G14 | `ask IMAGE QUESTION`: yes/no answers by exit status, under another install (`--unlike`, `--stack`) or over a set (`--set`) ([#37](https://github.com/anarkiwi/jennings-handler/issues/37)) | app | open |
-| G15 | `reduce`: a delta-debugging `.sid` reducer under a test command, with manifest and replay ([#38](https://github.com/anarkiwi/jennings-handler/issues/38)) | app over awhbitahl | open |
-| G16 | `sidtrace`: per-frame SID writes of a `.sid` or PRG, and the first divergence of two ([#39](https://github.com/anarkiwi/jennings-handler/issues/39)) | vagrant-moses (the writing pc, [vagrant-moses#108](https://github.com/anarkiwi/vagrant-moses/issues/108)), app | open |
+| G12 | `why IMAGE QUERY`: what an address, an object's end or an instruction is, with each fact's origin ([#35](https://github.com/anarkiwi/jennings-handler/issues/35)) | app over darc-cyty (`because`, `Layout.dispatch`) and awhbitahl `factsources` | [done](analysis.md) |
+| G13 | `--save DIR` snapshot of a run's facts and layout; `diff` of two snapshots ([#36](https://github.com/anarkiwi/jennings-handler/issues/36)) | app over awhbitahl `factsdiff` and darc-cyty | [done](analysis.md) |
+| G14 | `ask IMAGE QUESTION`: yes/no answers by exit status, under another install (`--unlike`, `--stack`) or over a set (`--set`) ([#37](https://github.com/anarkiwi/jennings-handler/issues/37)) | app | [done](ask-reduce.md) |
+| G15 | `reduce`: a delta-debugging `.sid` reducer under a test command, with manifest and replay ([#38](https://github.com/anarkiwi/jennings-handler/issues/38)) | app over awhbitahl | [done](ask-reduce.md) |
+| G16 | `sidtrace`: per-frame SID writes of a `.sid` or PRG, and the first divergence of two ([#39](https://github.com/anarkiwi/jennings-handler/issues/39)) | vagrant-moses (the writing pc, [vagrant-moses#108](https://github.com/anarkiwi/vagrant-moses/issues/108)), app | [done](analysis.md) |
 
 ## Protection and obfuscation
 
