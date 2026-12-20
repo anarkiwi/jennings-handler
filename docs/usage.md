@@ -947,7 +947,7 @@ counts decimal. `cpu main` and `cpu 8` through `cpu 11` select the space for
 `until` installs a temporary checkpoint and fails on another stop or timeout
 (default five seconds, set with `--timeout`). `step [N]` and `next [N]` are
 main-CPU commands. Use `keys 'RUN\r'` to feed text. `tap SHIFT A` and
-`screen [hex]` need asid-vice extensions. `display FILE.png` needs framebuffer
+`screen [hex]` use monitor extensions. The native server also supports screen snapshots. `display FILE.png` needs framebuffer
 and palette support. Snapshot paths in `save FILE.vsf` and `load FILE.vsf` are
 on the server. History and PNG paths are local.
 
@@ -964,8 +964,34 @@ Use `debug IMAGE --reu FILE` or `serve IMAGE --reu FILE` to attach a raw
 `reu dis BANK LO HI` inspect an inclusive hexadecimal range within one
 64 KiB bank. Disassembly uses the offsets within that bank as CPU addresses.
 
-`tape list IMAGE` shows KERNAL files and unreadable sections in tape order.
+`tape list IMAGE` shows KERNAL, Turbo Tape 250, Bleepload and Bleepload Special files and unreadable sections in tape order.
 `tape analyse IMAGE` includes the ten most common full-wave lengths in cycles.
 `tape extract IMAGE --out NEWDIR` writes complete programs with load addresses
 using numeric filenames corresponding to the listing. Unknown pulses remain
 unclassified.
+
+### Replaying inputs and inspecting live state
+
+Use `--chord 100:3:SHIFT+A` to press both keys at frame 100 and release
+them at frame 103. The same key aliases work in the remote `tap` command.
+A local `wait ram($0400)==1` checks instruction boundaries, and
+`wait screen READY.` samples text at the current stop and once per frame.
+The session's `--frames` budget bounds both commands. Use `screen`,
+`screen hex` or `screen info` for text, screen codes or VIC memory bases.
+
+The local `bus FILE FRAMES` command runs a fork and saves a revice RBT1
+stream of bus writes. `history-diff --bus A B` compares addresses, bytes and
+writing PCs in order, skipping reads and dummy accesses in external traces.
+Use `--clock` to include absolute cycles. Align both traces at the same
+starting point. The first differing write is numbered from zero.
+
+With expansion RAM, `reu dma FRAMES` runs a fork and shows each DMA cycle,
+operation, bus direction, both addresses and the byte transferred. `reu`
+recognizes NUVIE images and reports their frame count and music flag.
+
+### SID replay
+
+Use `sidtrace tune.sid --song 1 --frames 100 --replay-state` with the
+`sid` extra to replay a single chip's captured writes from power-on.
+The JSON describes oscillator and envelope states and filter registers
+one cycle after the final write. The replay includes initialization.

@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sid = ["pysidtracker[survey]>=0.75.0", "zstandard"]
+sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.75.0", "zstandard"]
 dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
 
 [project.scripts]

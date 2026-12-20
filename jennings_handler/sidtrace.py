@@ -6,8 +6,10 @@ import sys
 from itertools import zip_longest
 
 import dejennings
+import numpy as np
+from vagrant_moses import sidorder, memmap
 
-from . import drives, inputs, run
+from . import drives, inputs, run, sidlog
 from .debug import _addr as addr
 from .load import load_run
 
@@ -90,6 +92,35 @@ def _reglog(args, song, groups):
     return 1
 
 
+def replay_state(image, groups):
+    """Replay a register log through the cycle following its final write."""
+    try:
+        from pylibresidfp import SID  # pylint: disable=import-outside-toplevel
+    except ImportError as exc:
+        raise ValueError("--replay-state needs jennings-handler[sid]") from exc
+    devices = sidlog.devices(image)
+    if len(devices) != 1:
+        raise ValueError("--replay-state requires one SID")
+    ((base, model),) = devices
+    writes = np.asarray([row for group in groups for row in group], dtype=np.int64).reshape(-1, 3)
+    writes[:, 1] -= int(base[1:], 16) - memmap.SID_BASE
+    writes = writes[(writes[:, 1] >= 0) & (writes[:, 1] < sidorder.REGS)]
+    registers = sidorder.registers(writes)
+    name = "8580" if model == 2 else "6581"
+    chip = SID(model=name, clock_hz=memmap.video(image.header.get("clock") == "NTSC").clock_hz)
+    if len(writes):
+        chip.run(writes, int(writes[-1, 0]) + 1)
+    return {
+        "chip": name,
+        "cycle": chip.cycle,
+        "voices": {k: v.tolist() for k, v in chip.voices().items()},
+        "cutoff": int((registers[21] & 7) | (registers[22] << 3)),
+        "resonance": int(registers[23] >> 4),
+        "routing": int(registers[23] & 15),
+        "mode_volume": int(registers[24]),
+    }
+
+
 def _trace(args):
     images = [load_run(path) for path in args.images]
     for img in images:
@@ -102,7 +133,7 @@ def _trace(args):
     )
     status, result = 0, {}
     songs = run.songs(reference, args.song)
-    absolute = bool(args.export_reglog or args.compare_reglog)
+    absolute = bool(args.export_reglog or args.compare_reglog or args.replay_state)
     if absolute and (len(images) != 1 or len(songs) != 1 or args.detail or args.json):
         raise ValueError("register logs need one image and song without --detail or --json")
     for song in songs:
@@ -122,6 +153,9 @@ def _trace(args):
             )
             for img in images
         ]
+        if args.replay_state:
+            print(json.dumps(replay_state(reference, traces[0])))
+            return 0
         if absolute:
             return _reglog(args, song, traces[0])
         if len(traces) == 2:
@@ -148,6 +182,11 @@ def main(argv, prog):
         "--export-reglog", metavar="FILE", help="write absolute clock, register, value"
     )
     logs.add_argument("--compare-reglog", metavar="FILE", help="compare absolute timed SID writes")
+    logs.add_argument(
+        "--replay-state",
+        action="store_true",
+        help="JSON voice and filter state after replaying the writes on one fresh SID",
+    )
     parser.add_argument("--detail", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--frame-pc", type=addr)
@@ -160,7 +199,7 @@ def main(argv, prog):
     try:
         if len(args.images) > 2 or args.times < 1:
             raise ValueError("expected one or two images and positive --times")
-        if args.capture and (args.export_reglog or args.compare_reglog):
+        if args.capture and (args.export_reglog or args.compare_reglog or args.replay_state):
             raise ValueError("--capture cannot be combined with register logs")
         return _capture(args) if args.capture else _trace(args)
     except (OSError, dejennings.LoadError, ValueError) as exc:
