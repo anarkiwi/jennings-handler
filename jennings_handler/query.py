@@ -13,6 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
+from . import survey
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links, media
 from . import workers as pool
 from .debug import CommandError, image_options
@@ -317,6 +318,7 @@ COMMANDS = {
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
     "tracks": tracks.COMMAND,
+    "survey": survey.COMMAND,
 }
 
 

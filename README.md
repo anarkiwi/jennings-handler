@@ -39,6 +39,8 @@ jennings-handler disk list game.d64 --json
 jennings-handler disk create demo.d81 intro.prg game.prg
 jennings-handler tracks game.scp                     # track map: killer, weak, non-standard tracks
 jennings-handler tracks game.d81                     # a 1581 disk's map per cylinder and head
+jennings-handler tracks game.d81 --compare copy.d81 --json
+jennings-handler survey disks/ --out survey --workers auto
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis
 jennings-handler debug game.prg --do "break 0810; run; regs; back; who d020; profile"
