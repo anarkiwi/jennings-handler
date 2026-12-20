@@ -144,15 +144,19 @@ certificate. The listing reports certification failures on stderr.
 
 darc-cyty builds the layout from the certified accesses. The flat route
 can also recover table strides and split words from per-operand facts.
-Banked certificates retain bank-specific fetches and accesses in saved
-facts. `why` reports the mapping and origin of each access. Per-operand
-and cell values for `cell:` remain unavailable on this route.
+Banked certificates retain instruction bytes, operand values and indexed
+bases by mapping, site, direction and slot. `why cell:A000` groups bus
+values by backing store and origin, including verified synthetic reads.
+`why cell:A000@1010` replays the certified song calls to sample the visible
+byte just before $1010. Device reads are unavailable. `why end:2000` gives
+the observed exclusive end of each mapped indexed run containing $2000.
+Only contiguous indexed RAM data can supply flat listing rows.
 
 For banked play, `--synth` and `@synthetic` use branch conditions to select
-changes to RAM read by play. Init stores, play stores, code, the stack and
+single or joint changes to RAM read by play. Init stores, play stores, code, the stack and
 CPU port cannot supply edits. Every witness must take the requested side
 in a mapped call and agree with independent C64 replay on instruction
-bytes, mappings, edges and operand addresses. A side without a witness
+bytes, mappings, edges, operand slots, addresses, values and indexed bases. A side without a witness
 remains open. To compare the full play prefix as well, run
 `python tools/check_banked.py --songlengths FILE TUNE.sid` or supply
 `--calls N` for a fixed prefix.

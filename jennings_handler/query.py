@@ -313,7 +313,7 @@ def why(
             calls = dict.fromkeys(run.songs(img, want), calls)
         observed = run.observe(img, frames, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
-    return links.explain(analysis, query)
+    return links.explain(analysis, query, img)
 
 
 def _row_lines(rows, a, prefix=""):
