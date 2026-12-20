@@ -266,15 +266,22 @@ def why(
         limit = frames if calls is None else calls
         return links.recurrence(states, play, limit)
     if run.program(img):
-        if analysis:
-            frames = analysis.frames
-        observed = (
-            analysis.observed if analysis else run.observe(img, frames, want, False, inputs, drives)
-        )
         pc = query.startswith("pc:")
         a = addr(query.removeprefix("pc:"))
+        if analysis:
+            frames = analysis.frames
+            observed = analysis.observed
+            rows = getattr(analysis, "rows", ())
+        elif pc:
+            observed = run.observe(img, frames, want, False, inputs, drives)
+            rows = ()
+        else:
+            observed, rows = run.program_rows(img, frames, inputs, drives)
         chain = links.observed_links(observed, a, pc)
         if not pc:
+            chain.extend(_row_lines(rows, a))
+            for k, group in enumerate(getattr(analysis, "stage_rows", ())):
+                chain.extend(_row_lines(group, a, f"stage{k} "))
             got = (
                 analysis.writers
                 if analysis
@@ -289,6 +296,12 @@ def why(
         observed = run.observe(img, lengths, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
     return links.explain(analysis, query)
+
+
+def _row_lines(rows, a, prefix=""):
+    for row in rows:
+        if row.start <= a < row.end:
+            yield f"{prefix}observed data ${row.start:04X}-${row.end - 1:04X}"
 
 
 def _tty():

@@ -92,8 +92,15 @@ accesses (`Facts.io_beams`, also the first eight). `info --json` has every note 
 086E  0E 19 D0  ASL VIC_VICIRQ  ; read $D019 at line 48 cycle 39, ...; write $D019 at line 48 cycle 41, ...
 entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 and 11 more
 ```
- For a `.sid`
-with a play address, play is also certified from every song's start state (awhbitahl
+
+For programs without SID play, `--run` labels data rows in the C64 listing
+`observed data`. A row joins consecutive bytes touched by the same read or
+write site, including overlapping sweeps. Instruction bytes, copy destinations, stack and volatile
+ranges are excluded. The end listing uses the latest generation at each site.
+With `--stages` each stage has its own rows. These rows describe access coverage
+during this run. They give no guarantee about the full size of a table.
+
+For a `.sid` with a play address, play is also certified from every song's start state (awhbitahl
 `provenance.starts`), all songs in one `facts.certify(..., values=True, calls=[...], workers=N)` (awhbitahl
 0.8.0's planned pipeline; *Workers* below): a song certifies every call, or, where its play-call count
 `run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each

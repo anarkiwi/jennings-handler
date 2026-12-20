@@ -16,7 +16,10 @@ jennings-handler dis tune.sid --run --synth
 Addresses are hexadecimal. A byte query follows accesses and dispatch tables to their
 sources. Use `end:` for the proof of an object's exclusive upper bound or `pc:` for
 instruction execution, accesses and transfers. A program started from a SYS or entry
-address gives observed facts and last writers.
+address gives observed facts and last writers. For a byte in a C64
+`observed data` row, `why` also reports the row's inclusive address range.
+The accesses cover the whole run. The range is from the end listing or,
+for a snapshot saved with `--stages`, from each matching stage.
 
 For SID play, `--song N` selects a song and can be repeated. `--frames N` controls
 observation. `--songlengths FILE` sets documented lengths and `--calls N` bounds a proof

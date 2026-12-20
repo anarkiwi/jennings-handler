@@ -50,3 +50,22 @@ def test_a_snapshot_keeps_synths_side_records(write, capsys, tmp_path):
     assert status == 0, err
     assert "decided by the branch BEQ at $100F" in out
     assert run_main(capsys, "diff", directory, directory)[1] == "equal\n"
+
+
+def test_program_rows(write, capsys, tmp_path):
+    """An indexed read visits four bytes and leaves the fifth untouched."""
+    body = bytes.fromhex("a2 03 bd 18 08 ca 10 fa 4c 15 08 01 02 03 04 05")
+    path = write("indexed.prg", prg(0x801, BASIC[:12] + body))
+    for options in ((), ("--stages",)):
+        directory = str(tmp_path / ("staged" if options else "end"))
+        status, out, err = run_main(
+            capsys, "dis", path, "--run", "--frames", "1", "--save", directory, *options
+        )
+        assert status == 0, err
+        assert "observed data" in out, out
+        status, out, err = run_main(capsys, "why", directory, "0819")
+        assert status == 0, err
+        assert ("stage0 " if options else "") + "observed data $0818-$081B" in out
+    status, out, err = run_main(capsys, "why", path, "0819", "--frames", "1")
+    assert status == 0, err
+    assert "observed data $0818-$081B" in out
