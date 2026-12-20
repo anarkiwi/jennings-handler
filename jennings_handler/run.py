@@ -30,6 +30,7 @@ from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
 from jennings_handler import media, sidlog
+from jennings_handler import workers as pool
 from jennings_handler.listing import facts_oracle
 
 __all__ = [
@@ -557,12 +558,13 @@ def documented_calls(img, path, want=()):
     return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
 
 
-def extents(img, want=(), calls=None):
+def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
     awhbitahl cannot certify it. ``calls`` maps a song to its play-call count, certified in
     length mode; a song without one is certified forever, all in one ``facts.certify`` whose
-    states each keep their own scope. The scope held goes to stderr."""
+    states each keep their own scope, in up to ``workers`` threads. The scope held goes to
+    stderr."""
     init, play = _at(img, "init"), _at(img, "play")
     if img.kind not in ("psid", "rsid") or init is None or play is None:
         return []
@@ -573,7 +575,7 @@ def extents(img, want=(), calls=None):
         states = provenance.starts(mem, init, VOLATILE, accs=[s - 1 for s in wanted])
         images = [bytes(s.memory) for s in states]
         ns = [n for _, n in counts]
-        got = certified.certify(images, play, VOLATILE, values=True, calls=ns)
+        got = pool.certify(images, play, VOLATILE, ns, workers)
     except (certified.Unproven, RuntimeError) as e:
         print("no extents: play is not certified (%s): %s" % (scope(counts), e), file=sys.stderr)
         return []

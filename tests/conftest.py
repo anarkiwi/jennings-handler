@@ -30,6 +30,9 @@ PLAYER = bytes(
 )
 PLAYER_LOAD, TABLE, TABLE_END = 0x1000, 0x1020, 0x1028
 
+#: :data:`PLAYER` with init ``TAX, STX $FB, NOP, RTS``: song N starts play at table entry N - 1.
+VARIED = PLAYER[:6] + bytes([0xAA, 0x86, 0xFB, 0xEA, 0x60]) + PLAYER[11:]
+
 #: A player whose load address holds three ``JMP`` slots (init, play, stop), each to a
 #: two-byte routine from ``$1009``.
 SLOTS = bytes(

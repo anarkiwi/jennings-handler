@@ -20,7 +20,8 @@ address gives observed facts and last writers.
 
 For SID play, `--song N` selects a song and can be repeated. `--frames N` controls
 observation. `--songlengths FILE` sets documented lengths and `--calls N` bounds a proof
-or repeat search. A repeat compares the whole retained memory state. Omit `@PC` from
+or repeat search. `--workers N` certifies the songs in up to N threads
+([usage](usage.md#workers)). A repeat compares the whole retained memory state. Omit `@PC` from
 a cell query to get its values across play.
 
 A side is taken by a song, closed by a synthetic run, proven unreachable or open.

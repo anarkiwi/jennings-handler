@@ -17,6 +17,7 @@ jennings-handler dis game.prg --source --check    # ACME source, round trip prov
 jennings-handler dis release.zip --file "GAME*"   # a file inside a zip, D64/D71/D81, T64, P00, .gz
 jennings-handler dis tune.sid --run               # observed facts as the oracle, darc-cyty extents
 jennings-handler dis tune.sid --run --songlengths Songlengths.md5   # observe and certify HVSC lengths
+jennings-handler dis tune.sid --run --workers auto      # certify the songs in parallel threads
 jennings-handler why tune.sid side:1016-1018 --frames 1
 jennings-handler ask tune.sid fact:load:100D:1027
 jennings-handler dis tune.sid --run --synth --save run-a

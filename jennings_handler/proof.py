@@ -6,6 +6,7 @@ from cloudchaymber import frontier
 from darc_cyty import cells, extents
 from vagrant_moses.regnames import lookup
 from . import run
+from . import workers as pool
 
 
 @dataclass
@@ -54,11 +55,11 @@ def starts(img, want):
     return states, entries["play"]
 
 
-def analyze(img, observed, want=(), calls=None):
+def analyze(img, observed, want=(), calls=None, workers=pool.DEFAULT):
     states, play = starts(img, want)
     counts = [(s, (calls or {}).get(s)) for s in run.songs(img, want)]
     images = [bytes(s.memory) for s in states]
-    got = facts.certify(images, play, run.VOLATILE, values=True, calls=[n for _, n in counts])
+    got = pool.certify(images, play, run.VOLATILE, [n for _, n in counts], workers)
     lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
     bounds = cells.synth_bounds(lay)
     syn = synth.synth(states, play, run.VOLATILE, got, quiet=True, **bounds)
