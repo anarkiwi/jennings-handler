@@ -675,7 +675,8 @@ def documented(img, path, want=(), fallback=FRAMES):
 def observed_extents(oracle_, mem, facts, state=None):
     """Presentation rows for one generation of the C64 address space."""
     copied = tuple((dst, dst + n) for dst, _, n, _ in facts.copies)
-    return [dejennings.Extent(**row) for row in typed.rows(oracle_, mem, VOLATILE + copied, state)]
+    rows = typed.rows(oracle_, mem, VOLATILE, state, copied=copied)
+    return [dejennings.Extent(**row) for row in rows]
 
 
 def program_rows(img, frames, inputs, drives):

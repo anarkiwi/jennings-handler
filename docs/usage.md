@@ -121,8 +121,9 @@ entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 an
 
 For programs without SID play, `--run` labels data rows in the C64 listing
 `observed data`. A row joins consecutive bytes touched by the same read or
-write site, including overlapping sweeps. Instruction bytes, copy destinations, stack and volatile
-ranges are excluded. The end listing uses the latest generation at each site.
+write site, including overlapping sweeps. Instruction bytes, the stack and volatile
+ranges are excluded. Copy destinations get data rows only for observed video
+roles. The end listing uses the latest generation at each site.
 With `--stages` each stage has its own rows. These rows describe access coverage
 during this run. They give no guarantee about the full size of a table.
 
@@ -846,6 +847,20 @@ track and sector of each entry.
 name on disk is the uppercase input stem, up to 16 PETSCII bytes. P00 takes
 one PRG. An existing destination is never overwritten.
 
+## Inline data after JSR
+
+`dis` uses dejennings to follow a callee that pulls its return address and
+scans the bytes after the call. A terminator or length can determine which
+instruction runs next. The listing resumes at the adjusted RTS destination
+or follows a consumed frame's jump. Each call to the same routine can skip
+a different amount of data. Use `dis IMAGE --source --check` to verify the
+generated ACME against the original bytes.
+
+The analysis follows a single provable path over visible, immutable input.
+It retains ordinary fallthrough for an unknown branch, repeated state,
+nested call, unsupported stack operation or mutable input. Other entry
+points and observed instruction starts still take precedence.
+
 ## Reading observed data types
 
 `dis --run` and `why` label indexed pointer pairs by the instruction that uses
@@ -854,9 +869,15 @@ stores followed by an indirect access or jump, or two pushes followed by RTS.
 The observed control targets must match the table. Adjacent low and high bytes
 form words. Split pointers keep both addresses in their annotations.
 
-The VIC-II and CIA2 registers at the end of the run select the screen matrix,
-sprite pointers and enabled sprite data. Stage listings use the registers at
-each stage's cut. These labels describe the selected memory at that snapshot.
+The VIC-II and CIA2 registers at the end of the run select the 1000-byte
+screen matrix, sprite pointers and enabled sprite data. In text mode,
+`why` also identifies immutable source bytes loaded and stored to the screen
+through the same index, with matching observed offsets. A selected character
+generator covers 256 glyphs, or 64 in extended background mode. In bitmap
+mode the matrix supplies colours and the bitmap covers 8000 bytes. Only
+accessed RAM bytes receive these roles. The VIC's character ROM windows and
+unused padding are excluded. Stage listings use the registers at each
+stage's cut. These labels describe the selected memory at that snapshot.
 They cannot establish which video configuration was active at each CPU access.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
