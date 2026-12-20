@@ -342,8 +342,12 @@ def _symbols(d, args):
 
 
 def _export(d, args):
-    if len(args) not in (1, 2) or len(args) == 2 and args[1] not in ("vice", "acme", "extents"):
-        raise CommandError("export FILE [vice|acme|extents]")
+    if (
+        len(args) not in (1, 2)
+        or len(args) == 2
+        and args[1] not in ("vice", "acme", "kickass", "extents")
+    ):
+        raise CommandError("export FILE [vice|acme|kickass|extents]")
     d.notes.export(args[0], args[1] if len(args) == 2 else "vice")
 
 
@@ -630,8 +634,8 @@ HELP = {
     "comment ADDR [TEXT]": "annotate ADDR in this mapping, or clear its comment",
     "region [LO-HI TYPE [NAME]]": "list visible regions or mark %s" % "|".join(live.KINDS),
     "unregion ADDR": "remove the region containing ADDR, keeping its label",
-    "symbols [FILE]": "list visible labels or import ACME, VICE or ld65 -Ln labels",
-    "export FILE [vice|acme|extents]": "write visible labels or typed extents (default vice)",
+    "symbols [FILE]": "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
+    "export FILE [vice|acme|kickass|extents]": "write visible labels or typed extents (default vice)",
     "save FILE": "write labels, regions and comments to JSON",
     "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",
@@ -713,7 +717,7 @@ def parser(prog):
         action="append",
         default=[],
         metavar="FILE",
-        help="import ACME, VICE or ld65 -Ln labels (repeatable)",
+        help="import ACME, VICE, Kick Assembler or ld65 labels (repeatable)",
     )
     ap.add_argument(
         "--annotations",

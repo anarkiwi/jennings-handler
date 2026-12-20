@@ -69,3 +69,15 @@ def test_program_rows(write, capsys, tmp_path):
     status, out, err = run_main(capsys, "why", path, "0819", "--frames", "1")
     assert status == 0, err
     assert "observed data $0818-$081B" in out
+
+
+def test_html_preserves_text_snapshot(write, capsys, tmp_path):
+    path = write("t.prg", prg(0x801, BASIC))
+    directory = tmp_path / "saved"
+    status, page, err = run_main(
+        capsys, "dis", path, "--run", "--frames", "2", "--save", str(directory), "--html"
+    )
+    assert status == 0, err
+    assert 'class="run"' in page and "observed rmw" in page
+    listing = (directory / "listing.s").read_text()
+    assert "080D" in listing and "<article" not in listing

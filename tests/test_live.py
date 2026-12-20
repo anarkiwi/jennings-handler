@@ -218,3 +218,51 @@ def test_static_listing_uses_the_exported_regions(capsys, write, tmp_path):
     assert main(["dis", path, "--base", "1000", "--entry", "1000", "--extents", target]) == 0
     out = capsys.readouterr().out
     assert "table:" in out and ".word $1234" in out and ".word $5678" in out
+
+
+def test_assembler_symbols(tmp_path):
+    d = debug.Debugger(stub(), out=io.StringIO())
+    symbols = tmp_path / "player.dbg"
+    symbols.write_text('version\tmajor=2,minor=0\nsym\tid=0,name="player",val=0x1000,type=lab\n')
+    d.run(f"symbols {symbols}")
+    symbols.write_text(
+        '<C64debugger version="1.0"><Labels>Default,$1003,play</Labels></C64debugger>'
+    )
+    d.run(f"symbols {symbols}")
+    target = tmp_path / "demo.asm"
+    d.run(f"export {target} kickass")
+    assert target.read_text() == ".label play = $1003\n.label player = $1000\n"
+    other = debug.Debugger(stub(), out=io.StringIO())
+    other.run(f"symbols {target}")
+    assert other.addr("play") == 0x1003 and other.addr("player") == 0x1000
+    d.run("label 1005 local.test")
+    with pytest.raises(debug.CommandError, match="flat label"):
+        d.run(f"export {target} kickass")
+    symbols.write_text('version\tmajor=2,minor=0\nsym\tid=1,name="broken",val=?,type=lab\n')
+    with pytest.raises(debug.CommandError, match="invalid debug"):
+        d.run(f"symbols {symbols}")
+
+
+def test_project_listing(write, tmp_path, capsys):
+    path = write("demo.prg", bytes.fromhex("0010 ad0410 60 3412"))
+    project = tmp_path / "notes.json"
+    d = debug.Debugger(stub(), out=io.StringIO())
+    d.run("label 1000 begin")
+    d.run("comment begin read <table>")
+    d.run("region 1004-1005 words table")
+    d.run("comment 1003 finish")
+    d.run("label 1004 table.alias")
+    d.run("label e000 rom_only")
+    d.run(f"save {project}")
+    args = ["dis", path, "--annotations", str(project), "--entry", "begin"]
+    assert main([*args, "--html"]) == 0
+    page = capsys.readouterr().out
+    assert 'LDA <a href="#s0-1004">table</a>' in page
+    assert "read &lt;table&gt;" in page and "finish" in page and "table.alias" in page
+    assert "rom_only" not in page
+    assert main([*args, "--source", "--check"]) == 0
+    source = capsys.readouterr().out
+    assert ".word $1234" in page and "lda table" in source
+    project.write_text("{}")
+    assert main(args) == 1
+    assert "invalid annotations" in capsys.readouterr().err

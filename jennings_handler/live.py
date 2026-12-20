@@ -11,7 +11,8 @@ import dejennings
 import numpy as np
 from cloudchaymber.flow.graph import LEN
 from dejennings.space import space as address_space
-from jennings.image import read_labels
+from dejennings.debug_symbols import read_names
+from dejennings.labels import symbol_names
 
 from .drives import UNITS
 from .expansion import SessionError
@@ -122,7 +123,10 @@ class Notes:
         return self.name(self.key(addr)) or (self.session.labels() or {}).get(addr)
 
     def read(self, path):
-        symbols = read_labels(Path(path).read_text(encoding="latin-1"))
+        try:
+            symbols = read_names(Path(path))
+        except ValueError as exc:
+            raise SessionError(f"{path}: {exc}") from exc
         accepted = [(n, a) for n, a in symbols.items() if _NAME.fullmatch(n)]
         if not accepted:
             raise SessionError("%s: no usable labels" % path)
@@ -134,7 +138,13 @@ class Notes:
             _write(path, [asdict(span) for span in self.extents()])
             return
         line = "al C:{addr:04X} .{name}\n" if fmt == "vice" else "{name} = ${addr:04x}\n"
-        text = "".join(line.format(addr=a, name=n) for n, a in sorted(self.visible()))
+        labels = sorted(self.visible())
+        if fmt == "kickass":
+            for name, _ in labels:
+                if "." in name:
+                    raise SessionError(f"Kick Assembler needs a flat label: {name}")
+            line = ".label {name} = ${addr:04x}\n"
+        text = "".join(line.format(addr=a, name=n) for n, a in labels)
         Path(path).write_text(text, encoding="latin-1")
 
     def save(self, path):
@@ -167,6 +177,25 @@ class Notes:
             raise SessionError("%s: invalid annotations (%s)" % (path, e)) from e
         self.symbols, self.comments, self.regions = symbols, comments, regions
         self._labels = None
+
+
+def ram_annotations(path):
+    """Return primary RAM names, row notes and typed extents from a saved session."""
+    notes = Notes(None)
+    try:
+        notes.load(path)
+    except SessionError as exc:
+        raise dejennings.LoadError(str(exc)) from exc
+    ram = (None, "ram")
+    labels = {name: key[2] for (_, name), key in notes.symbols.items() if key[:2] == ram}
+    names = symbol_names(labels)
+    comments = {k[2]: [text] for k, text in notes.comments.items() if k[:2] == ram}
+    for name, addr in labels.items():
+        if names.get(addr) != name:
+            comments.setdefault(addr, []).append(name)
+    for addr in comments:
+        names.setdefault(addr, f"note_{addr:04X}")
+    return names, comments, notes.regions.get(ram, ())
 
 
 def _write(path, data):

@@ -133,11 +133,18 @@ def save_command(argv, prog, front):
             raise ValueError("--save needs dis, xref or info")
         context = cli._context(args, load, front)  # pylint: disable=protected-access
         output = io.StringIO()
-        full = SimpleNamespace(**(vars(args) | {"source": False, "ranges": [], "no_bytes": False}))
+        full = SimpleNamespace(
+            **(
+                vars(args)
+                | {"source": False, "ranges": [], "no_bytes": False, "html": False, "dot": None}
+            )
+        )
         with contextlib.redirect_stdout(output):
             cli.cmd_dis(full, *context)
         _save(args, context[0], options, output.getvalue())
-        if args.command == "dis" and not (args.ranges or args.source or args.no_bytes):
+        if args.command == "dis" and not (
+            args.ranges or args.source or args.no_bytes or args.html or args.dot
+        ):
             print(output.getvalue(), end="")
         else:
             args.fn(args, *context)

@@ -19,7 +19,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import display
+from . import display, live
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
 from . import remote, inspection
@@ -40,6 +40,9 @@ class Front(FrontEnd):
 
     def options(self, group):
         debug.file_option(group)
+        group.add_argument(
+            "--annotations", metavar="FILE", help="apply debugger RAM labels, comments and regions"
+        )
         group.add_argument(
             "--identify",
             action="store_true",
@@ -105,6 +108,15 @@ class Front(FrontEnd):
         if img.kind == media.CRT and args.command == "info" and not args.json:
             print("\n".join(media.cart_lines(img)))
         return img
+
+    def names(self, args, img):
+        if not args.annotations:
+            return {}
+        if img.space != "c64" or img.kind == media.CRT:
+            raise dejennings.LoadError("--annotations needs a C64 RAM image")
+        names, args.ram_notes, spans = live.ram_annotations(args.annotations)
+        img.extents.extend(spans)
+        return names
 
     def facts(self, args, img):
         if not args.run:
@@ -186,6 +198,8 @@ class Front(FrontEnd):
         if getattr(args, "synth", False):
             for pc, lines in args.analysis.notes.items():
                 notes.setdefault(pc, []).extend(lines)
+        for pc, lines in getattr(args, "ram_notes", {}).items():
+            notes.setdefault(pc, []).extend(lines)
         return notes
 
 
