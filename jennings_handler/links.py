@@ -186,9 +186,11 @@ def _byte(data, a, end):
 
 def explain(data, query):
     kind, _, text = query.rpartition(":")
+    if kind == "cell" and data.got.cells is None:
+        raise run.RunError("banked play has no cell values")
     if kind == "cell":
         return _cell(data, query, text)
-    src = Sources(data.synthetic)
+    src = Sources(data.synthetic or data.got)
     origins = set()
     scope = run.scope(data.counts)
     if kind == "side":
@@ -228,7 +230,9 @@ def _single_side(data, query, text, src, origins, scope):
     if len(key) != 2:
         raise run.RunError("need BRANCH-TARGET")
     line, outcome = _side(data, key, src, origins)
-    lines = [line] + _slice(data, key[0])
+    lines = [line]
+    if data.synthetic is not None:
+        lines.extend(_slice(data, key[0]))
     report = None
     if outcome != "taken":
         report = synth.explain(data.synthetic, *key)

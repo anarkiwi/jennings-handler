@@ -22,13 +22,16 @@ class _Frames(freerun._Host):  # pylint: disable=protected-access
         self.marks.append(mc.cycle)
 
 
-def _boot(img, ntsc, log_pc, media=None):
+def devices(img):
+    """SID bases and models in header order."""
+    return tuple(zip(img.header.get("sids", ["$D400"]), img.header.get("models", [0])))
+
+
+def boot(ntsc, configuration, log_pc=False, media=None):
     roms = freerun.real_roms()
-    models = img.header.get("models", [0])
-    bases = img.header.get("sids", ["$D400"])
     chips = {
         int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, pc=log_pc)
-        for base, model in zip(bases, models)
+        for base, model in configuration
     }
     media = media or {}
     machine = freerun.start(
@@ -38,7 +41,12 @@ def _boot(img, ntsc, log_pc, media=None):
         tape=media.get("tape"),
         tape_play=media.get("tape_play", ()),
     )
-    if media.get("cartridge") is not None:
+    return machine, chips
+
+
+def _boot(img, ntsc, log_pc, media=None):
+    machine, chips = boot(ntsc, devices(img), log_pc, media)
+    if media and media.get("cartridge") is not None:
         return machine, chips
     for chip in chips.values():
         chip.drain_writes()

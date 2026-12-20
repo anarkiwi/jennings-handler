@@ -20,7 +20,7 @@ import sys
 import dejennings
 import numpy as np
 from awhbitahl import facts as certified
-from awhbitahl import freerun, provenance
+from awhbitahl import freerun
 from darc_cyty import extents as layout, typed
 from dejennings.space import space
 from vagrant_moses import cartridge as crt
@@ -29,7 +29,7 @@ from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
-from jennings_handler import media, sidlog
+from jennings_handler import media, sidlog, song as song_init
 from jennings_handler import workers as pool
 from jennings_handler.listing import facts_oracle
 
@@ -667,11 +667,10 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     init, play = _at(img, "init"), _at(img, "play")
     if img.kind not in ("psid", "rsid") or init is None or play is None:
         return []
-    mem = img.mem.tobytes()
     wanted = songs(img, want)
     counts = [(s, (calls or {}).get(s)) for s in wanted]
     try:
-        states = provenance.starts(mem, init, VOLATILE, accs=[s - 1 for s in wanted])
+        states = song_init.starts(img, init, play, wanted, VOLATILE)
         images = [bytes(s.memory) for s in states]
         ns = [n for _, n in counts]
         got = pool.certify(images, play, VOLATILE, ns, workers)

@@ -1,11 +1,13 @@
 """Play certification, bounded synthesis and whole-state recurrence."""
 
 from dataclasses import dataclass
+import numpy as np
 from awhbitahl import facts, native, provenance, synth, trace, synthdomain
 from cloudchaymber import frontier
+from cloudchaymber.flow.graph import instruction_bytes
 from darc_cyty import cells, extents
 from vagrant_moses.regnames import lookup
-from . import run
+from . import run, song
 from . import workers as pool
 
 
@@ -15,7 +17,7 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
     states: list
     got: facts.Facts
     lay: extents.Layout
-    synthetic: synth.Synthesized
+    synthetic: synth.Synthesized | None
     sides: dict
     counts: list
     play: int
@@ -49,9 +51,7 @@ def starts(img, want):
     entries = {why: pc for pc, why in img.entries.items()}
     if run.program(img) or "play" not in entries:
         raise run.RunError("need a .sid with a play address")
-    states = provenance.starts(
-        img.mem.tobytes(), entries["init"], run.VOLATILE, accs=[s - 1 for s in run.songs(img, want)]
-    )
+    states = song.starts(img, entries["init"], entries["play"], run.songs(img, want), run.VOLATILE)
     return states, entries["play"]
 
 
@@ -61,6 +61,8 @@ def analyze(img, observed, want=(), calls=None, workers=pool.DEFAULT):
     images = [bytes(s.memory) for s in states]
     got = pool.certify(images, play, run.VOLATILE, [n for _, n in counts], workers)
     lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
+    if got.slots is None:
+        return Analysis(observed, states, got, lay, None, {}, counts, play)
     bounds = cells.synth_bounds(lay)
     syn = synth.synth(states, play, run.VOLATILE, got, quiet=True, **bounds)
     targets = synthdomain.dispatched(bounds["dispatch"])[0]
@@ -81,7 +83,7 @@ def repeat(states, play, limit):
         raise run.RunError("need a positive call limit")
     repeats = {}
     for state in states:
-        status, n, *_ = native.mpu_of(state.memory).orbit(
+        status, n, accesses, edges = native.mpu_of(state.memory).orbit(
             play,
             0,
             provenance.MAX_CYCLES,
@@ -89,7 +91,16 @@ def repeat(states, play, limit):
             keep=(range(run.VOLATILE[0][0]), range(run.VOLATILE[0][1], 65536)),
             volatile=tuple(range(*r) for r in run.VOLATILE),
         )
-        if status not in ("open", "closed"):
-            raise run.RunError(f"orbit ended with {status}")
+        masks = np.zeros((2, 65536), bool)
+        packed = np.asarray(accesses, np.uint64)
+        masks[(packed >> 16) & 1, packed & 65535] = True
+        starts_mask = np.zeros(65536, bool)
+        starts_mask[play] = True
+        starts_mask[np.asarray(edges, np.uint64) & 65535] = True
+        code = instruction_bytes(state.memory, starts_mask)
+        bits = (state.memory[1] | ~state.memory[0]) & 7
+        if status not in ("open", "closed") or pool.needs_map(bits, masks[0] | code, masks[1]):
+            repeats[state.label + 1] = pool.bank_repeat(state.memory, play, limit)
+            continue
         repeats[state.label + 1] = n if status == "closed" else None
     return repeats

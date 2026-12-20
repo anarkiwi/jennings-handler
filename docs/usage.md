@@ -123,18 +123,28 @@ ranges are excluded. The end listing uses the latest generation at each site.
 With `--stages` each stage has its own rows. These rows describe access coverage
 during this run. They give no guarantee about the full size of a table.
 
-For a `.sid` with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`), all songs in one `facts.certify(..., values=True, calls=[...], workers=N)` (awhbitahl
-0.8.0's planned pipeline; *Workers* below): a song certifies every call, or, where its play-call count
-`run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each
-song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
-of the certified facts gives its presentation extents (`Layout.extents`) to dejennings, so the
-tables play reads are listed as data rows with their strides and split word tables. When play can't be certified, the reason
-goes to stderr and the listing has no extents. Play is certified over one flat 64 KiB address
-space, so a tune that switches `$01` to play from RAM under a ROM is certified as if that RAM
-were always mapped: awhbitahl's port-banked route (`runfacts.certify(..., machine=)`) gives no
-`slots` or value facts, which darc-cyty's layout needs. `--run` gives the facts itself, so it
-can't be combined with `--facts`.
+For a `.sid` with a play address, each selected song starts from its own
+copy of a booted C64. Init runs with the song index in A and the header's
+clock and SID configuration. Raster waits and SID reads use the running
+chips. The proof, listing and reducer share this initialization. The start
+state records RAM, the processor port direction and play mapping, init
+stores and the ordered I/O log.
+
+Play certification covers every call, or the first N calls for songs with
+a specified count. The command prints each song's scope to stderr.
+A flat certificate is used only when its accesses and instruction fetches
+allow it. Calls touching the CPU port or reading the BASIC or KERNAL
+windows, including RAM under ROM, use awhbitahl's banked orbit. It takes
+the play entry mapping and tracks port changes across calls. Mapped I/O
+is output-only on this route. A read of a mapped device prevents a banked
+certificate. The listing reports certification failures on stderr.
+
+darc-cyty builds the layout from the certified accesses. The flat route
+can also recover table strides and split words from per-operand facts.
+Banked certificates retain bank-specific fetches and accesses in saved
+facts. They support `why` on addresses and instructions, but provide no
+per-operand or cell values for `cell:`, `--synth` or `@synthetic`.
+`--run` cannot be combined with `--facts`.
 
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
 `freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
