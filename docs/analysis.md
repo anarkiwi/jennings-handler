@@ -24,7 +24,15 @@ or repeat search. A repeat compares the whole retained memory state. Omit `@PC` 
 a cell query to get its values across play.
 
 A side is taken by a song, closed by a synthetic run, proven unreachable or open.
-`--synth` adds the joined facts to the listing and labels sides. A query prints its
+A side query on a side that is not taken adds awhbitahl's explanation of it
+(`synth.explain(got, branch, target)`, one `synthexplain.Explanation` from the search's
+record in `Synthesized.evidence` and the side's operands): how its search ended where that
+differs from the outcome, what decides it (`decided by the branch BEQ at $100F: Z=1 at
+$100F`), the bytes it needs, each load its condition reads with its domain and kind and the
+stores supplying it, and a closing run's stores at code no certified call runs and loads past
+the song set's. `--json` gives the whole explanation as `proof`.
+`--synth` adds the joined facts to the listing and labels sides, each with how synth's search
+ended it where that differs from the outcome (`side $100C open (unread)`). A query prints its
 chain, origin and scope. `--expect song|synthetic|none` returns 1 for an unexpected
 origin. An unanswered query returns 2.
 
@@ -39,7 +47,8 @@ jennings-handler diff runs/a runs/b --json
 
 Use `--save DIR` with `dis`, `info` or `xref`. The directory includes a stamp, state
 digests, observed and certified facts, side outcomes, memory layout, cell classifications,
-byte explanations and a full listing. For programs without a SID play routine the
+byte explanations and a full listing. The pickles keep synth's evidence and its side
+explanations, so `why` on a saved run explains a side as the run did. For programs without a SID play routine the
 proof-specific records are empty. Keep the pickle files for `why` on the same installation.
 Use only trusted snapshots. The portable comparison uses JSON and the listing even
 when pickle files are missing. Exit status is 0 for equal stages, 1 for a difference
@@ -55,7 +64,8 @@ jennings-handler sidtrace tune.sid player.prg --frame-pc 0815 --frames 100
 ```
 
 Each play call or PRG frame starts a new group. PRGs use VIC interrupt entries by
-default. Supply a PC reached once a frame to select a different boundary. The input
+default. A cartridge runs from its reset and a tape from `READY` (as `--run` runs them), the
+first group from there. Supply a PC reached once a frame to select a different boundary. The input
 and drive options match `--run`. A comparison checks register and value in order,
 including initialization, and returns 1 at a difference. Frame and write numbers start
 at one, with frame zero reserved for initialization. `--times K` multiplies the length.

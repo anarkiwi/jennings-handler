@@ -35,3 +35,18 @@ def test_program_snapshot(write, capsys, tmp_path):
     assert status == 0, err
     status, out, err = run_main(capsys, "why", directory, "d020")
     assert status == 0 and "$080D" in out, err
+
+
+def test_a_snapshot_keeps_synths_side_records(write, capsys, tmp_path):
+    body = PLAYER[:11] + bytes.fromhex("a5fb c909 f001 ea") + PLAYER[11:29]
+    image = body.replace(bytes.fromhex("bd2010"), bytes.fromhex("bd3010")).ljust(48, b"\0")
+    path = write("guard.sid", sid(image=image + PLAYER[32:]))
+    directory = str(tmp_path / "guard")
+    status, _, err = run_main(
+        capsys, "dis", path, "--run", "--synth", "--frames", "2", "--save", directory
+    )
+    assert status == 0, err
+    status, out, err = run_main(capsys, "why", directory, "side:100F-1012")
+    assert status == 0, err
+    assert "decided by the branch BEQ at $100F" in out
+    assert run_main(capsys, "diff", directory, directory)[1] == "equal\n"

@@ -9,7 +9,7 @@ import dejennings
 
 from . import drives, inputs, run
 from .debug import _addr as addr
-from .load import load
+from .load import load_run
 
 
 def _write(row):
@@ -36,7 +36,7 @@ def show(song, rows):
 
 
 def _trace(args):
-    images = [load(path) for path in args.images]
+    images = [load_run(path) for path in args.images]
     for img in images:
         run.runnable(img)
     reference = next((img for img in images if not run.program(img)), images[0])

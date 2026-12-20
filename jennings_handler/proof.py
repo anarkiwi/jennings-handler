@@ -33,9 +33,14 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
 
     @property
     def notes(self):
+        """``{pc: [text]}``: each one-way side's outcome on its branch's row, with how synth's
+        search ended it where that differs (its ``Evidence`` record's ``kind``)."""
+        records = self.synthetic.evidence.records or {}
         out = {}
         for (pc, target), outcome in sorted(self.sides.items()):
-            out.setdefault(pc, []).append(f"side ${target:04X} {outcome}")
+            rec = records.get((pc, target))
+            kind = f" ({rec.kind})" if rec is not None and rec.kind != outcome else ""
+            out.setdefault(pc, []).append(f"side ${target:04X} {outcome}{kind}")
         return out
 
 

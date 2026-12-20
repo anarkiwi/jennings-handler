@@ -11,7 +11,7 @@ import dejennings
 from awhbitahl import facts
 
 from . import drives, inputs, proof, query, run
-from .load import load
+from .load import load_run
 
 
 def _calls(img, args):
@@ -139,7 +139,7 @@ def _ask(argv, cmd=None):
         return _external(cmd, argv)
     args = _parser("ask").parse_args(argv)
     try:
-        img = load(args.image)
+        img = load_run(args.image)
         run.runnable(img)
         (count, description, *limit), scope = _answer(img, args)
         yes = count >= (limit or [1])[0]

@@ -230,13 +230,28 @@ def _single_side(data, query, text, src, origins, scope):
     line, outcome = _side(data, key, src, origins)
     lines = [line] + _slice(data, key[0])
     report = None
-    explain_side = vars(synth).get("explain")
-    if outcome != "taken" and explain_side and getattr(data.synthetic, "evidence", None):
-        report = explain_side(data.synthetic, *key)
-        for operand in report["operands"]:
-            lines.append(
-                f'load ${operand["pc"]:04X} of ${operand["addr"]:04X} '
-                f'{operand["domain"]} {operand["kind"]}'
-            )
-            lines.extend(f'store ${w["pc"]:04X} {w["origin"]}' for w in operand["stores"])
+    if outcome != "taken":
+        report = synth.explain(data.synthetic, *key)
+        lines.extend(_evidence(report))
+        report = report._asdict()
     return answer(query, lines, scope, _origin(origins), outcome=outcome, proof=report)
+
+
+def _evidence(rec):
+    """Lines of a side's ``synthexplain.Explanation`` (``synth.explain``): how it ends and what
+    decides it, the bytes it needs, each operand its condition reads with its stores, and a
+    closing run's stores at code no certified call runs and its loads past the song set's."""
+    out = [f"{rec.kind}: {rec.why}"] if rec.kind != rec.outcome or not rec.why else []
+    if rec.decides:
+        out.append(f"decided by {rec.decides}")
+    if rec.needs:
+        out.append("needs " + " ".join(f"${a:04X}" for a in rec.needs))
+    for operand in rec.operands:
+        out.append(
+            f'load ${operand["pc"]:04X} of ${operand["addr"]:04X} '
+            f'{operand["domain"]} {operand["kind"]}'
+        )
+        out.extend(f'store ${w["pc"]:04X} {w["origin"]}' for w in operand["stores"])
+    out.extend(f"admitted store ${pc:04X} of ${a:04X}" for pc, a in rec.admitted)
+    out.extend(f"overread ${pc:04X} of ${a:04X} from ${b:04X}" for pc, b, a in rec.overreads)
+    return out
