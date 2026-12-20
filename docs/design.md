@@ -80,4 +80,4 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 
 | Library | Hook | Why |
 |---|---|---|
-| awhbitahl | Per-operand and cell value facts for banked play | Banked layouts consume per-instruction accesses. Value queries and synthesis need the additional evidence. |
+| awhbitahl | Per-operand and cell value facts for banked play | Banked layouts consume per-instruction accesses. Value queries need the additional evidence. |

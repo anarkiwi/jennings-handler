@@ -222,8 +222,6 @@ def _analysis(args, img, facts, observed, calls):
         raise run.RunError(str(exc)) from exc
     print("extents: play certified " + run.scope(args.analysis.counts), file=sys.stderr)
     if args.synth:
-        if args.analysis.synthetic is None:
-            raise run.RunError("banked play does not support synthesis")
         observed = run.oracle(args.analysis.joined)
     return observed, [dejennings.Extent(**e) for e in args.analysis.lay.extents()]
 

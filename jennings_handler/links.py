@@ -216,9 +216,7 @@ def explain(data, query):
         if keys or data.lay.P.insn.get(a, [{}])[0].get("mode") == "rel":
             keys.update(k for k in data.got.edges if k[0] == a)
             out.extend(_side(data, k, src, origins)[0] for k in sorted(keys))
-    for key in sorted(src.have["access"]):
-        if key[0 if pc else 2] == a:
-            out.append(_access(*key) + ": " + _reasons(src, "access", key, origins))
+    out.extend(_accesses(src, a, pc, origins))
     out.extend(_dispatch(data, a, pc))
     return answer(query, out, scope, triage.strongest(origins), what)
 
@@ -229,7 +227,7 @@ def _single_side(data, query, text, src, origins, scope):
         raise run.RunError("need BRANCH-TARGET")
     line, outcome = _side(data, key, src, origins)
     lines = [line]
-    if data.synthetic is not None:
+    if data.synthetic is not None and data.got.banks is None:
         lines.extend(_slice(data, key[0]))
     report = None
     if outcome != "taken":
@@ -256,4 +254,25 @@ def _evidence(rec):
         out.extend(f'store ${w["pc"]:04X} {w["origin"]}' for w in operand["stores"])
     out.extend(f"admitted store ${pc:04X} of ${a:04X}" for pc, a in rec.admitted)
     out.extend(f"overread ${pc:04X} of ${a:04X} from ${b:04X}" for pc, b, a in rec.overreads)
+    return out
+
+
+def _accesses(src, a, pc, origins):
+    out = []
+    if pc:
+        for key in sorted(src.have["bank_pc"]):
+            if key[0] == a:
+                out.append(
+                    f"bank {key[1]} executed ${a:04X}: " + _reasons(src, "bank_pc", key, origins)
+                )
+    for key in sorted(src.have["access"]):
+        if key[0 if pc else 2] == a:
+            out.append(_access(*key) + ": " + _reasons(src, "access", key, origins))
+    for key in sorted(src.have["bank_access"]):
+        q, store, bank, addr_ = key
+        if (q if pc else addr_) == a:
+            out.append(
+                f"bank {bank} {_access(q, store, addr_)}: "
+                + _reasons(src, "bank_access", key, origins)
+            )
     return out
