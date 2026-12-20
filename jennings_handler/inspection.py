@@ -17,8 +17,8 @@ from . import buslog
 
 def cassette(args):
     raw = args.image.read_bytes()
-    info = tape.parse_tap(raw)
     if args.action == "analyse":
+        info = tape.parse_tap(raw)
         pulses = tape.full_waves(info)
         print(
             f"TAP v{info.version} platform={info.platform} video={info.video} waves={len(pulses)}"

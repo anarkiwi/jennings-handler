@@ -69,5 +69,5 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | partly done (Exomizer mem and sfx basic via --identify, other families open) |
 | P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done (awhbitahl 0.8.12 and dejennings 0.4.0 isolate I/O and interrupt beam positions by cartridge bank, awhbitahl 0.8.0 `Facts.entry_beams` and 0.8.2 `Facts.io_beams` as dejennings 0.3.5 `FrontEnd.notes`: a comment on the handler's row and its `info` entry line, and one per I/O register and access kind on the accessing instruction's row) |
 | P17 | `--run` descent cost | dejennings, cloudchaymber | done with D1 (P3 removed the ROM part) |
-| P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | open |
+| P18 | A picture: VIC rendering | vagrant-moses, or VICE through G5 | native `display` and VICE monitor screenshots |
 | P19 | Game layouts without certified play: presentation extents from observed accesses | darc-cyty, app | done (darc-cyty 0.7.0 `extents.observed` in the C64 end listing, each stage and `why`) |
