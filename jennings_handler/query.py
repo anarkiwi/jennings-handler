@@ -5,17 +5,19 @@ a disk image's track map (:mod:`jennings_handler.tracks`)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import argparse
 import sys
 
 import dejennings
 
-from . import drives, inputs, run, tracks
+from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from .debug import CommandError, image_options
 from .debug import _addr as addr
 from .load import load
 
-__all__ = ["COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
+__all__ = ["why", "COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
 
 #: Addresses a ``where`` line shows before it counts the rest, by default.
 SHOWN = 32
@@ -110,8 +112,8 @@ def writes_lines(got, lo, hi=None, log=False):
     return out
 
 
-def _common(ap):
-    image_options(ap, "any input the app loads but a .sid")
+def _common(ap, what="any input the app loads but a .sid"):
+    image_options(ap, what)
     ap.add_argument(
         "--frames",
         type=int,
@@ -119,8 +121,8 @@ def _common(ap):
         metavar="N",
         help="frames the run takes from the entry (default %(default)s)",
     )
-    inputs.options(ap)
-    drives.options(ap)
+    input_options.options(ap)
+    drive_options.options(ap)
 
 
 def _where_parser(prog):
@@ -177,7 +179,7 @@ def _where(args):
         raise CommandError("--max must be at least 1")
     at = args.at or ("cycle=0", "end")
     img = _image(args)
-    on = drives.chosen(img, args.drives, args.no_drive)
+    on = drive_options.chosen(img, args.drives, args.no_drive)
     got = run.where(img, args.frames, value, at, _tty(), args.inputs, on)
     return where_lines(got, args.max)
 
@@ -187,11 +189,89 @@ def _writes(args):
     if args.limit is not None and args.limit < 1:
         raise CommandError("--limit must be at least 1")
     img = _image(args)
-    on = drives.chosen(img, args.drives, args.no_drive)
+    on = drive_options.chosen(img, args.drives, args.no_drive)
     got = run.who_writes(img, args.frames, lo, hi, args.at, args.limit, _tty(), args.inputs, on)
     if got is None:
         return ["%s not reached" % args.at]
     return writes_lines(got, lo, hi, args.log)
+
+
+def _why_parser(prog):
+    ap = argparse.ArgumentParser(prog=prog)
+    _common(ap, "a program, .sid or saved run")
+    ap.description = "Explain a byte, instruction, side, cell or repeat."
+    ap.add_argument("query", metavar="QUERY")
+    ap.add_argument("--song", type=int, action="append", default=[])
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--calls", type=int)
+    group.add_argument("--songlengths")
+    ap.add_argument("--expect", choices=("song", "synthetic", "none"))
+    ap.add_argument("--json", action="store_true")
+    return ap
+
+
+def _why(args):
+    analysis = None
+    if Path(args.image).is_dir():
+        from .snapshot import restore  # pylint: disable=import-outside-toplevel
+
+        img, analysis = restore(args.image)
+    else:
+        img = _image(args)
+    calls = (
+        run.documented_calls(img, args.songlengths, args.song) if args.songlengths else args.calls
+    )
+    result = why(
+        img,
+        args.query,
+        args.frames,
+        args.song,
+        calls,
+        args.inputs,
+        drive_options.chosen(img, args.drives, args.no_drive),
+        analysis,
+    )
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(*result["chain"], f'origin {result["origin"]}', f'scope {result["scope"]}', sep="\n")
+    return int(args.expect is not None and args.expect != result["origin"])
+
+
+def why(img, query, frames=run.FRAMES, want=(), calls=None, inputs=(), drives=(), analysis=None):
+    """Explain a query from a run or restored analysis."""
+    if query == "repeat":
+        if run.program(img):
+            raise run.RunError("repeat needs a .sid")
+        states, play = (
+            proof.starts(img, want) if analysis is None else (analysis.states, analysis.play)
+        )
+        limit = frames if calls is None else calls
+        return links.recurrence(states, play, limit)
+    if run.program(img):
+        if analysis:
+            frames = analysis.frames
+        observed = (
+            analysis.observed if analysis else run.observe(img, frames, want, False, inputs, drives)
+        )
+        pc = query.startswith("pc:")
+        a = addr(query.removeprefix("pc:"))
+        chain = links.observed_links(observed, a, pc)
+        if not pc:
+            got = (
+                analysis.writers
+                if analysis
+                else run.who_writes(img, frames, a, inputs=inputs, drives=drives)
+            )
+            chain.extend(writes_lines(got, a))
+        return links.answer(query, chain, f"observed {frames} frames")
+    if analysis is None:
+        if isinstance(calls, int):
+            calls = dict.fromkeys(run.songs(img, want), calls)
+        lengths = {s: (n or frames) for s, n in calls.items()} if calls else frames
+        observed = run.observe(img, lengths, want, _tty(), inputs, drives)
+        analysis = proof.analyze(img, observed, want, calls)
+    return links.explain(analysis, query)
 
 
 def _tty():
@@ -200,6 +280,7 @@ def _tty():
 
 #: ``{name: (help, parser, run)}`` of the queries.
 COMMANDS = {
+    "why": ("explain a byte, instruction, side or repeat", _why_parser, _why),
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
     "tracks": tracks.COMMAND,
@@ -211,10 +292,12 @@ def main(name, argv, prog):
     _, make, fn = COMMANDS[name]
     args = make(prog).parse_intermixed_args(argv)
     try:
+        if name == "why":
+            return fn(args)
         lines = fn(args)
-    except (dejennings.LoadError, CommandError) as e:
+    except (dejennings.LoadError, CommandError, ValueError, RuntimeError, OSError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
-        return 1
+        return 2 if name == "why" else 1
     for line in lines:
         print(line)
     return 0

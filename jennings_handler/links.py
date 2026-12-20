@@ -1,0 +1,242 @@
+"""Links between the memory model, certified facts and their origins."""
+
+from itertools import groupby
+from awhbitahl import coverage, synth, explain as slicing, synthdomain
+from awhbitahl.factsources import Sources
+from darc_cyty import cells
+from darc_cyty.because import because
+
+from . import proof, run
+from .debug import _addr as addr
+
+
+def answer(query, chain, scope, origin="none", what=None, **extra):
+    if not chain:
+        raise run.RunError(f"no answer for {query}")
+    return {"query": query, "is": what, "chain": chain, "scope": scope, "origin": origin, **extra}
+
+
+def recurrence(states, play, limit):
+    limits = (
+        limit if isinstance(limit, dict) else dict.fromkeys([s.label + 1 for s in states], limit)
+    )
+    repeats = {}
+    lines = []
+    for state in states:
+        song = state.label + 1
+        n = limits.get(song)
+        if n is None:
+            n = run.FRAMES
+        repeats.update(proof.repeat([state], play, n))
+        desc = (
+            f"state repeats after {repeats[song]} calls"
+            if repeats[song]
+            else f"open within {n} calls"
+        )
+        lines.append(f"song {song}: {desc}")
+    return answer("repeat", lines, "whole state", "song", repeats=repeats)
+
+
+def _access(pc, store, a):
+    return f"{'store' if store else 'load'} ${pc:04X} of ${a:04X}"
+
+
+def observed_links(obs, a, pc):
+    out = [f"executed ${a:04X}"] if pc and a in obs.starts else []
+    for (q, store), at in sorted(obs.accesses.items()):
+        out.extend(_access(q, store, v) + ": observed" for v in at if (q if pc else v) == a)
+    return out
+
+
+def _reasons(src, kind, key, origins):
+    parts = []
+    for o in src.record(kind, key)["origins"]:
+        origins.add(o["origin"])
+        if o["origin"] == "song":
+            route = ", ".join(f'{r["route"]} {r["exact"]}' for r in o["entries"])
+            parts.append(f'song state {o["state"]} ({route})')
+        else:
+            parts.append(f'synthetic run {o["run"]} from {o["source"]}')
+    return ", ".join(parts)
+
+
+def _slice(data, pc):
+    for state, rec in zip(data.states, data.got.certificates):
+        if pc != data.play and not any(q == pc for q, _ in rec["own"]["edges"]):
+            continue
+        mpu = slicing.TraceMPU()
+        mpu.memory[:] = state.memory
+        for _ in range(rec["calls"]):
+            mpu.trace.clear()
+            coverage.call(mpu, data.play)
+            i = next((i for i, r in enumerate(mpu.trace) if r[0] == pc), None)
+            if i is None:
+                continue
+            inputs, _, pcs, _ = slicing.slice_of(mpu.trace, i)
+            values = [
+                f"${a:02X}=${v:02X}"
+                for a, v in inputs.items()
+                if isinstance(a, int) and v is not None
+            ]
+            values.extend(
+                f"#${state.memory[p+1]:02X}"
+                for p in sorted(pcs)
+                if p in data.lay.P.insn and data.lay.P.insn[p][0]["mode"] == "imm"
+            )
+            return ["condition: " + " ".join(values)] if values else []
+    return []
+
+
+def _side(data, key, src, origins):
+    pc, target = key
+    outcome = data.sides.get(key)
+    if key in data.got.edges:
+        outcome = "taken"
+        reason = _reasons(src, "edge", key, origins)
+    elif outcome:
+        reason = src.side(*key)["why"]
+        if outcome == "closed":
+            origins.add("synthetic")
+    else:
+        raise run.RunError(f"no side ${pc:04X}-${target:04X}")
+    return f"side ${pc:04X}-${target:04X}: {outcome} {reason}", outcome
+
+
+def _ranges(values):
+    out = []
+    for _, pairs in groupby(enumerate(sorted(values)), lambda p: p[1] - p[0]):
+        chunk = [v for _, v in pairs]
+        out.append(str(chunk[0]) if len(chunk) == 1 else f"{chunk[0]}-{chunk[-1]}")
+    return ",".join(out) or "none"
+
+
+def _cell(data, query, text):
+    a, sep, p = text.partition("@")
+    a = addr(a)
+    dom = synthdomain.domain(
+        data.states, data.got, run.VOLATILE, data.play, **cells.synth_bounds(data.lay)
+    )
+    vals = set(data.got.cells.get(a, ()))
+    if sep:
+        pc = addr(p)
+        vals = set()
+
+        class Sample(coverage.CoverageMPU):
+            def step(self):
+                if self.pc == pc:
+                    vals.add(self.memory[a])
+                return super().step()
+
+        for state, (_, count), rec in zip(data.states, data.counts, data.got.certificates):
+            mpu = Sample()
+            mpu.memory[:] = state.memory
+            for _ in range(count or rec["calls"]):
+                coverage.call(mpu, data.play)
+    pool = {v for v in range(256) if dom.holds(a, v)}
+    if not vals and (sep or not pool):
+        raise run.RunError(f"no cell {text}")
+    return answer(
+        query,
+        [f"cell ${a:02X}: {_ranges(vals)}", f"domain {dom.kind(a)}: {_ranges(pool)}"],
+        run.scope(data.counts),
+        "song" if vals else "synthetic",
+    )
+
+
+def _dispatch(data, a, pc):
+    for d in data.lay.dispatch():
+        if not (d["pc"] == a if pc else any(lo <= a < hi for _, _, lo, hi in d["loads"])):
+            continue
+        yield f'dispatch ${d["pc"]:04X}: operands ' + " ".join(f"${v:04X}" for v in d["operands"])
+        for op, (q, base, lo, hi) in zip(d["operands"], d["loads"]):
+            bound = data.lay.index.get((q, False))
+            indexes = set(bound.values if bound else d["entries"])
+            extra = set(d["entries"]) - indexes
+            line = f"load ${q:04X} table ${lo:04X}-${hi-1:04X} feeds ${op:04X}"
+            line += f" index range {_ranges(indexes)}"
+            if extra:
+                line += f" outside {_ranges(extra)}"
+            if not pc and lo <= a < hi:
+                line += f" entry {(a-base)&65535}"
+            yield line
+            for (site, store), at in data.got.accesses.items():
+                if store and op in at:
+                    yield _access(site, store, op)
+        yield "targets " + " ".join(f"${t:04X}" for t in d["targets"])
+
+
+def _byte(data, a, end):
+    rec = because(data.lay, cells.cells(data.lay), a)
+    line = f'${a:04X} {rec["class"]} {rec["kind"]} {rec["why"]}'
+    if rec["object"]:
+        lo, hi = rec["object"]
+        line += f" object ${lo:04X}-${hi-1:04X}"
+    elif end:
+        raise run.RunError(f"no object at ${a:04X}")
+    out = [line]
+    if end:
+        out.append(f'end ${hi:04X} {rec["end"].get("kind")}')
+        for k in rec["end"]["by"]:
+            out.append(k["role"] + " " + _access(k["pc"], k["store"], max(k["addrs"])))
+    for key in ("entry", "mirror"):
+        if rec[key]:
+            out.append(f"{key} {rec[key]}")
+    return rec, out
+
+
+def explain(data, query):
+    kind, _, text = query.rpartition(":")
+    if kind == "cell":
+        return _cell(data, query, text)
+    src = Sources(data.synthetic)
+    origins = set()
+    scope = run.scope(data.counts)
+    if kind == "side":
+        return _single_side(data, query, text, src, origins, scope)
+    if text == "sides" and not kind:
+        lines = [_side(data, k, src, origins)[0] for k in sorted(data.sides)]
+        return answer(query, lines or ["no one-way sides"], scope, _origin(origins))
+    if kind not in ("pc", "end", ""):
+        raise run.RunError(f"unknown query {query}")
+    a = addr(text)
+    pc = kind == "pc"
+    what, out = (None, []) if pc else _byte(data, a, kind == "end")
+    if pc and (a,) in src.have["executed"]:
+        out.append(f"executed ${a:04X}: " + _reasons(src, "executed", (a,), origins))
+        for key in sorted(src.have["edge"]):
+            if key[0] == a:
+                out.append(
+                    f"edge ${a:04X} to ${key[1]:04X}: " + _reasons(src, "edge", key, origins)
+                )
+        keys = {k for k in data.sides if k[0] == a}
+        if keys or data.lay.P.insn.get(a, [{}])[0].get("mode") == "rel":
+            keys.update(k for k in data.got.edges if k[0] == a)
+            out.extend(_side(data, k, src, origins)[0] for k in sorted(keys))
+    for key in sorted(src.have["access"]):
+        if key[0 if pc else 2] == a:
+            out.append(_access(*key) + ": " + _reasons(src, "access", key, origins))
+    out.extend(_dispatch(data, a, pc))
+    return answer(query, out, scope, _origin(origins), what)
+
+
+def _origin(origins):
+    return "song" if "song" in origins else "synthetic" if origins else "none"
+
+
+def _single_side(data, query, text, src, origins, scope):
+    key = tuple(map(addr, text.split("-", 1)))
+    if len(key) != 2:
+        raise run.RunError("need BRANCH-TARGET")
+    line, outcome = _side(data, key, src, origins)
+    lines = [line] + _slice(data, key[0])
+    report = None
+    explain_side = vars(synth).get("explain")
+    if outcome != "taken" and explain_side and getattr(data.synthetic, "evidence", None):
+        report = explain_side(data.synthetic, *key)
+        for operand in report["operands"]:
+            lines.append(
+                f'load ${operand["pc"]:04X} of ${operand["addr"]:04X} '
+                f'{operand["domain"]} {operand["kind"]}'
+            )
+            lines.extend(f'store ${w["pc"]:04X} {w["origin"]}' for w in operand["stores"])
+    return answer(query, lines, scope, _origin(origins), outcome=outcome, proof=report)
