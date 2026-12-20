@@ -1,7 +1,10 @@
 """Native init and port-selected play through the public commands."""
 
+from dataclasses import replace
+import pytest
+from awhbitahl import facts
 from conftest import run_cli, sid
-from jennings_handler import ask, proof, reduce, sid_image, run, snapshot
+from jennings_handler import ask, mapped, proof, reduce, sid_image, run, snapshot, workers
 
 
 def test_raster_init(tmp_path, write):
@@ -48,10 +51,10 @@ def test_port_selected_play(tmp_path, write):
     status, out, err = run_cli("why", dest, "pc:1014")
     assert status == 0 and "song state 1 (banked exact)" in out, err
     assert run_cli("why", dest, "cell:FB")[0] == 2
-    assert "banked play" in run_cli("why", dest, "sides")[2]
-    assert "banked play" in run_cli("dis", path, "--run", "--synth", "--frames", "1")[2]
+    assert run_cli("why", dest, "sides")[0] == 0
+    assert run_cli("dis", path, "--run", "--synth", "--frames", "1")[0] == 0
     assert ask.main([path, "fact:load:1014:2194", "--calls", "1,2"], "ask") == 0
-    assert ask.main([path, "fact:load:1014@synthetic", "--frames", "2"], "ask") == 2
+    assert ask.main([path, "fact:load:1014@synthetic", "--frames", "2"], "ask") == 1
     assert not run.extents(img)
     assert proof.repeat(states, play, 1) == {1: None, 2: None}
 
@@ -68,3 +71,59 @@ def test_under_kernal(write):
     path = write("kernal.sid", raw)
     assert "banked exact" in run_cli("why", path, "pc:E001", "--frames", "1")[1]
     assert proof.repeat(states, play, 8) == {1: 1}
+
+
+def test_mapped_witness(tmp_path, write):
+    body = bytes.fromhex("60 ad1210 f004 a935 8501 ad00a0 aa bd0020 60 00")
+    raw = sid(image=body, play=0x1001)
+    img = sid_image(raw)
+    path = write("switch.sid", raw)
+    dest = str(tmp_path / "stored")
+    status, _, err = run_cli("dis", path, "--run", "--synth", "--save", dest, "--frames", "1")
+    assert status == 0, err
+    _, data = snapshot.restore(dest)
+    assert data.got.bank_accesses[0x100E, False, 7] == {0x2094}
+    (witness,) = data.synthetic.runs
+    assert witness.facts.bank_accesses[0x100E, False, 5] == {0x2000 + witness.state[0xA000]}
+    status, out, err = run_cli("why", dest, "pc:100E")
+    assert status == 0 and "bank 5" in out and "bank 7" in out, err
+    status, out, err = run_cli("why", dest, "side:1004-1006", "--expect", "synthetic")
+    assert status == 0 and "closed" in out, err
+    assert ask.main([path, "fact:load:100E@synthetic", "--frames", "1"], "ask") == 0
+    bad = replace(witness.facts, bank_accesses={})
+    with pytest.raises(facts.Unproven, match="data by bank"):
+        mapped.verify(img, 0x1001, witness._replace(facts=bad))
+
+
+def test_mapped_pointer_prefix():
+    body = bytes.fromhex("60 a935 8501 a900 85fb a920 85fc b1fb 8d00d4 60")
+    img = sid_image(sid(image=body, play=0x1001))
+    data = proof.analyze(img, run.observe(img, 1), calls={1: 4})
+    mapped.replay(img, data.states[0].memory, 0x1001, data.got)
+    assert data.got.outputs == {(5, 0xD400)}
+    assert data.got.bank_accesses[0x100D, False, 5] == {0xFB, 0xFC, 0x2000}
+
+
+def test_banking_first_reached_in_witness():
+    body = bytes.fromhex("60 ad0f10 f007 a935 8501 ad00a0 60 00")
+    img = sid_image(sid(image=body, play=0x1001))
+    data = proof.analyze(img, run.observe(img, 1))
+    assert data.got.banks[0x100D] == {7}
+    assert data.synthetic.facts.bank_accesses[0x100A, False, 5] == {0xA000}
+    assert data.joined.banks[0x100D] == [5, 7]
+
+
+def test_return_sentinel_collision():
+    img = sid_image(sid(image=bytes.fromhex("4c0200 60"), play=0x1003))
+    with pytest.raises(RuntimeError, match="did not return"):
+        proof.starts(img, ())
+    body = bytes.fromhex("a960 8502 60 200200 60")
+    img = sid_image(sid(image=body, play=0x1005))
+    states, pc = proof.starts(img, ())
+    image = states[0].memory
+    got = workers.banked([image], pc, 1)
+    assert 2 in got.executed
+    with pytest.raises(facts.Unproven, match="return sentinel"):
+        mapped.replay(img, image, pc, got)
+    with pytest.raises(facts.Unproven, match="failed to return"):
+        mapped.replay(img, image, pc, replace(got, executed={pc}))

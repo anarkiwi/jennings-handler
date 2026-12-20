@@ -1,13 +1,14 @@
 """Play certification, bounded synthesis and whole-state recurrence."""
 
 from dataclasses import dataclass
+from functools import partial
 import numpy as np
 from awhbitahl import facts, native, provenance, synth, trace, synthdomain
 from cloudchaymber import frontier
 from cloudchaymber.flow.graph import instruction_bytes
 from darc_cyty import cells, extents
 from vagrant_moses.regnames import lookup
-from . import run, song
+from . import mapped, run, song
 from . import workers as pool
 
 
@@ -31,6 +32,9 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
                 edges=both.edges,
                 fetches=both.fetches or {},
                 accesses=both.accesses,
+                banks=both.banks or {},
+                bank_fetches=both.bank_fetches or {},
+                bank_accesses=both.bank_accesses or {},
             )
         )
 
@@ -62,12 +66,26 @@ def analyze(img, observed, want=(), calls=None, workers=pool.DEFAULT):
     counts = [(s, (calls or {}).get(s)) for s in run.songs(img, want)]
     images = [bytes(s.memory) for s in states]
     got = pool.certify(images, play, run.VOLATILE, [n for _, n in counts], workers)
-    lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
-    if got.slots is None:
-        return Analysis(observed, states, got, lay, None, {}, counts, play)
-    bounds = cells.synth_bounds(lay)
-    syn = synth.synth(states, play, run.VOLATILE, got, quiet=True, **bounds)
-    targets = synthdomain.dispatched(bounds["dispatch"])[0]
+    targets = {}
+    if got.banks is None:
+        lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
+        bounds = cells.synth_bounds(lay)
+        syn = synth.synth(states, play, run.VOLATILE, got, quiet=True, **bounds)
+        if any(pool.mapped([r.state], r.facts) for r in syn.runs):
+            got = pool.banked(images, play, [n for _, n in counts])
+        else:
+            targets = synthdomain.dispatched(bounds["dispatch"])[0]
+    if got.banks is not None:
+        lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
+        syn = synth.synth(
+            states,
+            play,
+            (),
+            got,
+            machine=pool.machine(),
+            verify=partial(mapped.verify, img, play),
+            quiet=True,
+        )
     missing = frontier.frontier(
         images[0],
         set(observed.starts) & got.executed,

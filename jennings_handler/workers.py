@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections import defaultdict
-from dataclasses import replace
 from functools import lru_cache
 
 import numpy as np
@@ -61,10 +59,14 @@ def certify(images, play, volatile, calls, workers=DEFAULT):
     except facts.Unproven:
         pass
     else:
-        if not _mapped(images, got):
+        if not mapped(images, got):
             return got
-    counts = [calls] * len(images) if calls is None or isinstance(calls, int) else calls
-    return facts.joined(_banked(image, play, n) for image, n in zip(images, counts, strict=True))
+    return banked(images, play, calls)
+
+
+def banked(images, play, calls):
+    """Certify all entries against the same page map used for synthesis."""
+    return runfacts.certify(images, play, (), calls=calls, machine=machine())
 
 
 @lru_cache(maxsize=1)
@@ -79,18 +81,7 @@ def machine():
     return bankmap.from_pages(configs=configs, rom=rom)
 
 
-def _banked(image, play, calls):
-    got = runfacts.certify([image], play, (), calls=calls, machine=machine())
-    fetches = defaultdict(set)
-    for (addr, _), values in got.bank_fetches.items():
-        fetches[addr].update(values)
-    fetched = {a: frozenset(vs) for a, vs in fetches.items()}
-    own = {"edges": sorted(got.edges), "fetches": fetched, "cells": {}, "dead": [], "live": []}
-    record = dict(got.certificates[0], form="banked", own=own)
-    return replace(got, certificates=(record,), fetches=fetched)
-
-
-def _mapped(images, got):
+def mapped(images, got):
     """Whether a flat certificate depends on the port, ROM or RAM behind I/O."""
     for image in images:
         loaded, stored, code = facts.footprint(got, image)
