@@ -51,6 +51,12 @@ def test_port_selected_play(tmp_path, write):
     status, out, err = run_cli("why", dest, "pc:1014")
     assert status == 0 and "song state 1 (banked exact)" in out, err
     assert run_cli("why", dest, "cell:FB")[0] == 2
+    status, out, err = run_cli("why", dest, "cell:A000")
+    assert status == 0 and "bank 7 basic" in out and "bank 5 ram" in out, err
+    assert "148" in out
+    status, out, err = run_cli("why", dest, "cell:A000@1010")
+    assert status == 0 and "before $1010, song 2: 148" in out, err
+    assert run_cli("why", dest, "cell:D400@1010")[0] == 2
     assert run_cli("why", dest, "sides")[0] == 0
     assert run_cli("dis", path, "--run", "--synth", "--frames", "1")[0] == 0
     assert ask.main([path, "fact:load:1014:2194", "--calls", "1,2"], "ask") == 0
@@ -90,6 +96,10 @@ def test_mapped_witness(tmp_path, write):
     status, out, err = run_cli("why", dest, "side:1004-1006", "--expect", "synthetic")
     assert status == 0 and "closed" in out, err
     assert ask.main([path, "fact:load:100E@synthetic", "--frames", "1"], "ask") == 0
+    status, out, err = run_cli("why", dest, "cell:A000")
+    assert status == 0 and "synthetic run" in out and "bank 7 basic" in out, err
+    with pytest.raises(facts.Unproven, match="operand values"):
+        mapped.verify(img, 0x1001, witness._replace(facts=replace(witness.facts, bank_values={})))
     bad = replace(witness.facts, bank_accesses={})
     with pytest.raises(facts.Unproven, match="data by bank"):
         mapped.verify(img, 0x1001, witness._replace(facts=bad))
@@ -127,3 +137,39 @@ def test_return_sentinel_collision():
         mapped.replay(img, image, pc, got)
     with pytest.raises(facts.Unproven, match="failed to return"):
         mapped.replay(img, image, pc, replace(got, executed={pc}))
+
+
+def test_mapped_extent(write):
+    body = bytes.fromhex("60 a935 8501 a202 bd00a0 ca 10fa a937 8501 a202 bd00a0 ca 10fa 60")
+    raw = sid(image=body, play=0x1001, songs=1)
+    path = write("extent.sid", raw)
+    img = sid_image(raw)
+    (extent,) = run.extents(img)
+    assert (extent.start, extent.end) == (0xA000, 0xA003)
+    status, out, err = run_cli("why", path, "end:A001", "--frames", "1")
+    assert status == 0, err
+    assert "bank 5 ram" in out and "bank 7 rom" in out
+    assert "observed end $A003" in out
+
+
+def test_joint_inputs_and_mapped_operand_slots(write):
+    body = bytes.fromhex("60 a935 8501 ad0011 2d0111 d001 ea 60")
+    raw = sid(image=body.ljust(258, b"\0"), play=0x1001)
+    path = write("joint.sid", raw)
+    img = sid_image(raw)
+    data = proof.analyze(img, run.observe(img, 1))
+    (witness,) = data.synthetic.runs
+    assert [a for a, _, _ in witness.changed] == [0x1100, 0x1101]
+    assert (0x100B, 0x100E) in witness.facts.edges
+    for a in ("1100", "1101"):
+        status, out, err = run_cli("why", path, "cell:" + a, "--frames", "1")
+        assert status == 0, err
+        assert "bank 5 ram" in out and "synthetic run" in out
+
+
+def test_mapped_joint_input_held_by_init(write):
+    body = bytes.fromhex("a900 8d0011 60 a935 8501 ad0011 2d0111 d001 ea 60")
+    path = write("held.sid", sid(image=body.ljust(258, b"\0"), play=0x1006))
+    status, out, err = run_cli("why", path, "side:1010-1013", "--frames", "1")
+    assert status == 0, err
+    assert "open" in out and "incompatible joint input domains" in out

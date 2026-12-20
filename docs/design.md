@@ -75,9 +75,3 @@ one list of input events in frames, placed in cycles by the image's clock for ea
 freeze stays in frames, which awhbitahl counts) and for the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
 drives next to it, led by the disk image the program was loaded from in drive 8. `where` and
 `who-writes` are the app's own commands, dispatched before dejennings' parser as `debug` is: dejennings' `FrontEnd` adds options to its commands but no commands.
-
-## Library hooks wanted
-
-| Library | Hook | Why |
-|---|---|---|
-| awhbitahl | Per-operand and cell value facts for banked play | Banked layouts consume per-instruction accesses. Value queries need the additional evidence. |

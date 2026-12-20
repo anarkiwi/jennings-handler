@@ -76,7 +76,7 @@ def analyze(img, observed, want=(), calls=None, workers=pool.DEFAULT):
         else:
             targets = synthdomain.dispatched(bounds["dispatch"])[0]
     if got.banks is not None:
-        lay = extents.layout(got, images, [play], run.VOLATILE, lookup)
+        lay = extents.layout(got, images, [play], run.VOLATILE, lookup, machine=pool.machine())
         syn = synth.synth(
             states,
             play,

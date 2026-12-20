@@ -1,12 +1,15 @@
 """Links between the memory model, certified facts and their origins."""
 
+from collections import defaultdict
 from itertools import groupby
 from awhbitahl import coverage, synth, explain as slicing, synthdomain
 from awhbitahl.factsources import Sources
 from darc_cyty import cells
 from darc_cyty.because import because
 
-from . import proof, run, triage
+from vagrant_moses import memmap
+
+from . import mapped, proof, run, triage
 from .debug import _addr as addr
 
 
@@ -166,6 +169,15 @@ def _dispatch(data, a, pc):
 
 
 def _byte(data, a, end):
+    if data.got.banks is not None:
+        rows = [r for r in data.lay.mapped if a in range(r["start"], r["end"], r["stride"])]
+        if end and not rows:
+            raise run.RunError(f"no mapped extent at ${a:04X}")
+        return {"mapped": rows}, [
+            f'bank {r["bank"]} {r["space"]} {_access(r["pc"], r["store"], a)} '
+            f'base ${r["base"]:04X} stride {r["stride"]} observed end ${r["end"]:04X}'
+            for r in rows
+        ]
     rec = because(data.lay, cells.cells(data.lay), a)
     line = f'${a:04X} {rec["class"]} {rec["kind"]} {rec["why"]}'
     if rec["object"]:
@@ -184,10 +196,10 @@ def _byte(data, a, end):
     return rec, out
 
 
-def explain(data, query):
+def explain(data, query, img=None):
     kind, _, text = query.rpartition(":")
     if kind == "cell" and data.got.cells is None:
-        raise run.RunError("banked play has no cell values")
+        return _mapped_cell(data, query, text, img)
     if kind == "cell":
         return _cell(data, query, text)
     src = Sources(data.synthetic or data.got)
@@ -292,3 +304,37 @@ def interrupt_links(data, query, a, pc):
                 who = f"{source} handler ${handler:04X}" if source else "outside handler"
                 chain.append(f"{prefix} {who}: {_access(site,True,cell)} ({count} writes)")
     return answer(query, chain, data.scope, "observed")
+
+
+def _region(a, bank, store=False):
+    if a < 2:
+        return "port"
+    kind = memmap.region(a, bank)
+    return "ram" if store and kind != memmap.IO else memmap.REGIONS[kind]
+
+
+def _mapped_cell(data, query, text, img):
+    a, sep, p = text.partition("@")
+    a = addr(a)
+    groups = defaultdict(set)
+    origins = set()
+    if sep:
+        pc = addr(p)
+        for bank, song, v in mapped.samples(img, data, pc, a):
+            groups[bank, _region(a, bank), f"before ${pc:04X}, song {song}"].add(v)
+            origins.add("song")
+    else:
+        src = Sources(data.synthetic or data.got)
+        for key in src.have["bank_value"]:
+            q, store, bank, i, at, v = key
+            if at == a:
+                by = _reasons(src, "bank_value", key, origins)
+                how = f"{'store' if store else 'load'} ${q:04X} slot {i}, {by}"
+                groups[bank, _region(a, bank, store), how].add(v)
+    if not groups:
+        raise run.RunError(f"no cell {text}")
+    lines = [
+        f"cell ${a:02X} bank {bank} {region} {how}: {_ranges(values)}"
+        for (bank, region, how), values in sorted(groups.items())
+    ]
+    return answer(query, lines, run.scope(data.counts), triage.strongest(origins))

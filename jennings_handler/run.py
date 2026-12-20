@@ -722,7 +722,14 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
         print("no extents: play is not certified (%s): %s" % (scope(counts), e), file=sys.stderr)
         return []
     print("extents: play certified %s" % scope(counts), file=sys.stderr)
-    lay = layout.layout(got, images, [play], VOLATILE, lookup)
+    lay = layout.layout(
+        got,
+        images,
+        [play],
+        VOLATILE,
+        lookup,
+        machine=pool.machine() if got.banks is not None else None,
+    )
     return [dejennings.Extent(**e) for e in lay.extents()]
 
 
