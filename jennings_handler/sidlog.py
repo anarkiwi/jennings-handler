@@ -61,17 +61,17 @@ def _boot(img, ntsc, log_pc, media=None):
     return machine, chips
 
 
-def _free(machine, chips, frames, frame_pc, progress):
+def _free(machine, chips, frames, frame_pc, progress, absolute):
     """:func:`record` of a run that makes no call, from where ``machine`` is."""
     host = _Frames(machine, None, None, [], None, freerun.frame_cycles(machine.ntsc), None)
     host.marks = []
     host.arm([] if frame_pc is None else [frame_pc])
     begin = host.init = machine.cycle
     host.go(begin + (frames + 1) * host.every, desc="sidtrace" if progress else None)
-    return _framed(machine, chips, host, begin, frames, frame_pc is None)
+    return _framed(machine, chips, host, begin, frames, frame_pc is None, absolute)
 
 
-def _framed(machine, chips, host, begin, frames, by_irq):
+def _framed(machine, chips, host, begin, frames, by_irq, absolute):
     """The writes of ``chips`` grouped by frame from ``host``'s marks, or ``by_irq`` from the
     VIC's interrupt entries."""
     marks = host.marks
@@ -80,7 +80,7 @@ def _framed(machine, chips, host, begin, frames, by_irq):
     if len(marks) < frames:
         raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
     writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
-    return group(writes, [host.init, *marks], frames)
+    return group(writes, [host.init, *marks], frames, absolute)
 
 
 def writes_for_chip(base, chip):
@@ -89,7 +89,20 @@ def writes_for_chip(base, chip):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
-def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media=None):
+def record(
+    img,
+    start,
+    frames,
+    song,
+    play,
+    frame_pc,
+    inputs,
+    drives,
+    progress,
+    detail,
+    media=None,
+    absolute=False,
+):
     """Return init and play frames. The SID clock counts PHI1 cycles; with ``detail`` each
     write carries the instruction PC and most recent data-load address
     (-1 when unavailable). A ``start`` of None runs on from the reset with ``media``'s
@@ -100,7 +113,7 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
     machine, chips = _boot(img, ntsc, detail, media)
     peripherals.prepare(machine, inputs, drives)
     if start is None:
-        return _free(machine, chips, frames, frame_pc, progress)
+        return _free(machine, chips, frames, frame_pc, progress, absolute)
     first = freerun.Call(start)
     repeat = None
     if play is not None:
@@ -123,10 +136,10 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
     host.go(begin + budget, desc="sidtrace" if progress else None, plays=plays)
     if plays is not None and host.played < plays:
         raise ValueError(f"completed {host.played} of {plays} play calls")
-    return _framed(machine, chips, host, begin, frames, play is None and frame_pc is None)
+    return _framed(machine, chips, host, begin, frames, play is None and frame_pc is None, absolute)
 
 
-def group(writes, boundaries, frames):
+def group(writes, boundaries, frames, absolute=False):
     groups = [[] for _ in range(frames + 1)]
     index = 0
     for cycle, *fields in writes:
@@ -134,5 +147,5 @@ def group(writes, boundaries, frames):
             index += 1
         if index > frames:
             break
-        groups[index].append((cycle - boundaries[index], *fields))
+        groups[index].append((cycle if absolute else cycle - boundaries[index], *fields))
     return groups

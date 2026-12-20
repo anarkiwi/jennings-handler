@@ -208,3 +208,36 @@ def test_sample_and_music():
     assert sites[0x1062, 0xD418, "nmi", 0x1060] == 10
     assert data.observed.entries[0x1060] == "nmi"
     assert data.observed.entries[0x1040] == "irq"
+
+
+@pytest.mark.parametrize("tune", [sid(), interrupt_sid("nmi")])
+def test_reglog(write, capsys, tmp_path, tune):
+    path = write("t.sid", tune)
+    log = tmp_path / "t.log"
+    args = "sidtrace", path, "--frames", "3"
+    assert run_main(capsys, *args, "--export-reglog", str(log))[0] == 0
+    rows = [line for line in log.read_text().splitlines() if not line.startswith("#")]
+    clocks = [int(line.split()[0]) for line in rows]
+    assert len(clocks) >= 3 and clocks == sorted(clocks)
+    compare = *args, "--compare-reglog", str(log)
+    assert run_main(capsys, *compare)[0] == 0
+    log.write_text("\n".join(rows[:-1]))
+    status, out, _ = run_main(capsys, *compare)
+    assert status == 1 and f"MISMATCH write {len(rows)}" in out
+    rows[0] = f"{clocks[0]+1} " + rows[0].split(" ", 1)[1]
+    log.write_text("\n".join(rows))
+    status, out, _ = run_main(capsys, *compare)
+    assert status == 1 and "MISMATCH write 1" in out
+    log.write_text("bad register log")
+    assert run_main(capsys, *compare)[0] == 2
+    assert run_main(capsys, *args, "--export-reglog", str(log))[0] == 2
+    assert log.read_text() == "bad register log"
+
+
+def test_absolute_group_clock():
+    from jennings_handler import sidlog  # pylint: disable=import-outside-toplevel
+
+    writes = [(211, 1, 2), (256, 1, 3), (555, 2, 4), (789, 2, 5)]
+    marks = [200, 256, 543, 789]
+    assert sidlog.group(writes, marks, 2, absolute=True) == [[w] for w in writes[:3]]
+    assert sidlog.group(writes, marks, 2) == [[(11, 1, 2)], [(0, 1, 3)], [(12, 2, 4)]]
