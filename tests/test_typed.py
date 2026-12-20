@@ -136,8 +136,14 @@ fetch lda ($fb),y
 
 
 @pytest.mark.parametrize("options", [(), ("--run", "--frames", "1")])
-def test_inline_scan_preserves_code_boundaries_in_the_listing(write, capsys, options):
-    body, sym = acme.assemble(INLINE)
+@pytest.mark.parametrize("nested", [False, True])
+def test_inline_scan_preserves_code_boundaries_in_the_listing(write, capsys, options, nested):
+    code = (
+        INLINE.replace("fetch lda ($fb),y", "fetch jsr read") + "read lda ($fb),y\n     rts\n"
+        if nested
+        else INLINE
+    )
+    body, sym = acme.assemble(code)
     path = write("scan.prg", prg(0x801, BASIC[:12] + body))
     args = "dis", path, *options
     status, out, err = run_main(capsys, *args)

@@ -256,6 +256,9 @@ def _evidence(rec):
     out = [f"{rec.kind}: {rec.why}"] if rec.kind != rec.outcome or not rec.why else []
     if rec.decides:
         out.append(f"decided by {rec.decides}")
+    for pc, flag, value in rec.conditions:
+        source = flag if isinstance(flag, str) else f"${flag:04X}"
+        out.append(f"condition ${pc:04X} {source}={value}")
     if rec.needs:
         out.append("needs " + " ".join(f"${a:04X}" for a in rec.needs))
     for operand in rec.operands:
@@ -280,6 +283,14 @@ def _accesses(src, a, pc, origins):
     for key in sorted(src.have["access"]):
         if key[0 if pc else 2] == a:
             out.append(_access(*key) + ": " + _reasons(src, "access", key, origins))
+    for key in sorted(src.have["bank_jump"]):
+        q, bank, ptr, target = key
+        high = (ptr & 0xFF00) | ((ptr + 1) & 255)
+        if a in ((q,) if pc else (ptr, high)):
+            out.append(
+                f"bank {bank} dispatch ${q:04X} via {_region(ptr,bank)} "
+                f"(${ptr:04X}) to ${target:04X}: " + _reasons(src, "bank_jump", key, origins)
+            )
     for key in sorted(src.have["bank_access"]):
         q, store, bank, addr_ = key
         if (q if pc else addr_) == a:

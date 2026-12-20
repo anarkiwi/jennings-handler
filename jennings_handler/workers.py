@@ -82,9 +82,12 @@ def machine():
 
 
 def mapped(images, got):
-    """Whether a flat certificate depends on the port, ROM or RAM behind I/O."""
+    """Whether a flat proof needs an indirect vector, port or banked memory view."""
+    fetched = got.fetches or {}
     for image in images:
         loaded, stored, code = facts.footprint(got, image)
+        if any(0x6C in fetched.get(q, (image[q],)) for q in got.executed):
+            return True
         bits = (image[1] | ~image[0]) & 7
         if needs_map(bits, loaded | code, stored):
             return True
