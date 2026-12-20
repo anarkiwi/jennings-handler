@@ -40,6 +40,11 @@ of its own. Each capability it presents belongs to a library:
 | Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
 | Profile | vagrant-moses `set_decode_hook`, `beam`; routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
 | Disassembly in the session | dejennings `insn_text` |
+| The current CPU: a drive's registers and memory | vagrant-moses `Machine.drive_cpu`, `drive_read`; its names and views from dejennings `space.space(MODEL)` (`hardware_name`, `region`) |
+| Drive breakpoints and watchpoints | vagrant-moses `Machine.drive_breakpoint`, `drive_clear_breakpoint`, `drive_watchpoint(..., dummy=)`, `drive_watchpoints`, `drive_clear_watchpoint`; `last_stop` (`unit`, `chip` from `machine.DRIVE_CHIPS`, `cycle` the drive's), `pending_hits(unit)`, `pending_break(unit)`, `drop_hits(unit)`; conditions in the app |
+| Drive step, over, out, run to | vagrant-moses drive breakpoints on every address the next instruction may start at (`drivecpu.next_pcs` over dejennings `decode`), `Machine.run(limit, boundary=True)`, `drop_hits(unit)` |
+| Drive reverse step | jennings `Checkpoints` (`saved` clones, `seek`) and the drive step on a clone; a drive breakpoint on the target, matched by its drive cycle |
+| Who wrote a drive byte | vagrant-moses `drive_watchpoint(unit, addr, addr, "w", dummy=True)` on a clone of the start (`Checkpoints.first()`) |
 
 The app's `Front` is a dejennings `cli.FrontEnd`: it adds the app's options to dejennings'
 parser and help, loads with the app's loader, and with `--run` gives dejennings the oracle of
@@ -63,3 +68,5 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | Library | Hook | Why |
 |---|---|---|
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
+| vagrant-moses | a drive step: run until drive UNIT starts its next instruction, as `run(cycle + 1, boundary=True)` does for the C64 | a drive step sets drive breakpoints on the 6502 successors the app works out (`drivecpu.next_pcs`) |
+| vagrant-moses | a drive instruction trace on a `Machine` (starts and cycles, as the standalone `Drive(trace=True)` gives) | a drive's `back` lists its instruction starts by stepping a clone one instruction at a time |

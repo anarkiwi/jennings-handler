@@ -29,7 +29,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 
 | # | Gap | Owner | State |
 |---|---|---|---|
-| G1 | Session engine: load, boot, run, pause, step into/over/out, run to, registers and banked memory | app over vagrant-moses `kernal.boot`, `Program`, `beam` | done (`debug`, `jennings_handler.session`) |
+| G1 | Session engine: load, boot, run, pause, step into/over/out, run to, registers and banked memory | app over vagrant-moses `kernal.boot`, `Program`, `beam` | done (`debug`, `jennings_handler.session`; each drive's CPU too, G11) |
 | G2 | Breakpoints with conditions, memory watchpoints | vagrant-moses `Machine.breakpoint`, `Machine.watchpoint`/`last_stop`; app (expressions over registers, beam, banked memory, the access) | done (execute, read and write) |
 | G3 | Reverse stepping and who wrote this byte | jennings `replay.Checkpoints` (`pin_first`: replays reach back to the session's start); vagrant-moses `clone`, `digest`, `run(limit, boundary=True)`, `Recorder.writer`/`watch` | done (drives attached included, vagrant-moses 0.40.0) |
 | G4 | Live listing fed by the session's facts | app, dejennings (incremental descent) | open |
@@ -39,6 +39,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | G8 | Symbols in: KickAss `.dbg`, VICE labels, ld65 debug info | dejennings | open |
 | G9 | Proof-backed queries: is this side reachable, what can this cell hold here, does this routine repeat | app over cloudchaymber and awhbitahl | open |
 | G10 | Profiler: cycles per routine and per raster line | vagrant-moses decode hook, `beam`; app (call-stack attribution) | done; a native profile is a vagrant-moses hook ([hooks](design.md#library-hooks-wanted)) |
+| G11 | Drive-CPU debugging: a current CPU, drive breakpoints and watchpoints, step into/over/out, run to, reverse steps, who wrote, registers and memory in the drive's space | vagrant-moses 0.43.0 drive stops (`drive_breakpoint`, `drive_watchpoint`, `Stop.unit`), `drive_cpu`, `drive_read`; dejennings `space`; app (`cpu`, the drive step's successors) | done (`debug` `cpu UNIT`); a native drive step and drive trace are vagrant-moses hooks ([hooks](design.md#library-hooks-wanted)) |
 
 ## Protection and obfuscation
 

@@ -12,6 +12,7 @@ from vagrant_moses import smc
 from . import drives, inputs
 from .expr import ExprError
 from .load import load
+from .drivecpu import cpu_name, tag
 from .session import KINDS, VIEWS, Session, SessionError, known_old, names
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
@@ -65,6 +66,16 @@ def _flags(p):
     return "".join(f if p >> (7 - k) & 1 else "." for k, f in enumerate(_FLAGS))
 
 
+def unit_of(text):
+    """The CPU ``text`` names: None for ``c64``, else a drive unit number."""
+    if text.lower() == "c64":
+        return None
+    try:
+        return int(text, 10)
+    except ValueError as e:
+        raise CommandError("cpu c64|UNIT: not a CPU %r" % text) from e
+
+
 def _name(entry):
     if entry is None:
         return "(start)"
@@ -103,15 +114,25 @@ class Debugger:
         except (SessionError, ExprError) as e:
             raise CommandError(str(e)) from e
 
+    def prompt(self):
+        """The interactive prompt, naming the current CPU."""
+        return "(jh %s) " % ("c64" if self.s.cpu is None else self.s.cpu)
+
     def where(self, stop=None):
-        """The stop, the instruction at pc and the registers."""
+        """The stop, the instruction at the current CPU's pc and its registers."""
         if stop is not None:
             self.say(("%s %s" % (stop.reason, stop.detail)).rstrip())
         img, pc = self.s.image(), self.s.pc
-        n, text = dejennings.insn_text(img, pc, upper=True)
+        n, text = dejennings.insn_text(img, pc, self.s.labels(), upper=True)
         raw = " ".join("%02X" % img[(pc + k) & 0xFFFF] for k in range(n))
         self.say("  %04X  %-8s  %s" % (pc, raw, text))
         r, (f, ln, lc) = self.s.regs(), self.s.beam()
+        if self.s.cpu is not None:
+            self.say(
+                "  drive %d A=%02X X=%02X Y=%02X SP=%02X P=%s  cycle %d"
+                % (self.s.cpu, r["a"], r["x"], r["y"], r["sp"], _flags(r["p"]), r["cycle"])
+            )
+            return
         self.say(
             "  A=%02X X=%02X Y=%02X SP=%02X P=%s $00=%02X $01=%02X  cycle %d  beam %d:%d:%d"
             % (
@@ -164,10 +185,21 @@ def _unwatch(d, args):
 def _breaks(d, args):
     del args
     for b in d.s.breaks.values():
-        d.say("break $%04X" % b.pc + (" if %s" % b.cond.text if b.cond else ""))
+        d.say("break %s$%04X" % (tag(b.unit), b.pc) + (" if %s" % b.cond.text if b.cond else ""))
     for w in d.s.watches:
         span = "$%04X" % w.lo + ("-$%04X" % w.hi if w.hi != w.lo else "")
-        d.say("watch %s %s" % (span, w.kind) + (" if %s" % w.cond.text if w.cond else ""))
+        cond = " if %s" % w.cond.text if w.cond else ""
+        d.say("watch %s%s %s%s" % (tag(w.unit), span, w.kind, cond))
+
+
+def _cpu(d, args):
+    if len(args) > 1:
+        raise CommandError("cpu [c64|UNIT]")
+    if args:
+        d.s.select(unit_of(args[0]))
+    units = " ".join("%d" % u for u in sorted(d.s.units)) or "none"
+    d.say("cpu %s (drives: %s)" % (cpu_name(d.s.cpu), units))
+    d.where()
 
 
 def _limit(d, args):
@@ -222,17 +254,20 @@ def _mem(d, args):
     view = args[-1].lower() if args[-1].lower() in VIEWS else "cpu"
     rest = [a for a in args[1:] if a.lower() not in VIEWS]
     at, n = _addr(args[0]), _count(rest[0]) if rest else 16
-    got = d.s.mem(at, n, view)
+    got, labels = d.s.mem(at, n, view), d.s.labels() or {}
+    head = view if d.s.cpu is None else "%d:%s" % (d.s.cpu, view)
     for k in range(0, n, 16):
-        d.say("%s %04X  %s" % (view, (at + k) & 0xFFFF, " ".join(map(_hex, got[k : k + 16]))))
+        a = (at + k) & 0xFFFF
+        name = "  %s" % labels[a] if a in labels else ""
+        d.say("%s %04X  %s%s" % (head, a, " ".join(map(_hex, got[k : k + 16])), name))
 
 
 def _dis(d, args):
     at = _addr(args[0]) if args else d.s.pc
     n = _count(args[1]) if len(args) > 1 else 8
-    img = d.s.image()
+    img, labels = d.s.image(), d.s.labels()
     for _ in range(n):
-        size, text = dejennings.insn_text(img, at, upper=True)
+        size, text = dejennings.insn_text(img, at, labels, upper=True)
         raw = " ".join("%02X" % img[(at + k) & 0xFFFF] for k in range(size))
         mark = ">" if at == d.s.pc else " "
         d.say("%s %04X  %-8s  %s" % (mark, at, raw, text))
@@ -243,6 +278,9 @@ def _who(d, args):
     if len(args) != 1:
         raise CommandError("who ADDR")
     got = d.s.who(_addr(args[0]))
+    if d.s.cpu is not None:
+        _drive_who(d, got)
+        return
     w = got.writer
     if w is not None:
         d.say(
@@ -259,6 +297,23 @@ def _who(d, args):
         d.say(
             "  cycle %d  $%04X  %s -> $%02X  %-6s %s"
             % (row["cycle"], row["pc"], was, row["value"], target, smc.WRITERS[row["kind"]])
+        )
+    if got.dropped:
+        d.say("  (%d earlier writes)" % got.dropped)
+
+
+def _drive_who(d, got):
+    head = "who drive %d $%04X" % (got.unit, got.addr)
+    if not got.writes:
+        d.say("%s: not written since the start" % head)
+        return
+    last = got.writes[-1]
+    d.say("%s: $%04X, on drive cycle %d" % (head, last.pc, last.cycle))
+    for hit in got.writes:
+        dummy = " (dummy)" if hit.dummy else ""
+        d.say(
+            "  cycle %d  $%04X  $%02X -> $%02X  %s%s"
+            % (hit.cycle, hit.pc, hit.old, hit.value, hit.chip, dummy)
         )
     if got.dropped:
         d.say("  (%d earlier writes)" % got.dropped)
@@ -304,6 +359,7 @@ def _help(d, args):
 
 
 COMMANDS = {
+    "cpu": _cpu,
     "break": _break,
     "delete": _delete,
     "watch": _watch,
@@ -340,14 +396,15 @@ ALIASES = {
     "p": "print",
 }
 HELP = {
+    "cpu [c64|UNIT]": "the CPU the other commands act on: the C64's or drive UNIT's",
     "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
     "delete [ADDR]": "remove a breakpoint (all without ADDR)",
     "watch LO[-HI] [r|w|rw] [if EXPR]": (
         "stop after a read, write (default) or either of LO..HI (value, old, addr, wpc)"
     ),
     "unwatch": "remove every watchpoint",
-    "breaks": "list breakpoints and watchpoints",
-    "run [N|Nf]": "run until a stop, N cycles or N frames at most",
+    "breaks": "list every CPU's breakpoints and watchpoints",
+    "run [N|Nf]": "run until any CPU's stop, N cycles or N frames at most",
     "step [N]": "execute N instructions",
     "next [N]": "step over JSR",
     "finish": "step out of the current routine",
@@ -394,9 +451,10 @@ def image_options(ap, what="any input the app loads"):
 def parser(prog):
     ap = argparse.ArgumentParser(
         prog=prog,
-        description="A debugger session on a booted C64 (vagrant-moses): run, step into, over "
-        "and out, breakpoints with conditions, read and write watchpoints, reverse steps, who "
-        "wrote a byte, banked memory views and a profile. Commands: %s." % ", ".join(COMMANDS),
+        description="A debugger session on a booted C64 (vagrant-moses) and its disk drives' "
+        "CPUs: run, step into, over and out, breakpoints with conditions, read and write "
+        "watchpoints, reverse steps, who wrote a byte, banked memory views and a profile. "
+        "Commands: %s." % ", ".join(COMMANDS),
     )
     image_options(ap)
     ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
@@ -478,7 +536,7 @@ def _interactive(d, prog):
     d.where()
     while True:
         if tty:
-            print("(jh) ", end="", flush=True)
+            print(d.prompt(), end="", flush=True)
         line = sys.stdin.readline()
         if not line:
             return 0

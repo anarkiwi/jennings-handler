@@ -294,10 +294,11 @@ decimal, `Nf` is N frames. A script stops at its first error.
 
 | Command | Does |
 |---|---|
+| `cpu [c64\|UNIT]` | the CPU the commands below act on: the C64's (the default) or drive UNIT's; without an argument, the current one and the drives attached |
 | `break ADDR [if EXPR]`, `delete [ADDR]` | stop before executing ADDR when EXPR holds |
 | `watch LO[-HI] [r\|w\|rw] [if EXPR]` (`w`), `unwatch` | stop after an instruction reading (`r`), writing (`w`, the default) or either (`rw`) LO..HI; EXPR also reads `value`, `old`, `addr`, `wpc` |
-| `breaks` | list them |
-| `run [N]` (`c`) | run until a stop, at most N |
+| `breaks` | list them, every CPU's |
+| `run [N]` (`c`) | run the whole machine until any CPU's stop, at most N |
 | `step [N]` (`s`), `next [N]` (`n`), `finish` (`out`), `until ADDR` (`to`) | step into, over a `JSR`, out (until the stack rises above its height now), run to |
 | `back [N]`, `seek CYCLE` | undo N instructions (to the start when fewer ran); go to the first instruction at or after CYCLE |
 | `regs` (`r`), `beam` | registers, `$00`/`$01`, cycle and beam (frame, line, line cycle) |
@@ -310,6 +311,39 @@ decimal, `Nf` is N frames. A script stops at its first error.
 A stop prints its reason (`step`, `break`, `watch`, `done`, `limit`, `jam`, `back`, `start`),
 the instruction at pc and the registers. A watch stop names the access: `$0401 = $03 (was $02)
 by $1203` for a write, `$0400 read $01 by $1200` for a read.
+
+### Drive CPUs
+
+`cpu UNIT` makes an attached drive's CPU the current one (`cpu 9` with no drive 9 is an error);
+`step`, `next`, `finish`, `until`, `back`, `break`, `delete ADDR`, `watch`, `regs`, `mem`,
+`dis`, `who` and `print` then act on it, in its own address space, and the interactive prompt
+is `(jh 8)` (`(jh c64)` for the C64). `profile` is the C64's only; `run`, `seek` and `beam` are
+the machine's. A drive's stops and breakpoints are tagged with it; the C64's are not:
+
+```
+$ jennings-handler debug mw.d64 --do "cpu 8; break 0500; run; step; watch 0510; run; back"
+> run
+break drive 8 $0500
+  0500  A9 5A     LDA #$5A
+  drive 8 A=45 X=03 Y=00 SP=43 P=..-B..ZC  cycle 2559141
+> step
+step
+  0502  8D 10 05  STA BUF2+$10
+  drive 8 A=5A X=03 Y=00 SP=43 P=..-B...C  cycle 2559143
+> run
+watch drive 8 $0510 = $5A (was $00) ram by $0502
+  0505  60        RTS
+...
+```
+
+A drive's registers line has its own cycle count (its clock, from the machine's cycle 0). Its
+`dis` and `regs` name operands by its model's dejennings address space (`VIA1_PB`, `JOB0`,
+`BUF2+$10`), as `--space 1541` does, and `mem` names each row's first address the same way. Its
+`mem` views are its CPU's (`cpu`) and the parts of it that space calls `ram`, `rom` and `io`.
+A watch stop on a drive names the chip the access reached (`ram`, `via1`, `via2`, `cia`, `wd`,
+`rom`, `open`). Conditions on a drive's stops read its registers and memory (`cpu()` and the
+views); `frame`, `line`, `lc` and `port` are the C64's. `who ADDR` on a drive lists the writes
+to its byte since the start (`cycle N  $PC  $00 -> $5A  ram`).
 
 Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port`
 and `cpu() ram() rom() io()` of an address, with `+ - * / % & | ^ << >> ~`, comparisons,
@@ -359,6 +393,29 @@ How it works, each part a library call:
   `clone()` copies the drives with their disks and `digest()` covers the serial bus. A machine
   that refuses `clone()` (vagrant-moses refuses it with the SMC recorder armed) runs forward
   only: `back`, `seek` and `who` are errors.
+- A drive's breakpoints and watchpoints are vagrant-moses' drive stops (`drive_breakpoint`,
+  `drive_watchpoint`, numbered per unit), set and cleared with the C64's. Any CPU's stop ends a
+  run with the whole machine at one moment: the drive before the instruction (a breakpoint) or
+  after the access (a watch), the C64 at its first instruction start after it and the other
+  drives within an instruction (`last_stop.unit` names the CPU). The C64's steps pass over the
+  drives' stops as over its own, running on until the C64 has moved.
+- A drive step sets a drive breakpoint on every address the drive's next instruction may start
+  at (`jennings_handler.drivecpu.next_pcs`: the static successors and `JSR` callee from
+  dejennings `decode`, the return an `RTS` or `RTI` pulls, a `JMP (ind)` target with and without
+  the page wrap, and the NMI, reset and IRQ vectors for an interrupt taken after it), runs to the
+  first stop of that drive after where it stood, passing over the rest, and clears them.
+  vagrant-moses has no drive step of its own (a drive's `run(cycle + 1, boundary=True)`), so
+  the successors are the app's. `next` and `finish` step it so, `until` sets one breakpoint.
+- Checkpoints are taken only where no CPU has a hit or breakpoint stop waiting
+  (`pending_hits(unit)`, `pending_break(unit)`) and no drive stands at a stop: a drive stopped
+  behind the C64 is in a state a run with no stops never reaches at that C64 cycle, so a replay
+  passing such a checkpoint would differ from its digest. `seek` forward clears the stops first.
+- A drive's `back N` replays a clone of the latest checkpoint where the drive stood before its
+  present instruction, stepping the drive to list its instruction starts up to now; then it
+  replays from that checkpoint (`Checkpoints.seek`) to the Nth start back by a drive breakpoint
+  there, stopping on the arrival with that drive cycle. The machine it reaches has the digest
+  the forward run had there. `who` on a drive replays a clone of the start under a drive
+  watchpoint on the byte (`dummy=True`), keeping the writes before the drive's present cycle.
 - The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
   call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
   the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
