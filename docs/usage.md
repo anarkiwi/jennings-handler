@@ -394,7 +394,30 @@ cycle 136  $0400  $20 -> $EE  by $0816 (cpu, op $9D)
 `run.where(img, frames, value, at)` and `run.who_writes(img, frames, lo, hi, at, limit)` give
 the same from Python.
 
+## Disk survey
+
+`jennings-handler survey ROOT --out DIR [--limit N] [--workers auto|N]` scans GCR disk
+images in a tree, including nested zip files. The first run caches a listing in
+`items.json`. Repeat with the same root and output directory to resume from the saved
+`part-*.npz` tables, or omit ROOT to report only the completed parts. Use a fresh output
+directory to inventory a changed tree. The command prints JSON totals. In
+`DIR/summary.json`, `pairs` gives aggregate agreement and `image_pairs` lists the number of
+compared tracks and their mean agreement per matched NIB-family and G64 image.
+
 ## Track map
+
+`jennings-handler tracks IMAGE --compare OTHER` maps IMAGE with matching tracks from OTHER
+as additional revolutions. Both images must use the same recording family. Missing and
+extra keys refer to GCR halftrack keys or MFM cylinder/head pairs. A 1581 Read Track
+capture archive (`.npz`) or directory also works as either input.
+
+`--json` includes each track's revolution count. GCR DISAGREE regions give the covered
+reference byte range in `byte_start` and `byte_end`, relative to the map's bit origin.
+For multi-revolution MFM tracks, `disagreements` identifies sectors by C/H/R and copy,
+and `weak_bytes` gives the revolution and payload byte ranges differing from the per-byte
+mode. The first read breaks ties. Offsets and revolution numbers start at zero, and ends
+are exclusive.
+
 
 `jennings-handler tracks IMAGE [--file NAME] [--all] [--json]` maps the tracks of a GCR disk
 image (D64, D71, G64, G71, NIB, NBZ, P64, SCP or a KryoFlux stream set: a directory, a stream

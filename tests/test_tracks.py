@@ -9,6 +9,10 @@ from conftest import BASIC, d64, d81, imd_image, prg, run_cli, scp_image, zipped
 from vagrant_moses.images import (
     D71,
     G64Track,
+    Nib,
+    NibEntry,
+    write_nib,
+    mfmcap,
     gcr,
     p64,
     read_d64,
@@ -20,6 +24,7 @@ from vagrant_moses.images import (
 from vagrant_moses.images import image as captures
 from vagrant_moses.images import imd
 from vagrant_moses.images.convert import d64_to_g64
+from vagrant_moses.images.nib import NIB_TRACK
 from vagrant_moses.images.sector import SectorError
 
 from jennings_handler.tracks import STANDARD
@@ -235,3 +240,54 @@ def test_a_1581_disks_bad_data_and_missing_sector_are_flagged(write):
     assert lines[2].split()[:5] == ["5", "non-standard", "5", "9/10", "bad_data:1"]
     assert lines[4].split() == ["10", "non-standard", "5", "9/10", "rnf:1", "header", "1"]
     assert lines[5].split() == ["ID_MISSING", "whole", "track,", "unconfirmed"]
+
+
+def test_paired_d81_reports_payload_offsets(write):
+    path = write("clean.d81", D81)
+    changed = bytearray(D81)
+    changed[3:6] = bytes(b ^ 1 for b in changed[3:6])
+    other = write("changed.d81", changed)
+    got = tracks(path, "--compare", other)
+    rows = [row for row in got["tracks"] if row["disagreements"]]
+    assert len(rows) == 1 and rows[0]["revolutions"] == 2
+    assert rows[0]["disagreements"][0]["variants"] == 2
+    (weak,) = rows[0]["weak_bytes"]
+    assert (weak["start"], weak["end"], weak["rev"]) == (3, 6, 1)
+    assert "payload bytes [3,6)" in cli(path, "--compare", other)[1]
+    assert cli(path, "--compare", write("other.d64", CLEAN))[0] == 1
+
+
+def test_paired_gcr_and_corpus_resume(write, tmp_path):
+    image = d64_to_g64(read_d64(CLEAN), progress=False)
+    data = image.tracks[2].data
+    nib = write_nib(Nib([NibEntry(2, 3, np.resize(data, NIB_TRACK))]))
+    path = write("disk.nib", nib)
+    other = write("disk.g64", write_g64(image))
+    got = tracks(path, "--compare", other)
+    assert got["tracks"][0]["revolutions"] == 2
+    assert got["missing"] == [] and len(got["extra"]) == 34
+    image.tracks[2].data[100:112] ^= 1
+    assert "reference bytes" in cli(path, "--compare", write("changed.g64", write_g64(image)))[1]
+    out = tmp_path / "survey"
+    args = ["survey", "--workers", "1", "--out", str(out)]
+    assert run_cli(*args)[0] == 1
+    code, text, err = run_cli(*args, str(tmp_path))
+    assert code == 0, err
+    assert json.loads(text)["surveyed"] == 3
+    saved = json.loads((out / "summary.json").read_text(encoding="utf8"))
+    (pair,) = saved["image_pairs"]
+    assert pair["tracks"] == 1 and pair["mean_agreement"] == pytest.approx(1)
+    assert json.loads(run_cli(*args, str(tmp_path))[1])["surveyed"] == 0
+    assert json.loads(run_cli(*args)[1])["pairs"] == saved["pairs"]
+    assert run_cli(*args, "--limit", "-1")[0] == 1
+    assert run_cli(*args, str(tmp_path / "absent"))[0] == 1
+
+
+def test_mfm_capture_archive(tmp_path):
+    one = captures.loads(D81, "disk.d81").captures[0]
+    path = tmp_path / "captures.npz"
+    mfmcap.save_captures(path, [one, one])
+    got = tracks(str(path))
+    assert got["format"] == "capture"
+    (row,) = got["tracks"]
+    assert row["revolutions"] == 2 and row["weak_bytes"] == []

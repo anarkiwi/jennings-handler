@@ -6,11 +6,13 @@ syncs, and the regions that differ from a DOS-formatted track."""
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
+from pathlib import Path
 import json
 import sys
 
 import numpy as np
-from vagrant_moses.images import disks, gcr
+from vagrant_moses.images import disks, gcr, mfmcap
 from vagrant_moses.images import image as captures
 from vagrant_moses.images.diskmap import KIND_CLASS, Cls, Kind, Stability, disk_map
 from vagrant_moses.images.g64 import SIDE1
@@ -170,6 +172,45 @@ def mfm_rows(dmap):
     return out
 
 
+def _records(data):
+    return [dict(zip(data.dtype.names, values)) for values in data.tolist()]
+
+
+def _details(image, dmap):
+    got = rows(dmap)
+    for row, count in zip(got, dmap.revs):
+        row["revolutions"] = int(count)
+        if count < 2:
+            continue
+        if "mode" in row:
+            key = int(row["track"]), row["side"]
+            agreement, weak = mfmcap.compare_revolutions(image.tracks[key])
+            row["disagreements"] = _records(agreement[~agreement["stable"]])
+            row["weak_bytes"] = _records(weak)
+            if row["disagreements"]:
+                row["kind"] = "weak"
+        else:
+            for region in row["regions"]:
+                if region["kind"] == "DISAGREE":
+                    region["byte_start"] = region["start"] // 8
+                    region["byte_end"] = (region["end"] + 7) // 8
+    return got
+
+
+def _differences(row):
+    for rec in row.get("disagreements", ()):
+        yield (
+            "       C{c} H{h} R{r} copy {copy}: {variants} variants, {ok}/{reads} OK".format(**rec)
+        )
+    for weak in row.get("weak_bytes", ()):
+        yield "       C{c} H{h} R{r} copy {copy} rev {rev} payload bytes [{start},{end})".format(
+            **weak
+        )
+    for region in row["regions"]:
+        if "byte_start" in region:
+            yield "       rev {rev} reference bytes [{byte_start},{byte_end})".format(**region)
+
+
 def _name(row):
     return ("%s/%d" % (row["track"], row["side"])) if row["side"] else row["track"]
 
@@ -235,6 +276,7 @@ def map_lines(name, got, every=False):
             errors = " ".join("%d:%d" % e for e in sorted(r["errors"].items())) or "-"
             out.append(ROW % (_name(r), r["kind"], zone, sectors, r["syncs"], errors, odd))
         out += _regions(r)
+        out.extend(_differences(r))
     return out
 
 
@@ -255,19 +297,50 @@ def parser(prog):
     ap.add_argument(
         "--file", metavar="NAME", help="the disk image in a container (name or pattern)"
     )
+    ap.add_argument(
+        "--compare", metavar="IMAGE", help="include another image as additional revolutions"
+    )
     ap.add_argument("--all", action="store_true", help="a row for every track")
     ap.add_argument("--json", action="store_true", help="every track as JSON")
     return ap
 
 
+def _load(path, member, progress):
+    source_path = Path(path)
+    if member is None and (source_path.suffix.lower() == ".npz" or source_path.is_dir()):
+        records = mfmcap.load_captures(source_path)
+        if records:
+            return source_path.name, "capture", mfmcap.MfmDisk.from_captures(records)
+    name, kind, source = disk_images(path, member)
+    return name, kind, disk_image(kind, source, name, progress)
+
+
 def tracks(args):
     """The lines ``tracks`` prints for ``args``."""
-    name, kind, source = disk_images(args.image, args.file)
     progress = sys.stderr.isatty()
-    got = rows(disk_map(disk_image(kind, source, name, progress), progress=progress))
+    name, kind, image = _load(args.image, args.file, progress)
+    report = {"image": name, "format": kind}
+    extra = None
+    if args.compare:
+        label, _, other = _load(args.compare, None, progress)
+        if isinstance(image, mfmcap.MfmDisk) != isinstance(other, mfmcap.MfmDisk):
+            raise CommandError("cannot compare MFM and GCR images")
+        missing = sorted(image.tracks.keys() - other.tracks.keys())
+        added = sorted(other.tracks.keys() - image.tracks.keys())
+        report.update(comparison=label, missing=missing, extra=added)
+        if isinstance(image, mfmcap.MfmDisk):
+            image = replace(
+                image, tracks={k: v + other.tracks.get(k, []) for k, v in image.tracks.items()}
+            )
+        else:
+            extra = [other]
+    got = _details(image, disk_map(image, captures=extra, progress=progress))
     if args.json:
-        return [json.dumps({"image": name, "format": kind, "tracks": got}, indent=1)]
-    return map_lines(name, got, args.all)
+        return [json.dumps(dict(report, tracks=got), indent=1)]
+    lines = map_lines(name, got, args.all)
+    if args.compare:
+        lines.append(f"Compared with {label}, missing keys {missing}, extra keys {added}")
+    return lines
 
 
 #: ``tracks`` as a query command (:data:`jennings_handler.query.COMMANDS`).
