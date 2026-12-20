@@ -326,3 +326,18 @@ def test_cancel_drive_goal_keeps_the_owed_rts_read(mw):
     assert m.pending_step(8) is None
     m.run(m.cycle + 1)
     assert m.last_stop.pc == RTS and m.last_stop.addr == hit.addr + 1
+
+
+@needs_roms
+def test_drive_live_history_symbols_and_rewind(capsys, mw):
+    code, out, err = debugs(
+        capsys,
+        mw,
+        "label 0500 host; cpu 8; label 0500 uploaded; label 0510 mark",
+        "break uploaded; run; live 2; step; back; cpu c64; symbols",
+    )
+    assert code == 0, err
+    assert "LDA #$5A  uploaded:  [ram break]" in out
+    assert "< 0500  A9 5A     LDA #$5A  ; cycle" in out
+    assert "> 0502  8D 10 05  STA mark" in out
+    assert out.rsplit("> symbols\n", 1)[1] == "host = $0500\n"

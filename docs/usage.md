@@ -521,6 +521,11 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `regs` (`r`), `beam` | registers, `$00`/`$01`, cycle and beam (frame, line, line cycle) |
 | `mem ADDR [N] [cpu\|ram\|rom\|io]` (`m`) | memory as the CPU sees it under `$01`, RAM, ROM or the I/O chips (`--` where a view has no side-effect-free byte, as the SID) |
 | `dis [ADDR] [N]` (`d`) | dejennings `insn_text` over the CPU's view |
+| `live [N\|off]` | show the last N instructions and N starting at pc at each stop, default 8 |
+| `label ADDR [NAME]`, `comment ADDR [TEXT]` | name or annotate this mapped address, omitting the name or text to clear it |
+| `symbols [FILE]` | list visible user symbols or import ACME, VICE or ld65 `-Ln` labels for this CPU |
+| `export FILE [vice\|acme]` | export visible labels for `dis --labels FILE` or another debugger, default VICE |
+| `save FILE`, `load FILE` | save or replace all labels and comments, across CPUs and mappings, as JSON |
 | `who ADDR` | the byte's last writer since the start and its latest writes, each with its target (`ram`, `vic`, `sid`, ...) |
 | `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
 | `serve [PORT]` | serve the machine to a VICE binary-monitor client on 127.0.0.1 (port 6502 by default) until it sends QUIT, then return to the prompt (*Serving the machine*) |
@@ -616,6 +621,39 @@ A watch stop on a drive names the chip the access reached (`ram`, `via1`, `via2`
 `rom`, `open`). Conditions on a drive's stops read its registers and memory (`cpu()` and the
 views); `frame`, `line`, `lc` and `port` are the C64's. `who ADDR` on a drive lists the writes
 to its byte since the start (`cycle N  $PC  $00 -> $5A  ram`).
+
+### Live disassembly and symbols
+
+```sh
+jennings-handler debug game.prg --symbols game.lbl --live 4 \
+  --do "break update; run; comment update frame loop; step; back; save game.json"
+jennings-handler debug game.prg --annotations game.json \
+  --do "live 4; until update; dis update 8; export game.vs"
+```
+
+`live` displays the selected CPU's recent instruction starts (`<`, with cycle)
+using the three bytes recorded at each start. These rows follow actual branches
+and calls. They use numeric operands because the history records no bank number.
+The `>` row starts at the current pc. It and subsequent rows decode the current
+memory mapping in address order. Each row shows its mapping and any active
+breakpoint. Unreadable bytes show `--` and suppress decoding. Use `live off`
+for single-instruction stops. History is bounded by the session's 4096 starts
+per CPU and can be shorter after replay. `back` and `seek` discard future
+starts. Neither edits the annotations.
+
+`--symbols FILE` (also `--labels`, repeatable) imports labels after
+`--annotations FILE`. Names are case sensitive. Use a name wherever a debugger
+command takes an address, `$FACE` for a numeric address that could name a
+symbol, and `@name` in expressions such as `print cpu(@counter)`. Commands
+resolve names when issued. Each label belongs to the CPU and storage visible
+when defined or imported, including the cartridge bank. A symbolic `break`
+or `until` waits for that mapping. A numeric breakpoint matches all mappings
+at the address. Each CPU has one breakpoint per address, and watchpoints
+observe address ranges across mappings. Switch CPU or bank before importing
+its labels. Use `save` to keep edits between sessions. The annotation file
+contains no machine state or breakpoints.
+
+### Conditions and execution
 
 Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port bank`
 and `cpu() ram() rom() io()` of an address, with `+ - * / % & | ^ << >> ~`, comparisons,

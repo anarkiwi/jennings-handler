@@ -1,0 +1,153 @@
+"""Live disassembly follows recorded execution and the machine's current mapping."""
+
+import io
+import json
+
+import pytest
+from asm import assemble
+from test_debug import debugs
+from test_media import crossing, session
+from test_session import LOOP, needs_roms, stub
+
+from jennings_handler import debug
+from jennings_handler.live import listing
+
+
+@pytest.fixture(name="loop")
+def fixture_loop(write):
+    return write("loop.bin", assemble(LOOP))
+
+
+def test_fetched_operands_survive_self_modification_and_rewind():
+    s = stub({0x1000: ["LDA #$15", "INC $1001", "JMP $1000"]})
+    d = debug.Debugger(s, out=io.StringIO())
+    d.run("label 1000 loop")
+    d.run("comment loop patched operand")
+    d.run("live 3")
+    d.run("step 3")
+    digest = s.m.digest()
+    text = d.out.getvalue()
+    assert "< 1000  A9 15     LDA #$15  ; cycle" in text
+    assert "> 1000  A9 16     LDA #$16  loop:  ; patched operand" in text
+    assert "JMP loop" in text
+    d.run("back 2")
+    rows = list(listing(d.notes, 0x1000, 3, live=True))
+    assert len(rows) == 4 and rows[0].startswith("< 1000  A9 15")
+    assert "A9 15" in rows[1] and "patched operand" in rows[1]
+    d.run("step 2")
+    assert s.m.digest() == digest
+    d.run("live off")
+    assert not d.window
+
+
+def test_breakpoints_symbols_and_export(capsys, write, loop, tmp_path):
+    acme = write("demo.sym", b"counter = $0400\nsub = $1100\n")
+    vice = write("demo.lbl", b"al C:1200 .copy\nal 001203 .store\n")
+    outpath = tmp_path / "out.lbl"
+    table = tmp_path / "out.sym"
+    path = tmp_path / "annotations.json"
+    code, out, err = debugs(
+        capsys,
+        loop,
+        "break sub if cpu(@counter) == 1; breaks; run; delete sub; until copy",
+        "label 0401 result; watch counter-result w if addr == @result; run",
+        "print @store; mem result 1; who result; comment copy write result",
+        f"save {path}; export {outpath}; export {table} acme",
+        extra=("--symbols", acme, "--symbols", vice, "--live", "2"),
+    )
+    assert code == 0, err
+    assert "break $1100 [ram]" in out and "sub:  [ram break]" in out
+    assert "done\n" in out and "LDA counter  copy:" in out
+    assert "watch $0401 = $01" in out and "who $0401: cpu at $1203" in out
+    assert "4611 $1203" in out and "cpu 0401  01  result" in out
+    assert "al C:1200 .copy" in outpath.read_text() and "store = $1203" in table.read_text()
+    code, out, err = debugs(capsys, loop, "dis copy 2; symbols", extra=("--annotations", str(path)))
+    assert code == 0, err
+    assert "LDA counter  copy:  ; write result" in out and "result = $0401" in out
+    code, out, err = debugs(capsys, loop, f"symbols {outpath}; break copy; run; load {path}; regs")
+    assert code == 0, err
+    assert "break $1200" in out and "write result" in out
+
+
+def test_live_observes_mapping_and_unreadable_bytes_without_io_side_effects():
+    s = stub({0x1000: ["LDA #$34", "STA $01", "NOP"]})
+    d = debug.Debugger(s, out=io.StringIO())
+    s.m.ram[0xD400] = 0xEA
+    s.m.ram[0xE000] = 0xE8
+    d.run("label e000 kernal")
+    d.run("comment e000 ROM entry")
+    digest = s.m.digest()
+    assert "<unreadable>" in next(listing(d.notes, 0xD400, 1))
+    assert "kernal:" in next(listing(d.notes, 0xE000, 1))
+    assert s.m.digest() == digest
+    s.step(2)
+    assert "E000  E8        INX" in next(listing(d.notes, 0xE000, 1))
+    assert "kernal" not in next(listing(d.notes, 0xE000, 1))
+    assert "NOP" in next(listing(d.notes, 0xD400, 1))
+    d.run("label e000 under")
+    s.back()
+    assert "kernal:  ; ROM entry" in next(listing(d.notes, 0xE000, 1))
+    assert s.mapping(0) == "port"
+
+
+@needs_roms
+def test_cartridge_label_guards_against_the_same_pc_in_another_bank():
+    s = session(crossing(), "cross.crt")
+    s.run_to(0x8009)
+    d = debug.Debugger(s, out=io.StringIO())
+    d.run("label 800b switch")
+    d.run("break switch")
+    d.run("run")
+    assert s.pc == 0x800B and s.bank() == 0
+    d.run("step")
+    assert s.bank() == 1 and "switch:" not in next(listing(d.notes, 0x800B, 1))
+    d.run("label 800b transfer")
+    d.run("run")
+    assert s.pc == 0x800B and s.bank() == 0
+    d.run("until transfer")
+    assert s.pc == 0x800B and s.bank() == 1
+    s.back(2)
+    assert s.bank() == 0 and "switch:" in next(listing(d.notes, 0x800B, 1))
+
+
+def test_storage_validation_and_editing(tmp_path):
+    d = debug.Debugger(stub(), out=io.StringIO())
+    d.run("label 1000 entry")
+    d.run("comment entry some text")
+    path = tmp_path / "bad.json"
+    for row in (
+        [None, "invalid", 123, "bar"],
+        [None, "ram", 65536, "bar"],
+        [None, "ram", 3, "bad label"],
+    ):
+        path.write_text(json.dumps({"schema": 1, "labels": [row], "comments": []}))
+        with pytest.raises(debug.CommandError):
+            d.run(f"load {path}")
+        assert d.addr("entry") == 0x1000
+    d.run("comment entry")
+    d.run("label entry")
+    assert not d.notes.comments and not d.notes.symbols
+    for cmd in (
+        "print @missing",
+        "load",
+        "save",
+        "label",
+        "comment",
+        "export foo other",
+        "live 2 3",
+        f"symbols {path}",
+    ):
+        with pytest.raises(debug.CommandError):
+            d.run(cmd)
+
+
+def test_opcode_patch_changes_instruction_boundaries_and_seek_forgets_it():
+    s = stub({0x1000: ["LDA #$42", "LDA #$EA", "STA $1000", "JMP $1000"]})
+    d = debug.Debugger(s, out=io.StringIO())
+    d.run("step 4")
+    rows = list(listing(d.notes, s.pc, 4, live=True))
+    assert rows[0].startswith("< 1000  A9 42     LDA #$42")
+    assert rows[4].startswith("> 1000  EA        NOP") and rows[5].startswith("  1001")
+    d.run("seek 0")
+    rows = list(listing(d.notes, s.pc, 4, live=True))
+    assert len(rows) == 4 and rows[0].startswith("> 1000  A9 42") and rows[1].startswith("  1002")

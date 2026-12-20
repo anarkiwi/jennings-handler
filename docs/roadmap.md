@@ -18,9 +18,10 @@ packer families and tape loaders with format-specific evidence and negative fixt
 
 ## Later
 
-- **Output (D5, D6, D9, G8):** a project file with comments and labels, label export, KickAss,
-  64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
-- **Front ends (G4, G5, G7):** a live listing, a VICE binary-monitor client, a DAP adapter.
+- **Output (D5, D6, D9, G8):** typed data and named extents in annotation files,
+  KickAss label export, KickAss and ld65 debug info, KickAss, 64tass and ca65
+  with proven round trips, HTML and `dot`.
+- **Front ends (G5, G7):** a VICE binary-monitor client, a DAP adapter.
 - **Media (P10, P18):** loader-family identification and VIC rendering.
 - **Layouts (D7, D8):** extend straight-line return-frame handling to data-dependent
   routines and extend observed types to text, character sets and bitmaps.
