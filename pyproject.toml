@@ -29,7 +29,8 @@ dependencies = [
     "darc-cyty>=0.9.0",
     "cloudchaymber>=0.16.0",
     "numpy>=1.24",
-    "vice-driver[numpy]>=0.8.1",
+    "pynuvie>=0.1.0",
+    "vice-driver[numpy]>=0.10.0",
     "tqdm>=4.60",
 ]
 

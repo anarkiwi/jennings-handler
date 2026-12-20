@@ -8,9 +8,10 @@ from pathlib import Path
 import sys
 
 import dejennings
-from vagrant_moses import smc
+from vagrant_moses import smc, binmon
+from vice_driver.screen import hex_grid
 
-from . import drives, inputs, live, inspection
+from . import drives, inputs, live, inspection, buslog
 from .expr import ExprError
 from .load import load
 from .drivecpu import cpu_name, tag
@@ -449,10 +450,56 @@ def _freeze(d, args):
     _cart(d, ())
 
 
+def _screen(d, args):
+    snap = binmon.screen(d.s.m)
+    if not args:
+        d.say(snap.text())
+    elif args == ["hex"]:
+        d.say("\n".join(hex_grid(snap)))
+    elif args == ["info"]:
+        d.say(
+            f"mode {snap.vic_mode} bank {snap.vic_bank} screen ${snap.screen_addr:04X} "
+            f"charset ${snap.charset_addr:04X} bitmap ${snap.bitmap_addr:04X}"
+        )
+    else:
+        raise CommandError("screen [hex|info]")
+
+
+def _wait(d, args):
+    if not args:
+        raise CommandError("wait EXPR or wait screen TEXT")
+    if args[0] == "screen":
+        text = " ".join(args[1:])
+        if not text:
+            raise CommandError("wait screen TEXT")
+        end = d.s.cycle + d.limit
+        while not binmon.screen(d.s.m).contains(text):
+            if d.s.cycle >= end:
+                raise CommandError("screen text not found")
+            stop = d.s.cont(min(d.frame, end - d.s.cycle))
+            if stop.reason != "limit":
+                raise CommandError(f"interrupted by {stop.reason}")
+        d.where()
+    else:
+        stop = d.s.wait_condition(d.notes.expand(" ".join(args)), d.limit)
+        d.where(stop)
+        if stop.reason != "done":
+            raise CommandError(f"condition not reached ({stop.reason})")
+
+
+def _bus(d, args):
+    if len(args) != 2:
+        raise CommandError("bus FILE FRAMES")
+    try:
+        buslog.capture(d.s, args[0], _count(args[1]))
+    except (RuntimeError, ValueError) as exc:
+        raise CommandError(str(exc)) from exc
+
+
 def _reu(d, args):
     try:
         inspection.reu_command(d, args)
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         raise CommandError(str(exc)) from exc
 
 
@@ -504,6 +551,9 @@ def _help(d, args):
 COMMANDS = {
     "cpu": _cpu,
     "reu": _reu,
+    "bus": _bus,
+    "screen": _screen,
+    "wait": _wait,
     "break": _break,
     "delete": _delete,
     "watch": _watch,
@@ -553,7 +603,10 @@ ALIASES = {
     "p": "print",
 }
 HELP = {
-    "reu [mem|dis BANK LO HI|save PATH]": "inspect or save expansion RAM",
+    "screen [hex|info]": "VIC text, codes or active memory bases",
+    "wait EXPR | wait screen TEXT": "run until a condition or screen text",
+    "bus FILE FRAMES": "save bus writes from a fork as revice RBT1",
+    "reu [mem|dis BANK LO HI|save PATH|dma N]": "inspect or save expansion RAM",
     "cpu [c64|UNIT]": "the CPU the other commands act on: the C64's or drive UNIT's",
     "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
     "delete [ADDR]": "remove a breakpoint (all without ADDR)",

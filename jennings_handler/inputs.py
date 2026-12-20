@@ -14,6 +14,7 @@ __all__ = [
     "DIRS",
     "KEY_GAP",
     "KEY_HOLD",
+    "chord",
     "cycles",
     "freeze",
     "joy",
@@ -69,6 +70,15 @@ def keys(text):
     return _checked(vm.key_events(codes, _frame(at), KEY_HOLD, KEY_GAP))
 
 
+def chord(text):
+    """Schedule a named matrix chord in frames."""
+    try:
+        start, hold, names = text.split(":", 2)
+        return _checked(vm.chord_events(names.split("+"), _frame(start), _frame(hold)))
+    except (ValueError, KeyError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def joy(text):
     """Events of ``FRAME:PORT:DIRS``: joystick ``PORT`` holds the comma list ``DIRS`` of
     :data:`DIRS` from ``FRAME`` on; an empty list releases it."""
@@ -108,6 +118,7 @@ def options(group):
     ``inputs`` of events timed in frames."""
     group.set_defaults(inputs=[])
     for flag, fn, metavar, what in (
+        ("--chord", chord, "FRAME:HOLD:KEY+KEY", "hold a named chord for HOLD frames"),
         ("--keys", keys, "FRAME:TEXT", "type TEXT from FRAME (\\r or {return} is RETURN)"),
         (
             "--joy",

@@ -568,6 +568,13 @@ class Session(Expansion, DriveStops):
 
         return self._go(limit, extra={key: matches}, done="done")
 
+    def wait_condition(self, text, limit):
+        """Stop at the first instruction boundary satisfying the expression."""
+        expr = condition(text)
+        if self.evaluate(expr):
+            return self._stop("done")
+        return self._go(limit, until=lambda: self.evaluate(expr))
+
     def cont(self, limit=None):
         """Run until any CPU's breakpoint or watchpoint, a jam, or ``limit`` cycles pass."""
         return self._go(limit)
