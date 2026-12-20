@@ -13,7 +13,7 @@ of its own. Each capability it presents belongs to a library:
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
-| Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` (a `.sid`'s songs in one call, `frames={song: N}` with `--songlengths`) on vagrant-moses' machine and ROMs |
+| Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` (a `.sid`'s songs in one call, `cia_songs` from pypsid `cia_speed`, `frames={song: N}` in video frames with `--songlengths`) on vagrant-moses' machine and ROMs |
 | Interrupt entries named `irq`/`nmi`, their beams | awhbitahl `Facts.entries` (from the run's entry events) as dejennings `Oracle.entry_kinds` (`sections.Stage.of` and `end_facts` for a program, `listing.facts_oracle` for a `.sid`) and `Image.entry` (for `--linear`); `Facts.entry_beams` as `cli.FrontEnd.notes` on the handler's row and `info` entry line |
 | The beam of each I/O access | awhbitahl `Facts.io_beams` as `cli.FrontEnd.notes` on the accessing instruction's row |
 | Keys, joysticks, RESTORE and the freeze button (`--keys`, `--joy`, `--restore`, `--freeze`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes` (a `(frame, "freeze")` counted in frames, every other event in cycles: `inputs.scheduled`); `debug`: vagrant-moses `Machine.schedule_inputs` |

@@ -80,9 +80,12 @@ its name, or a shell pattern of either. A container holding one file needs no `-
 interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
 
 - **A `.sid`:** for each song (`--song N`, repeatable; default every song), init is called
-  with the song's number under the `$01` of its entry, then play once a frame for
-  `--frames N` frames (default 3000). A PSID runs with the VIC and CIA interrupts masked, as
-  under a PSID driver. An RSID runs its own interrupts.
+  with the zero-based song number under the `$01` of its entry. The observation budget is
+  `--frames N` video frames (default 3000), including init. A PSID runs with VIC and CIA
+  interrupts masked. The header's speed bit selects each song's play clock. Video songs
+  call play once per frame. CIA songs use CIA1 timer A's latch plus one cycle, sampled at
+  each play entry so that timer changes during playback affect later intervals. An RSID
+  runs its own interrupts.
 - **A PRG:** from its BASIC `SYS` target, or an `--entry`, for `--frames` frames.
 - **A VICE snapshot:** resumed with its registers and `$00`/`$01`, for `--frames` frames. An
   x64sc snapshot (a `C64SC` one with a `VIC-II` module) also resumes its CIAs, VIC-II, SIDs and
@@ -191,12 +194,13 @@ jennings-handler dis cracked.prg --run --frames 100 --stages
 ```
 
 `--songlengths FILE` (with `--run` on a `.sid`, and the `[sid]` extra) gives each wanted song
-the play-call count of its documented length in the HVSC `Songlengths.md5` at FILE
-(pysidtracker `songlength.song_calls`: the seconds listed under the file's MD5 times the play
-rate of its playroutine cadence, rounded up), so observation and certification cover the same calls.
-Unlisted songs use `--frames` for observation and unlimited certification. Every song runs in
-one awhbitahl `freerun.play` given each song's frame count (`frames={song: N}`).
-`run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
+the duration listed under the file's MD5 in HVSC `Songlengths.md5`. Observation rounds
+that duration up to whole video frames using the tune's PAL or NTSC clock and cycles per
+frame. Certification uses the play-call count from pysidtracker `songlength.song_calls`.
+A multi-speed tune can make several calls per video frame. Unlisted songs use `--frames`
+for observation and unlimited certification. `why` and `ask` use the same two budgets.
+`run.documented(img, path, songs, fallback)` returns the two mappings, observation frames
+first and certification calls second. `run.documented_calls` returns only the call counts.
 
 ### Workers
 
