@@ -491,9 +491,10 @@ def _chips(pcs, values):
     return roml, romh
 
 
-def banked(img, facts):
-    """``(views, spaces)`` of a cartridge's run: ``views`` the ``(start, mapping)`` pairs of
-    observed ``facts`` the C64's listing takes, every start run outside the cartridge's chips
+def banked(img, facts, notes=None):
+    """``(views, spaces)`` of a cartridge run. Fill ``notes`` with beam annotations by section.
+    ``views`` holds the ``(start, mapping)`` pairs of
+    ``facts`` the C64's listing takes, every start run outside the cartridge's chips
     or from bank 0 under each mapping it ran under (``Facts.banks``; ``mapping`` None for a
     start the run kept none of), and ``spaces`` ``{key: (Image, Oracle)}`` of each bank but 0
     (:func:`media.cart_spaces`), keyed ``romlN`` or ``romhN``, with the facts of the starts
@@ -510,9 +511,13 @@ def banked(img, facts):
         on.setdefault(key if key in banks else None, set()).add((a, v))
     mapped = {a for a, vs in facts.banks.items() if vs}
     views = on.pop(None, set()) | {(a, None) for a in set(facts.starts) - mapped}
-    return views, {
+    spaces = {
         key: (bank_img, keyed(facts, on.get(key, ()))) for key, (bank_img, _) in banks.items()
     }
+    if notes is not None:
+        notes.update({key: beams(facts, on.get(key, ())) for key in banks})
+        notes[img.space] = beams(facts, views)
+    return views, spaces
 
 
 def _grouped(rows):
