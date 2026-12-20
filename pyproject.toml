@@ -48,6 +48,7 @@ Repository = "https://github.com/anarkiwi/jennings-handler"
 include = ["jennings_handler*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 timeout = 120
 
 [tool.coverage.run]
