@@ -14,6 +14,7 @@ from conftest import (
     TABLE,
     TABLE_END,
     prg,
+    run_cli,
     sid,
     snapshot_mem,
     songlengths,
@@ -483,3 +484,45 @@ def test_documented_oracle_by_song():
     assert 0x1018 in run.oracle(both).executed
     assert ends[1].cycle < ends[2].cycle
     assert both == short.union(run.observe(img, 9, [2]))
+
+
+def test_cia_song_numbers_follow_the_last_speed_bit():
+    img = jh.sid_image(sid(songs=34, speed=0x80000001))
+    assert img.cia_songs == {1, 32, 33, 34}
+
+
+@needs_roms
+@pytest.mark.parametrize(
+    "flags,video_frames,cia_calls,observed",
+    [(4, 51, 241, 10), (8, 60, 250, 9)],
+)
+def test_song_clocks_share_duration_but_have_distinct_counts(
+    write, flags, video_frames, cia_calls, observed
+):
+    # Init loads a 4096-cycle timer. Play counts calls in RAM and writes the count to SID.
+    image = bytes.fromhex("a9 ff 8d 04 dc a9 0f 8d 05 dc 60 ee 00 11 ad 00 11 8d 00 d4 60")
+    data = sid(speed=2, flags=flags, songs=3, image=image, play=0x100B)
+    img = jh.sid_image(data)
+    lengths = write("Songlengths.md5", songlengths((data, ["0:01", "0:01"])))
+    frames, calls = run.documented(img, lengths, fallback=9)
+    assert frames == {1: video_frames, 2: video_frames, 3: 9}
+    assert calls == {1: video_frames, 2: cia_calls, 3: None}
+    _, ends = run.observe(img, 2, [1, 2], end=True)
+    assert ends[1].cycle == ends[2].cycle
+    assert ends[1].ram[0x1100] == 2
+    assert ends[2].ram[0x1100] == observed
+
+
+@needs_roms
+def test_cia_documented_observation_and_certification_scopes(write):
+    image = bytes.fromhex("a9 ff 8d 04 dc a9 0f 8d 05 dc 60 ee 00 11 ae 00 11 9d 00 12 8e 00 d4 60")
+    data = sid(speed=1, image=image, play=0x100B)
+    path = write("cia.sid", data)
+    args = "--songlengths", write("Songlengths.md5", songlengths((data, ["0:00.100"])))
+    code, _, err = run_cli("dis", path, "--run", *args)
+    assert code == 0 and "song 1 ran 6 frames" in err and "song 1 for 25 calls" in err
+    code, out, _ = run_cli("ask", path, "fact:store:1011:121D@observed", *args)
+    assert code == 0 and "song 1 for 6 frames" in out
+    assert run_cli("ask", path, "fact:store:1011:121E@observed", *args)[0] == 1
+    code, out, _ = run_cli("why", path, "pc:1011", *args)
+    assert code == 0 and "song 1 for 25 calls" in out

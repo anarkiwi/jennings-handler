@@ -224,13 +224,13 @@ def _why(args):
         img, analysis = restore(args.image)
     else:
         img = _image(args)
-    calls = (
-        run.documented_calls(img, args.songlengths, args.song) if args.songlengths else args.calls
-    )
+    frames, calls = args.frames, args.calls
+    if args.songlengths:
+        frames, calls = run.documented(img, args.songlengths, args.song, frames)
     result = why(
         img,
         args.query,
-        args.frames,
+        frames,
         args.song,
         calls,
         args.inputs,
@@ -296,8 +296,7 @@ def why(
     if analysis is None:
         if isinstance(calls, int):
             calls = dict.fromkeys(run.songs(img, want), calls)
-        lengths = {s: (n or frames) for s, n in calls.items()} if calls else frames
-        observed = run.observe(img, lengths, want, _tty(), inputs, drives)
+        observed = run.observe(img, frames, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
     return links.explain(analysis, query)
 

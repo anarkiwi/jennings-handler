@@ -6,7 +6,7 @@ from awhbitahl.factsources import Sources
 from darc_cyty import cells
 from darc_cyty.because import because
 
-from . import proof, run
+from . import proof, run, triage
 from .debug import _addr as addr
 
 
@@ -199,7 +199,7 @@ def explain(data, query):
         if data.synthetic is None:
             raise run.RunError("banked play has no synthetic side analysis")
         lines = [_side(data, k, src, origins)[0] for k in sorted(data.sides)]
-        return answer(query, lines or ["no one-way sides"], scope, _origin(origins))
+        return answer(query, lines or ["no one-way sides"], scope, triage.strongest(origins))
     if kind not in ("pc", "end", ""):
         raise run.RunError(f"unknown query {query}")
     a = addr(text)
@@ -220,11 +220,7 @@ def explain(data, query):
         if key[0 if pc else 2] == a:
             out.append(_access(*key) + ": " + _reasons(src, "access", key, origins))
     out.extend(_dispatch(data, a, pc))
-    return answer(query, out, scope, _origin(origins), what)
-
-
-def _origin(origins):
-    return "song" if "song" in origins else "synthetic" if origins else "none"
+    return answer(query, out, scope, triage.strongest(origins), what)
 
 
 def _single_side(data, query, text, src, origins, scope):
@@ -240,7 +236,7 @@ def _single_side(data, query, text, src, origins, scope):
         report = synth.explain(data.synthetic, *key)
         lines.extend(_evidence(report))
         report = report._asdict()
-    return answer(query, lines, scope, _origin(origins), outcome=outcome, proof=report)
+    return answer(query, lines, scope, triage.strongest(origins), outcome=outcome, proof=report)
 
 
 def _evidence(rec):

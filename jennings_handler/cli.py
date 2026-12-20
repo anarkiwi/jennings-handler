@@ -126,9 +126,9 @@ class Front(FrontEnd):
                 args.analysis.observed = args.run_facts
                 args.analysis.stage_rows = [s.extents for s in args.run_stages]
             return None, []
-        calls = None
+        frames, calls = args.frames, None
         if args.songlengths and img.kind in ("psid", "rsid"):
-            calls = run.documented_calls(img, args.songlengths, args.song)
+            frames, calls = run.documented(img, args.songlengths, args.song, args.frames)
         if run.program(img):
             staged, state = _staged(img, args, progress)
             facts = args.run_facts = run.joined(staged)
@@ -140,11 +140,6 @@ class Front(FrontEnd):
                 args.analysis.rows = rows
             run.name_entries(img, facts, observed)
             return observed, rows
-        frames = (
-            {s: n if n is not None else args.frames for s, n in calls.items()}
-            if calls
-            else args.frames
-        )
         facts, ends = run.observe(
             img, frames, args.song, progress, args.inputs, args.run_drives, end=True
         )

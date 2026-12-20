@@ -59,10 +59,34 @@ when pickle files are missing. Exit status is 0 for equal stages, 1 for a differ
 and 2 for invalid input. The input hash and installation versions describe the run
 and do not count as stage differences.
 
+### Comparing existing analyses in Python
+
+`jennings_handler.triage` also accepts results produced by another caller of
+awhbitahl and darc-cyty. Save the resulting dictionaries as JSON to compare
+analyses without replaying the tune.
+
+```python
+from jennings_handler import triage
+
+report = triage.summary(song, synthetic, scope=scope, dispatch=dispatch)
+model = triage.memory(layout, addresses, progress=True)
+evidence = triage.Evidence(report)
+for kind, key in evidence.accesses(0xD400):
+    print(evidence.record(kind, key))
+```
+
+`song` is certified Facts. The synthetic result, JSON scope and dispatch
+tables are optional. Pass an awhbitahl `Sources` instance as the second
+argument to `Evidence` for individual run contributors. Compare two reports
+with `elements_diff(old["song"], new["song"])` and `synth_diff(old, new)`.
+Use `memory_diff` on two models to locate changes to objects, overruns,
+byte classifications and mirrors.
+
 ## SID register writes
 
 ```
-jennings-handler sidtrace tune.sid --song 1 --frames 8 --detail
+jennings-handler sidtrace tune.sid --song 1 --songlengths Songlengths.md5 --detail
+jennings-handler sidtrace tune.sid --song 1 --capture tune.1.csv.zst
 jennings-handler sidtrace tune.sid edit.sid --songlengths Songlengths.md5 --times 2
 jennings-handler sidtrace tune.sid player.prg --frame-pc 0815 --frames 100
 ```
@@ -76,7 +100,39 @@ at one, with frame zero reserved for initialization. `--times K` multiplies the 
 
 `--json` gives lists of writes for one song or a mapping by song for several songs.
 Each write contains cycles from the boundary, register offset from $D400 and value.
-`--detail` appends the instruction PC (vagrant-moses `NativeSid(pc=True)`; `pc host`, -1 in
-`--json`, for a write no instruction made). An initialization group appears first if it
+`--detail` appends the instruction PC and the address of the most recent CPU data load.
+The address persists across calls. Instruction fetches and stack traffic leave it
+unchanged. An unavailable field is -1 in JSON. The last load is a clue to a table
+lookup, even when intervening instructions modify the value. An initialization group appears first if it
 contains writes. The Python API `run.sid_writes(img, frames, song=1)` returns play
 frames by default. Use `include_init=True` to always include the initialization group.
+
+
+### Checking a player
+
+With the `sid` extra, `--capture` compares one PSID song (defaulting to the start
+song) against a plain or zstd-compressed sidtrace CSV. It checks the first SID's
+register state for every complete call in the capture, allowing the renderer's
+silent lead-in. The first difference reports the zero-based capture frame,
+register and both values. Exit status is 0 for a match, 1 for a difference
+and 2 for invalid input.
+
+For a differential check, run the following from the checkout with local tunes.
+
+```
+python tools/check_sidtrace.py --songlengths C64Music/DOCUMENTS/Songlengths.md5 *.sid
+```
+
+The check covers init and every listed subtune through its documented duration.
+An unlisted tune requires an explicit `--frames` play-call count. For an assembled
+player use its measured loop length. The check compares each write's register,
+value, PC and last read in order on the first SID's writable registers. The
+reference runs flat and the paced machine accounts for bus stalls, so their
+cycle offsets can differ.
+
+Python consumers can use `jennings_handler.psid.trace_psid` for the flat
+reference with watches, remapping and zero-based subtune indices. Its detail
+records are (register, last read, PC, value, cycle). Use
+`jennings_handler.playcoverage.coverage` for byte hits and branch edges over
+play calls, with `init=True` to include init. Pass the resulting map to
+`playcoverage.one_way` or `playcoverage.code_bytes`.

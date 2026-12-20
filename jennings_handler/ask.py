@@ -10,31 +10,27 @@ import time
 import dejennings
 from awhbitahl import facts
 
-from . import drives, inputs, proof, query, run, workers
+from . import drives, inputs, predicates, proof, query, run, workers
 from .load import load_run
 
 
-def _calls(img, args):
+def _duration(img, args):
     songs = run.songs(img, args.song)
     if args.songlengths:
-        return run.documented_calls(img, args.songlengths, songs)
+        return run.documented(img, args.songlengths, songs, args.frames)
     ns = [int(n) for n in args.calls.split(",")] if args.calls else [None]
     if len(ns) == 1:
         ns *= len(songs)
     if any(n is not None and n < 1 for n in ns):
         raise ValueError("invalid call count")
-    return dict(zip(songs, ns, strict=True))
+    return args.frames, dict(zip(songs, ns, strict=True))
 
 
 def _fact(got, q):
     kind, pc, *rest = q.split(":")
-    pc = query.addr(pc)
-    if kind == "executed" and not rest:
-        return int(pc in (got.starts if hasattr(got, "starts") else got.executed))
-    if kind not in ("load", "store") or len(rest) > 1:
+    if len(rest) > 1:
         raise ValueError("invalid fact")
-    at = got.accesses.get((pc, kind == "store"), ())
-    return int(query.addr(rest[0]) in at) if rest else len(at)
+    return predicates.fact(got, kind, query.addr(pc), query.addr(rest[0]) if rest else None)
 
 
 def _certificate(img, calls, key, value, threads=workers.DEFAULT):
@@ -53,7 +49,7 @@ def _certificate(img, calls, key, value, threads=workers.DEFAULT):
         return sum(route == value for route in got.proven.values()), value
     if key == "count":
         name, limit = value.split(">=")
-        count = max(int(rec[name] or 0) for rec in got.certificates if name in rec)
+        count = int(predicates.count(got, name))
         return count, f"{name}={count}", int(limit)
     if key == "fact":
         return _fact(got, value.removesuffix("@song")), value
@@ -62,17 +58,18 @@ def _certificate(img, calls, key, value, threads=workers.DEFAULT):
 
 def _answer(img, args):
     key, _, value = args.question.partition(":")
-    calls = _calls(img, args)
+    frames, calls = _duration(img, args)
     scope = run.scope(calls.items())
     options = {"inputs": args.inputs, "drives": drives.chosen(img, args.drives, args.no_drive)}
     if args.frames < 1:
         raise ValueError("positive frames required")
-    frames = (
-        args.frames if run.program(img) else {song: n or args.frames for song, n in calls.items()}
-    )
     if key == "fact" and value.endswith("@observed"):
         got = run.observe(img, frames, args.song, **options)
-        held = run.scope(frames.items()) if isinstance(frames, dict) else f"{frames} frames"
+        held = (
+            ", ".join(f"song {s} for {n} frames" for s, n in frames.items())
+            if isinstance(frames, dict)
+            else f"{frames} frames"
+        )
         return (_fact(got, value.removesuffix("@observed")), value), held
     if run.program(img) or not img.header.get("play"):
         raise ValueError("needs a SID with play")
@@ -92,7 +89,7 @@ def _answer(img, args):
         answer = query.why(
             img,
             "side:" + name if key == "side" else name,
-            args.frames,
+            frames,
             args.song,
             calls,
             **options,

@@ -16,20 +16,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from awhbitahl import facts, factsdiff
-from darc_cyty import cells
-from darc_cyty.because import because
 from dejennings import cli
-from tqdm import tqdm
 
-from . import run
+from . import run, triage
 from .load import load
 
 _LIBS = "awhbitahl darc-cyty cloudchaymber dejennings pypsid vagrant-moses jennings numpy"
 _FIELDS = "entry form kind closed calls scope claim exact"
-
-
-def _elements(got):
-    return {k: sorted(v) for k, v in facts.elements(got).items()}
 
 
 def _observed(obs):
@@ -82,8 +75,8 @@ def _save(args, img, options, listing):
     dump(
         "facts",
         {
-            "observed": _elements(observed),
-            "certified": _elements(got) if got else {},
+            "observed": triage.listed(observed, numeric=False),
+            "certified": triage.listed(got, numeric=False) if got else {},
             "certificates": records,
         },
     )
@@ -92,25 +85,14 @@ def _save(args, img, options, listing):
         {f"${pc:04X}-${target:04X}": v for (pc, target), v in getattr(data, "sides", {}).items()},
     )
     lay = getattr(data, "lay", None)
-    model = cells.cells(lay) if lay else None
-    dump("layout", lay.json() if lay else {})
-    dump("cells", model.json() if model else {})
     addresses = {a for lo, hi in img.merged() for a in range(lo, hi)}
     for f in (observed, got):
         if f:
             for at in f.accesses.values():
                 addresses.update(at)
-    dump(
-        "because",
-        (
-            {
-                a: because(lay, model, a)
-                for a in tqdm(sorted(addresses), desc="explain", disable=not sys.stderr.isatty())
-            }
-            if lay
-            else {}
-        ),
-    )
+    model = triage.memory(lay, sorted(addresses), progress=sys.stderr.isatty())
+    for section in ("layout", "cells", "because"):
+        dump(section, model.get(section, {}))
     for name, obj in (
         ("facts", {"observed": data.observed, "certified": got}),
         ("synth", getattr(data, "synthetic", None)),
@@ -212,10 +194,6 @@ def _stage(directory):
     }
 
 
-def _changes(a, b):
-    return {k: [a.get(k), b.get(k)] for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k)}
-
-
 def _ranges(values):
     for _, pairs in groupby(enumerate(sorted(values)), lambda p: p[1] - p[0]):
         seq = [v for _, v in pairs]
@@ -225,12 +203,13 @@ def _ranges(values):
 def _facts(a, b):
     lines = []
     for source in ("certified", "observed"):
-        for kind, (left, right) in _changes(a[source], b[source]).items():
-            x, y = set(map(tuple, left or [])), set(map(tuple, right or []))
-            for how, keys in (("removed", x - y), ("added", y - x)):
+        diff = triage.elements_diff(a[source], b[source])
+        for kind, rows in sorted(diff.items()):
+            for how in ("removed", "added"):
+                keys = rows[how]
                 groups = defaultdict(list)
-                for key in sorted(keys):
-                    groups[key[:-1]].append(key[-1])
+                for key in keys:
+                    groups[tuple(key[:-1])].append(key[-1])
                 for prefix, values in groups.items():
                     what = f"{kind} {prefix}" if prefix else kind
                     if kind == "access":
@@ -247,9 +226,9 @@ def _layout(a, b):
         return f"${start:04X}-${item[0]-1:04X} ({item[1]})" if item else "absent"
 
     out = []
-    for start, (old, new) in _changes(a["objects"], b["objects"]).items():
+    for start, old, new in triage.deltas(a["objects"], b["objects"]):
         out.append(f"object {span(start,old)} now {span(start,new)}")
-    for addr, (old, new) in _changes(a["bytes"], b["bytes"]).items():
+    for addr, old, new in triage.deltas(a["bytes"], b["bytes"]):
         out.append(f"${addr:04X} {old} -> {new}")
     for kind in ("overruns", "mirrors"):
         if a[kind] != b[kind]:
@@ -266,7 +245,7 @@ def compare(left, right):
     a, b = _stage(left), _stage(right)
     changes = {
         "facts": _facts(a["facts"], b["facts"]),
-        "sides": [f"{key} {x} -> {y}" for key, (x, y) in _changes(a["sides"], b["sides"]).items()],
+        "sides": [f"{key} {x} -> {y}" for key, x, y in triage.deltas(a["sides"], b["sides"])],
         "layout": _layout(a["layout"], b["layout"]),
         "listing": list(difflib.unified_diff(a["listing"], b["listing"], left, right, lineterm="")),
     }

@@ -63,6 +63,9 @@ def sid_image(data):
         img = dejennings.Image().place(at, sid.image)
     img.kind = "rsid" if rsid else "psid"
     img.sid = bytes(data)
+    img.cia_songs = frozenset(
+        song for song in range(1, head.songs + 1) if not rsid and head.cia_speed(song - 1)
+    )
     img.header = {
         "load": at,
         "init": head.init_address,

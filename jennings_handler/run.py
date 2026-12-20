@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 from collections.abc import Mapping
 import sys
 
@@ -43,6 +44,7 @@ __all__ = [
     "chips",
     "copies",
     "describe",
+    "documented",
     "documented_calls",
     "drive_spaces",
     "end_state",
@@ -194,7 +196,7 @@ def joined(stages_):
 def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     """awhbitahl's observed facts (``trace.Facts``) of ``img`` running free for ``frames``
     frames (an integer or a song-to-count mapping): a ``.sid``'s init per song then play
-    once a frame under the driver's banking, a
+    paced by the song's video or CIA clock under the driver's banking, a
     snapshot from its RAM and registers, else from :func:`entry` as ``SYS`` enters it.
     ``inputs`` are input events timed in frames (:mod:`jennings_handler.inputs`) from the
     run's start, for a ``.sid`` from each song's; ``drives`` the ``(unit, model, disk)`` on the
@@ -221,6 +223,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
             frames,
             ntsc=ntsc,
             quiet=img.kind == "psid",
+            cia_songs=img.cia_songs,
             progress=progress,
             inputs=timed.scheduled(run_inputs(img, inputs), ntsc),
             drives=list(drives),
@@ -605,13 +608,14 @@ def scope(counts):
 
 
 def documented_calls(img, path, want=()):
-    """``{song: play calls}`` of each wanted song (:func:`songs`) of the ``.sid`` ``img`` in
-    its documented length in the HVSC ``Songlengths.md5`` at ``path`` (pysidtracker
-    ``songlength.song_calls``, the ``sid`` extra), None for a song it does not list.
+    """Each song's play-call bound for certification, None when unlisted."""
+    return documented(img, path, want)[1]
 
-    Raises:
-      RunError: the ``sid`` extra is not installed, or ``path`` cannot be read.
-    """
+
+def documented(img, path, want=(), fallback=FRAMES):
+    """Per-song observation frames and certification calls from HVSC Songlengths.md5."""
+    if img.kind not in ("psid", "rsid"):
+        raise RunError("--songlengths needs a .sid")
     try:
         from pysidtracker.songlength import (  # pylint: disable=import-outside-toplevel
             read_songlengths,
@@ -625,7 +629,18 @@ def documented_calls(img, path, want=()):
         lengths = read_songlengths(path)
     except OSError as e:
         raise RunError("--songlengths: %s" % e) from e
-    return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
+    listed = lengths.get(hashlib.md5(img.sid).hexdigest(), ())
+    video = memmap.video(img.header["clock"] == "NTSC")
+    period = 1000 * video.cycles_per_frame
+    frames, calls = {}, {}
+    for song in songs(img, want):
+        if song > len(listed):
+            frames[song], calls[song] = fallback, None
+            continue
+        ticks = round(listed[song - 1] * 1000) * video.clock_hz
+        frames[song] = (ticks + period - 1) // period
+        calls[song] = song_calls(img.sid, song, lengths)
+    return frames, calls
 
 
 def observed_extents(oracle_, mem, facts, state=None):
@@ -693,7 +708,7 @@ def sid_writes(
     progress=False,
     include_init=False,
 ):
-    """Per-frame (cycle, SID register offset, value) writes, optionally with PC and init."""
+    """Per-frame cycle, register and value writes, optionally with PC, last read and init."""
     if frames < 1:
         raise RunError("--frames must be at least 1")
     play = None
