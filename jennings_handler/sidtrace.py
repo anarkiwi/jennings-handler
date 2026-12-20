@@ -65,6 +65,31 @@ def _capture(args):
     return 1
 
 
+def _reglog(args, song, groups):
+    try:
+        from pysidtracker import reglog  # pylint: disable=import-outside-toplevel
+    except ImportError as exc:
+        raise ValueError("register logs need jennings-handler[sid]") from exc
+    writes = [reglog.RegWrite(*row) for group in groups for row in group]
+    if any(not 0 <= w.reg <= 0x18 for w in writes):
+        raise ValueError("register logs require writes in $D400-$D418")
+    if args.export_reglog:
+        with open(args.export_reglog, "x", encoding="utf-8") as output:
+            reglog.write_reglog(writes, output)
+        return 0
+    try:
+        expected = reglog.read_reglog(args.compare_reglog)
+    except reglog.SidParseError as exc:
+        raise ValueError(str(exc)) from exc
+    diff = reglog.first_divergence([expected], [writes])
+    if diff is None:
+        print(f"song {song} OK: {len(writes)} timed writes identical")
+        return 0
+    _, index, ref, got = diff
+    print(f"song {song} MISMATCH write {index+1}: log {ref} / render {got}")
+    return 1
+
+
 def _trace(args):
     images = [load_run(path) for path in args.images]
     for img in images:
@@ -76,7 +101,11 @@ def _trace(args):
         run.documented_calls(reference, args.songlengths, args.song) if args.songlengths else {}
     )
     status, result = 0, {}
-    for song in run.songs(reference, args.song):
+    songs = run.songs(reference, args.song)
+    absolute = bool(args.export_reglog or args.compare_reglog)
+    if absolute and (len(images) != 1 or len(songs) != 1 or args.detail or args.json):
+        raise ValueError("register logs need one image and song without --detail or --json")
+    for song in songs:
         frames = (counts.get(song) or args.frames) * args.times
         traces = [
             run.sid_writes(
@@ -89,9 +118,12 @@ def _trace(args):
                 args.detail,
                 sys.stderr.isatty(),
                 include_init=True,
+                absolute=absolute,
             )
             for img in images
         ]
+        if absolute:
+            return _reglog(args, song, traces[0])
         if len(traces) == 2:
             status |= _compare(song, *traces)
         elif args.json:
@@ -111,6 +143,11 @@ def main(argv, prog):
     duration.add_argument("--frames", type=int, default=run.FRAMES)
     duration.add_argument("--songlengths")
     duration.add_argument("--capture", metavar="CSV.zst")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument(
+        "--export-reglog", metavar="FILE", help="write absolute clock, register, value"
+    )
+    logs.add_argument("--compare-reglog", metavar="FILE", help="compare absolute timed SID writes")
     parser.add_argument("--detail", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--frame-pc", type=addr)
@@ -123,6 +160,8 @@ def main(argv, prog):
     try:
         if len(args.images) > 2 or args.times < 1:
             raise ValueError("expected one or two images and positive --times")
+        if args.capture and (args.export_reglog or args.compare_reglog):
+            raise ValueError("--capture cannot be combined with register logs")
         return _capture(args) if args.capture else _trace(args)
     except (OSError, dejennings.LoadError, ValueError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)

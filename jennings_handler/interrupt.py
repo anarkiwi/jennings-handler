@@ -104,7 +104,7 @@ def _writes(machine):
     return merge(*(sidlog.writes_for_chip(base, chip) for base, chip in machine.sids.items()))
 
 
-def record(img, frames, song, frame_pc, inputs, drives, progress, detail):
+def record(img, frames, song, frame_pc, inputs, drives, progress, detail, absolute=False):
     machine, start, cadence = _prepare(img, song, inputs, drives, detail)
     _watch(machine, detail)
     vectors = []
@@ -112,7 +112,7 @@ def record(img, frames, song, frame_pc, inputs, drives, progress, detail):
     writes = _writes(machine)
     if detail:
         writes = _attribute(writes, events, vectors)
-    return sidlog.group(writes, [start, *marks], frames)
+    return sidlog.group(writes, [start, *marks], frames, absolute)
 
 
 def _scan(machine, cadence, count, progress):

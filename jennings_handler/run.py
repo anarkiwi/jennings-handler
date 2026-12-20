@@ -734,11 +734,15 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     return [dejennings.Extent(**e) for e in lay.extents()]
 
 
-def _record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_):
+def _record(
+    img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_, absolute
+):
     if interrupt_driven(img):
-        return _interrupt("record", img, frames, song, frame_pc, inputs, drives, progress, detail)
+        return _interrupt(
+            "record", img, frames, song, frame_pc, inputs, drives, progress, detail, absolute
+        )
     return sidlog.record(
-        img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_
+        img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_, absolute
     )
 
 
@@ -752,8 +756,9 @@ def sid_writes(
     detail=False,
     progress=False,
     include_init=False,
+    absolute=False,
 ):
-    """Per-frame cycle, register and value writes, optionally with PC, last read and init."""
+    """Group writes by frame, with relative cycles or absolute machine clocks."""
     if frames < 1:
         raise RunError("--frames must be at least 1")
     play = None
@@ -775,6 +780,7 @@ def sid_writes(
             progress,
             detail,
             _media(img),
+            absolute,
         )
     except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError(str(e)) from e
