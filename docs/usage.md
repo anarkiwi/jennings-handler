@@ -94,7 +94,7 @@ entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 an
 ```
  For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`), all songs in one `runfacts.certify(..., calls=[...], workers=N)` (awhbitahl
+`provenance.starts`), all songs in one `facts.certify(..., values=True, calls=[...], workers=N)` (awhbitahl
 0.8.0's planned pipeline; *Workers* below): a song certifies every call, or, where its play-call count
 `run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each
 song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
@@ -161,7 +161,7 @@ one awhbitahl `freerun.play` given each song's frame count (`frames={song: N}`).
 ### Workers
 
 `--workers N` (default 1) certifies play's distinct song start states in up to N threads at once
-(awhbitahl 0.8.9 `runfacts.certify(..., workers=N)`), each holding its own observation and proof
+(awhbitahl 0.8.11 `facts.certify(..., values=True, workers=N)`), each holding its own observation and proof
 state, so N bounds both the threads and the memory they take. `--workers auto` is the number of
 CPUs the process may run on (`os.sched_getaffinity`). The output is the same for every N: the
 states keep their order and songs with the same start state and call count share one task. It
@@ -214,8 +214,9 @@ run ended at $800B, cycle 393120: A=$00 X=$00 Y=$00 SP=$FF P=$37 $00=$2F $01=$37
 A tape's run lists its end state's whole RAM, so the program the tape loaded is listed where it
 ran, and its copies are placed (`loaded at`). awhbitahl leaves out the KERNAL loader's stores of
 each byte from its tape and serial receive buffers (`$BD`, `$A4`) while the KERNAL is mapped, so
-the copies are those the code made once running, the KERNAL's and BASIC's own work-area copies
-from typing `LOAD` and `RUN` among them.
+the copies are those the code made once running. The copies the KERNAL and BASIC ROMs made
+while mapped, their work-area copies from typing `LOAD` and `RUN` among them, are left out by
+each copy's storing instruction and mapping (awhbitahl `Facts.copy_pcs`), for every run.
 
 ```
 $ jennings-handler dis --run --frames 1000 game.tap 0801-0811
@@ -238,10 +239,12 @@ start), a frame as long as the image's clock makes it (awhbitahl `freerun.frame_
 | `--keys FRAME:TEXT` | TEXT typed as PETSCII from FRAME, each key held 3 frames and 3 frames apart, SHIFT as a code needs it; `\r` or `{return}` is RETURN (vagrant-moses `inputs.petscii`, `key_events`) |
 | `--joy FRAME:PORT:DIRS` | joystick PORT (1 or 2) holds DIRS, a comma list of `up`, `down`, `left`, `right` and `fire`, from FRAME on; an empty list releases it |
 | `--restore FRAME` | RESTORE pressed at FRAME and released a frame later |
+| `--freeze FRAME` | the cartridge's freeze button pressed at FRAME (awhbitahl `(frame, "freeze")`); a run of anything but a cartridge refuses it |
 
 ```
 jennings-handler who-writes game.prg c000 --keys '50:RUN\r' --joy 200:2:up,fire --joy 210:2:
 jennings-handler debug game.prg --restore 100 --do "break fe43; run"
+jennings-handler dis --run --frames 20 freezer.crt --freeze 10
 ```
 
 They are vagrant-moses input events (`inputs.normalise`) given to awhbitahl's runs

@@ -88,3 +88,18 @@ def test_cycles_place_frames_by_the_clock_from_a_start(ntsc):
     events = [(0, "restore", True), (3, "joy", 2, vm.JOY_FIRE)]
     assert inputs.cycles(events, ntsc) == [(0, "restore", True), (3 * per, "joy", 2, 0x10)]
     assert inputs.cycles(events, ntsc, 100)[1] == (100 + 3 * per, "joy", 2, 0x10)
+
+
+def test_freeze_is_a_frame_awhbitahl_counts_in_frames():
+    got = inputs.freeze("7")
+    assert got == [(7, "freeze")]
+    with pytest.raises(argparse.ArgumentTypeError, match="at least 0"):
+        inputs.freeze("-1")
+    events = got + inputs.restore("2")
+    per = freerun.frame_cycles(False)
+    assert inputs.scheduled(events, False) == [
+        (7, "freeze"),
+        (2 * per, "restore", True),
+        (3 * per, "restore", False),
+    ]
+    assert inputs.cycles(got, False) == [(7 * per, "freeze")]

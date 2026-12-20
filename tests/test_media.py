@@ -8,7 +8,7 @@ import dejennings
 import pytest
 from asm import assemble
 from awhbitahl.trace import Facts
-from conftest import BASIC, gz, prg, run_cli, zipped
+from conftest import BASIC, gz, prg, run_cli, sid, zipped
 from vagrant_moses import cartridge as C
 from vagrant_moses import roms, tape
 
@@ -325,6 +325,21 @@ def test_an_edge_crossing_banks_is_listed_in_the_bank_it_left(write):
 
 
 @needs_roms
+def test_beam_notes_are_keyed_by_the_bank_that_made_them(write):
+    img = jh.load(write("x.crt", crossing()))
+    facts = run.joined(run.stages(img, 20))
+    views, spaces = run.banked(img, facts)
+    roml1 = {(pc, v) for pc, vs in facts.banks.items() for v in vs if v >> 7 == 1}
+    assert spaces["roml1"][1].executed == {pc for pc, _ in roml1}
+    c64, bank = run.beams(facts, views), run.beams(facts, roml1)
+    assert [n.split(" at ")[0] for n in c64[0x800B]] == ["write $DE00"]
+    assert 0x800B not in bank and 0x8022 not in c64
+    assert [n.split(" at ")[0] for n in bank[0x8022]] == ["write $DE00"]
+    assert run.beams(facts)[0x800B] == c64[0x800B]
+    assert run.beams(facts, {(pc, None) for pc in facts.starts}) == run.beams(facts)
+
+
+@needs_roms
 def test_a_cartridges_stages_list_bank_0_over_their_memory(write):
     code, out, err = run_cli(
         "dis", "--run", "--stages", "--frames", "20", write("md.crt", magic_desk())
@@ -413,15 +428,14 @@ def copying_tap():
 def test_a_tape_runs_copies_are_the_programs_not_the_loaders(write):
     path = write("c.tap", copying_tap())
     facts = run.observe(load_run(path), 1500)
-    got = run.copies(facts)
-    assert dejennings.Copy(0x0900, 0xC000, 16) in got
-    assert not [c for c in got if c.src <= 0xBD < c.src + c.n]
+    assert len(facts.copies) > 1
+    assert run.copies(facts) == [dejennings.Copy(0x0900, 0xC000, 16)]
     code, out, err = run_cli("dis", "--run", "--frames", "1500", path)
     assert code == 0, err
     row = next(line for line in out.splitlines() if line.startswith("C000  "))
     assert row.startswith("C000  40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F")
     assert row.endswith('; loaded at $0900; "@ABCDEFGHIJKLMNO"')
-    assert "loaded at $00BD" not in out
+    assert [line[:4] for line in out.splitlines() if "; loaded at $" in line] == ["C000"]
 
 
 @needs_roms
@@ -555,6 +569,29 @@ def test_freeze_takes_the_action_replay_into_its_nmi_handler():
 
 
 @needs_roms
+@needs_roms
+def test_a_runs_freeze_enters_the_action_replays_nmi_handler(write):
+    path = write("ar.crt", action_replay())
+    img = jh.load(path)
+    plain = run.joined(run.stages(img, 20))
+    assert 0xE100 not in plain.starts and not plain.entries
+    got = run.stages(img, 20, inputs=inputs.freeze("10"), end=True)
+    staged, state = got[0], got[1]
+    frozen = run.joined(staged)
+    assert frozen.entries == {0xE100: "nmi"} and {0xE100, 0xE103} <= set(frozen.starts)
+    assert frozen.accesses[0xE100, True] == [0x0401] and state.ram[0x0401]
+    assert state.cart_state["mode"] == "ultimax"
+    code, _, err = run_cli("dis", "--run", "--frames", "20", path, "--freeze", "10")
+    assert code == 0 and "run ended at $E1" in err, err
+
+
+def test_freeze_in_a_run_needs_a_cartridge(write):
+    code, out, err = run_cli("dis", "--run", write("b.prg", prg(0x0801, BASIC)), "--freeze", "2")
+    assert code == 1 and not out and "--freeze needs a cartridge" in err
+    with pytest.raises(run.RunError, match="--freeze needs a cartridge"):
+        run.observe(jh.sid_image(sid()), 1, inputs=inputs.freeze("0"))
+
+
 def test_freeze_without_a_freeze_button_errors():
     s = session(magic_desk(), "md.crt")
     with pytest.raises(SessionError, match="freeze"):
