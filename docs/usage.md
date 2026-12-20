@@ -16,9 +16,28 @@ docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `
 | G64, G71, NIB, NBZ, P64 | vagrant-moses `media` (`gcr_sectors`: decoded to a D64, a D71 for a two-sided image) | those of the file inside |
 | Flux: SCP; a KryoFlux stream set as a directory, one of its `trackNN.S.raw` files (the set sharing its name prefix) or a zip | vagrant-moses `media` (`gcr_sectors`: each track's best revolution decoded) | those of the file inside, as `SET/FILE` (`dump/track/GAME`) |
 | IMD (ImageDisk, 250 kbps MFM) | vagrant-moses `media` (`mfm_sectors`: decoded to a D81) | those of the file inside |
+| `.crt` (bare, or in zip/gzip) | vagrant-moses `cartridge.read_crt` | bank 0's ROML/ROMH as the `c64` image; each other bank its own listing, `romlN`/`romhN`, at the chip's load address (ROMH at `$E000` when the header sets Ultimax). Entries: the CBM80 cold (`reset`) and warm (`nmi`) starts at `$8000`, or in Ultimax the `$FFFA`-`$FFFF` vectors |
+| `.tap` (v0-v2, bare, or in zip/gzip) | vagrant-moses `tape.parse_tap` | none: no file listing yet ([vagrant-moses#102](https://github.com/anarkiwi/vagrant-moses/issues/102)); `debug` it |
 
 A file from a disk image keeps the disk (vagrant-moses `images.disks.load`) for the drive its
 runs put it in (*Drives on the serial bus*). A malformed or truncated dump is a load error.
+
+`info` on a `.crt` starts with its type, mode and banks:
+
+```
+cartridge magic_desk (type 19) 'SWITCH'
+mode      8k (EXROM low, GAME high)
+bank      roml0  $8000-$9FFF  start
+bank      roml1  $8000-$9FFF
+; ==== c64 (c64) ====
+file      crt SWITCH
+...
+```
+
+`dis`, `xref` and `info` list each bank under its own heading (`; ==== roml1 (c64) ====`); `hex`
+and `find` read bank 0. `--run`, `--stages`, `where`, `who-writes`, `why`, `ask` and `sidtrace`
+on a `.crt` or `.tap` are errors: awhbitahl's run takes no cartridge or tape yet
+([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)).
 
 The header fields of a `.sid` go to `info`. They are the name, author, released, load, init,
 play, songs, start song, version, clock, SID addresses and SID models.
@@ -333,6 +352,11 @@ vagrant-moses' ROM-less KERNAL stub instead (no boot). Options: `--file`, `--bas
 `--interval CYCLES` (between checkpoints; default a frame), the run's inputs from the
 session's start (*Inputs to the run*) and its drives (*Drives on the serial bus*).
 
+A `.crt` is attached (vagrant-moses `Machine.attach_cartridge`) and the C64 reset: the session
+starts at the reset vector's first instruction, so `run` boots into the cartridge. A `.tap` is
+inserted in the datasette of a C64 booted to `READY` (`insert_tape`), its keys up; `--keys`
+types the `LOAD`, then `tape play` starts it. Neither takes `--entry` or `--stub`.
+
 Commands are separated by `;` or new lines; `#` starts a comment. Addresses are hex; counts are
 decimal, `Nf` is N frames. A script stops at its first error.
 
@@ -351,10 +375,38 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `who ADDR` | the byte's last writer since the start and its latest writes, each with its target (`ram`, `vic`, `sid`, ...) |
 | `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
 | `print EXPR` (`p`) | evaluate |
+| `cart` | the cartridge's state (`cart_state()`: bank, mode, EXROM/GAME, enabled, RAM, NMI, the last register writes) |
+| `freeze` | press the cartridge's freeze button (Action Replay) |
+| `tape [play\|stop\|rewind]` | press a datasette key (`rewind` puts the tape back at its start, keys up); the button, position and length in pulses, and the motor |
 
 A stop prints its reason (`step`, `break`, `watch`, `done`, `limit`, `jam`, `back`, `start`),
 the instruction at pc and the registers. A watch stop names the access: `$0401 = $03 (was $02)
 by $1203` for a write, `$0400 read $01 by $1200` for a read.
+
+With a cartridge, a stop whose pc lies in its windows, or a watch hit on them, ends with the
+bank (`break $8009 (bank 1)`), a watch hit names the chip (`$8008 read $30 roml by $FD07`), and
+`mem` and `dis` read the windows as the C64 does. Conditions read `bank` (-1 without a
+cartridge): `break 8009 if bank == 1`. The cartridge is in every clone and digest, so `back`
+and `seek` across a bank switch restore the bank. `freeze` and the tape keys act on the live
+machine, which a replay cannot repeat: `back`, `seek` and `who` then reach back only to the
+last of them.
+
+```
+$ jennings-handler debug game.tap --keys '0:LOAD\rRUN\r' --do "run 100f; tape play; watch d020; run 1000f; tape"
+> run 100f
+limit
+  F6FA  60        RTS
+...
+> tape play
+tape play at pulse 0 of 14942, motor off
+> watch d020
+> run 1000f
+watch $D020 = $FF (was $FE) by $080D
+  0810  60        RTS
+...
+> tape
+tape play at pulse 14865 of 14942, motor off
+```
 
 ### Drive CPUs
 
@@ -389,7 +441,7 @@ A watch stop on a drive names the chip the access reached (`ram`, `via1`, `via2`
 views); `frame`, `line`, `lc` and `port` are the C64's. `who ADDR` on a drive lists the writes
 to its byte since the start (`cycle N  $PC  $00 -> $5A  ram`).
 
-Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port`
+Expressions (`jennings_handler.expr`) are integers over `a x y sp p pc cycle frame line lc port bank`
 and `cpu() ram() rom() io()` of an address, with `+ - * / % & | ^ << >> ~`, comparisons,
 `and or not` (or `&& || !`); `$` and `0x` are hex. They are parsed by Python's `ast` and walked,
 never `eval`ed.

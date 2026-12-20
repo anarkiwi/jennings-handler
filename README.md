@@ -3,7 +3,8 @@
 The C64 reverse-engineering app. It loads any C64 file, optionally runs it for facts, debugs it
 on vagrant-moses' machine, and disassembles it with
 [dejennings](https://github.com/anarkiwi/dejennings). It composes library calls only: dejennings
-(disassembly), pypsid (`.sid`), vagrant-moses (machine, memory map, disk and tape media),
+(disassembly), pypsid (`.sid`), vagrant-moses (machine, memory map, disk, tape and cartridge
+media),
 awhbitahl (runs and proofs) and darc-cyty (memory layout), as described in deity-informant's
 [docs/stack.md](https://github.com/anarkiwi/deity-informant/blob/main/docs/stack.md).
 
@@ -27,6 +28,9 @@ jennings-handler where packed.prg A9 03 --at stage=1 --at end       # a value's 
 jennings-handler who-writes packed.prg 0400-0407 --at unpacked      # last writer of each byte
 jennings-handler dis game.prg --run --keys '50:RUN\r' --joy 200:2:up,fire --restore 300  # inputs
 jennings-handler dis game.d64 --run --drive 9:1571   # disk in drive 8, empty 1571 as 9, drive code listed
+jennings-handler dis cart.crt                      # bank 0, then each bank as romlN/romhN
+jennings-handler debug cart.crt --do "break 8009; run; cart; back"   # attached and reset
+jennings-handler debug game.tap --keys '0:LOAD\r' --do "run 100f; tape play; run 1000f"
 jennings-handler tracks game.scp                     # track map: killer, weak, non-standard tracks
 jennings-handler xref snapshot.vsf --io
 jennings-handler find dump.bin@0801 EE 20 D0 --dis

@@ -37,6 +37,8 @@ def _show(song, rows):
 
 def _trace(args):
     images = [load(path) for path in args.images]
+    for img in images:
+        run.runnable(img)
     reference = next((img for img in images if not run.program(img)), images[0])
     if args.songlengths and run.program(reference):
         raise ValueError("--songlengths needs a .sid")

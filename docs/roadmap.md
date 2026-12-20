@@ -23,5 +23,6 @@ marked expected to fail, naming the gap.
   64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
 - **Front ends (G4, G5, G6, G7):** a live listing, a VICE binary-monitor client and server, a DAP
   adapter.
-- **Media (P10, P13, P18):** tape, CRT cartridges, a VIC picture.
+- **Media (P10, P13, P18):** runs of a cartridge or tape (awhbitahl#56), a TAP file listing
+  (vagrant-moses#102), loader-family identification, a VIC picture.
 - **Layouts (D7, D8, P19).**

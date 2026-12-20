@@ -1,11 +1,7 @@
 """Anything a C64 analyst is handed, as a dejennings ``Image`` with its entries: a ``.sid``
-through pypsid, disk and tape images, archives and PC64 files through vagrant-moses
-``media`` (one file picked by name), and everything else through dejennings' own loader
-(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``). Disk images include
-GCR, flux and capture dumps (G64, NIB, P64, SCP, a KryoFlux stream set as a directory, one of
-its stream files or a zip, IMD). A VICE snapshot keeps its bytes as ``vsf``, for its chip state
-on resume; a file from a disk image keeps the disk (vagrant-moses ``images.disks``) as ``disk``,
-and the drive model it is made for as ``disk_model``, for the drive a run puts it in."""
+by pypsid; a ``.crt`` or ``.tap`` (:mod:`jennings_handler.media`); disk (GCR, flux, capture and
+KryoFlux sets included) and tape images, archives and PC64 files by vagrant-moses ``media``; else
+dejennings' loader. A snapshot keeps ``vsf``; a disk's file keeps ``disk`` and ``disk_model``."""
 
 from __future__ import annotations
 
@@ -16,7 +12,9 @@ from pathlib import Path
 import dejennings
 from pypsid import PSID_MAGIC, RSID_MAGIC, SidFile, SidFormatError
 from vagrant_moses.c64 import psid_iomap
+from vagrant_moses.cartridge import SIGNATURE as CRT_MAGIC
 from vagrant_moses.images import disks, kryoflux
+from vagrant_moses.tape import SIGNATURE as TAP_MAGIC
 from vagrant_moses.media import (
     DISK_EXTS,
     GCR_EXTS,
@@ -26,6 +24,8 @@ from vagrant_moses.media import (
     gcr_sectors,
     iter_prgs,
 )
+
+from . import media
 
 __all__ = [
     "RSID_PORT",
@@ -149,10 +149,16 @@ def _disk_files(path, kind, raw, on_error):
 
 
 def _found(name, data, on_error):
-    """``[(path, bytes, disk)]`` of the files inside ``data``, ``disk`` the ``(kind, source)``
-    of the disk image a file was read from, else None."""
+    """``[(path, bytes, disk)]`` of the files inside ``data``, cartridge and tape images
+    whole (:func:`jennings_handler.media.found`, not the files ``media`` reads a ``C64``
+    signature's image as), ``disk`` the ``(kind, source)`` of a file's disk image, else None."""
+    carts = [(p, d, None) for p, d in media.found(name, data)]
+    if carts and carts[0][0] == name:
+        return carts
     images, leaves = _disks(name, data, on_error)
-    out = [(p, d, None) for p, d in leaves]
+    inside = tuple(p + "/" for p, _, _ in carts)
+    out = [(p, d, None) for p, d in leaves if not p.startswith(inside)]
+    out += carts
     for path, kind, raw in images:
         disk = None if kind is None else (kind, raw)
         out += [(p, d, disk) for p, d in _disk_files(path, kind, raw, on_error)]
@@ -238,10 +244,10 @@ def _keep(img, data, disk=None):
 
 
 def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
-    """The ``Image`` of ``data``: a PSID/RSID by :func:`sid_image`, else dejennings'
-    ``load_bytes``; a container's file named ``file`` (its path inside the container, its
-    name, or a shell pattern of its name), which may be left out when it holds one. ``data``
-    may be a ``{path: bytes}`` map of KryoFlux stream files."""
+    """The ``Image`` of ``data``: a PSID/RSID by :func:`sid_image`, a CRT or TAP image by
+    :mod:`jennings_handler.media`, else dejennings' ``load_bytes``; a container's file named
+    ``file`` (its path inside it, its name, or a shell pattern of its name), which may be left
+    out when it holds one. ``data`` may be a ``{path: bytes}`` map of KryoFlux stream files."""
     opened = base is None and kind is None
     if isinstance(data, Mapping) and not opened:
         raise dejennings.LoadError("%s is a KryoFlux stream set, not a program" % name)
@@ -249,6 +255,10 @@ def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
     path, data, disk = _pick(found, name, file)
     if data[:4] in (PSID_MAGIC, RSID_MAGIC) and opened:
         img = sid_image(data)
+    elif data.startswith(CRT_MAGIC) and opened:
+        img = media.cart_image(data)
+    elif data.startswith(TAP_MAGIC) and opened:
+        img = media.tape_image(data)
     else:
         img = dejennings.load_bytes(data, base, kind)
     _keep(img, data, disk)
