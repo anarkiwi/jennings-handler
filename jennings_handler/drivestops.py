@@ -56,7 +56,7 @@ class DriveStops:
         if k < len(self._dstops) and m.cycle < limit <= self._dstops[k][0]:
             _, unit, cycle = self._dstops[k]
             ahead = m.drive_cpu(unit)[6] <= cycle
-            if ahead and m.run_until_drive(unit, cycle, limit - 1) != "reached":
+            if ahead and m.run_until_drive(unit, cycle, limit) != "reached":
                 m.drop_hits(unit)
         if m.cycle < limit:
             _boundary(m, limit)

@@ -601,7 +601,7 @@ How it works, each part a library call:
   `writes`). Each write row carries its `target` (`smc.TARGETS`:
   `ram`, `vic`, `sid`, `colour`, `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent
   the store; `Who.target` holds the names and `who` prints each next to its row
-  (`cycle N  $PC  $F0 -> $05  vic    cpu`). An I/O register has no owner. A store to RAM, the
+  (`cycle N  $PC  $F0 -> $05  vic    cpu`). An I/O register's owner is its last store that changed it (vagrant-moses 0.47.0). A store to RAM, the
   VIC, colour RAM or a CIA has its `old`: the RAM byte, or the register as a side-effect-free
   read returned it before the store (a read-modify-write's double store shows the last value
   stored and the register before the first). SID and the I/O expansion areas have no such read:

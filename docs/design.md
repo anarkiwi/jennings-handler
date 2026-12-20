@@ -80,7 +80,6 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 |---|---|---|
 | vagrant-moses | the freeze button and tape keys as scheduled input events (`schedule_inputs`) | they act on the live machine outside any replay, so the session's reverse history restarts after each |
 | vagrant-moses | `tape_rewind` (or a tape position setter) | `tape rewind` ejects and inserts the tape again |
-| vagrant-moses | `run_until_drive(unit, cycle, limit)` stopping the C64 at its first instruction start at or after `limit`, as `run(limit, boundary=True)` does | it stops at the first one after it, so a replay passes `limit - 1` |
 | vagrant-moses | a way to drop a drive's waiting step or run to a cycle without its waiting hits | `drop_hits(unit)` drops both, so the app drops a step left waiting only when no hit waits |
 | vagrant-moses | `binmon.serve` reporting the port it bound (port 0), or taking a bound listener | the tests pick a free port and bind it again |
 | vagrant-moses | the PLA's chip and bank for an address under a packed cartridge mapping (vagrant-moses#124) | awhbitahl keys facts by mapping, not chip, so the app decodes the mapping itself (`run._chips`) |
