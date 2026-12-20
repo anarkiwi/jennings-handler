@@ -1,7 +1,6 @@
 """Delta reduction of PSID images with a replayable edit log."""
 
 import argparse
-from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -11,92 +10,14 @@ import shlex
 import subprocess
 import sys
 
-from awhbitahl import native, provenance
-from cloudchaymber.flow.graph import instruction_bytes
 import numpy as np
 from pypsid import SidFile
 from tqdm import tqdm
 
-from . import run, song as song_init
-from .load import sid_image
+from . import run, reducepasses
+from .reducecost import Caps, measure
 
 FIELDS = {"songs": 14, "start_song": 16, "init": 10, "speed": 18}
-IO = tuple(range(*span) for span in run.VOLATILE)
-RAM = (range(IO[0].start), range(IO[0].stop, 65536))
-
-
-@dataclass
-class Measurement:
-    cost: tuple
-    used: np.ndarray
-    tables: list
-    written: np.ndarray
-
-
-def _orbit(memory, pc, a, limit, args):
-    cpu = native.mpu_of(memory)
-    status, n, accesses, edges = cpu.orbit(pc, a, args.max_cycles, limit, keep=RAM, volatile=IO)
-    calls = min(n, limit)
-    if status not in ("open", "closed") or cpu.processorCycles > calls * args.mean_cycles:
-        raise ValueError(f"call at ${pc:04X} failed ({status})")
-    starts = np.zeros(65536, bool)
-    starts[pc] = True
-    starts[np.asarray(edges) & 65535] = True
-    return calls, np.asarray(accesses), instruction_bytes(memory, starts)
-
-
-def measure(raw, args):
-    sid = SidFile.parse(raw)
-    head = sid.header
-    base = sid.load_address
-    if not head.play_address or base + len(sid.image) > 65536:
-        raise ValueError("need SID with play and contiguous image")
-    img = sid_image(raw)
-    traces = []
-    init = head.init_address or base
-    states = song_init.starts(
-        img,
-        init,
-        head.play_address,
-        run.songs(img),
-        run.VOLATILE,
-        traces=traces,
-        limit=args.max_cycles,
-    )
-    code = np.zeros(65536, bool)
-    logs = []
-    total = 0
-    for state, (trace, cycles) in zip(states, traces):
-        if cycles > args.mean_cycles:
-            raise ValueError(f"init at ${init:04X} exceeds mean cycle limit")
-        init_log = np.array(
-            [(pc << 17) | (store << 16) | a for (pc, store), at in trace.accesses for a in at],
-            dtype=np.uint64,
-        )
-        starts = np.zeros_like(code)
-        starts[trace.starts] = True
-        init_code = instruction_bytes(img.mem, starts)
-        calls, play_log, play_code = _orbit(state.memory, head.play_address, 0, args.calls, args)
-        total += calls
-        logs.extend((init_log, play_log))
-        code |= init_code | play_code
-    accesses = np.unique(np.concatenate(logs))
-    used = code.copy()
-    used[accesses & 65535] = True
-    stored = (accesses & 65536) != 0
-    written = np.zeros_like(used)
-    written[accesses[stored] & 65535] = True
-    loads = accesses[~stored]
-    addrs = loads & 65535
-    loads = loads[(addrs >= base) & (addrs < base + len(sid.image)) & ~code[addrs]]
-    tables = np.split((loads & 65535).astype(int) - base, np.flatnonzero(np.diff(loads >> 17)) + 1)
-    used = used[base : base + len(sid.image)]
-    return Measurement(
-        (total, int(used.sum()), sum(sid.image), len(raw)),
-        used,
-        tables,
-        written[base : base + len(sid.image)],
-    )
 
 
 def _header(raw, **fields):
@@ -172,8 +93,8 @@ def _test(args, path, raw):
     if result.returncode:
         return None
     if args.metric:
-        match = re.search(rb"reduce-cost:\s*(\d+)", result.stdout)
-        return int(match[1]) if match else None
+        match = re.search(rb"^reduce-cost:\s*(-?\d+(?:\.\d+)?)\s*$", result.stdout, re.M)
+        return float(match[1]) if match else None
     return 0
 
 
@@ -185,62 +106,128 @@ class Search:  # pylint: disable=too-many-instance-attributes
         self.raw = args.source.read_bytes()
         self.info = measure(self.raw, args)
         self.changes = []
+        self.seen = {sha256(self.raw).digest()}
+        self.rng = random.Random(args.seed)
+        self.base = SidFile.parse(self.raw).load_address
+        self.mem = np.zeros(65536, np.uint8)
+        self._sync()
         try:
             self.metric = _test(args, path, self.raw)
         except KeyboardInterrupt:
             self.metric = None
         self.before = self.cost
+        self.explore = not self.info.closed and not any(state[2] for state in self.info.states)
+        self.generation = 0
+        self.best = self.raw, self.info, self.metric
+
+    def _sync(self):
+        data = np.frombuffer(self.raw, np.uint8)[-len(self.info.used) :]
+        self.mem[self.base : self.base + len(data)] = data
 
     @property
     def cost(self):
         return (self.metric, *self.info.cost)
 
     def accept(self, raw):
-        self.progress.update()
-        if raw == self.raw:
+        key = sha256(raw).digest()
+        if key in self.seen:
             return False
+        self.seen.add(key)
+        self.progress.update()
         try:
-            info = measure(raw, self.args)
+            info = measure(raw, self.args, explore=self.info.boot if self.explore else None)
         except (ValueError, RuntimeError):
+            return False
+        if (
+            self.progress.desc == "slice"
+            and not self.args.metric
+            and info.cost[1] >= self.info.cost[1]
+        ):
             return False
         if not self.args.metric and info.cost >= self.info.cost:
             return False
         metric = _test(self.args, self.path, raw)
         if metric is None or (metric, *info.cost) >= self.cost:
             return False
-        edit = _edit(self.raw, raw)
-        self.changes.append(
-            dict(edit, **{"pass": self.progress.desc, "size": len(SidFile.parse(raw).image)})
-        )
         self.raw, self.info, self.metric = raw, info, metric
+        self._sync()
+        self.generation += 1
+        self._record(raw, info, metric)
         return True
 
-    def zero(self, indices):
-        if not indices.size:
+    def _record(self, raw, info, metric):
+        """Combine speculative edits until banking confirms a strict improvement."""
+        if self.explore:
+            try:
+                info = measure(raw, self.args)
+            except (ValueError, RuntimeError):
+                return
+        old, previous, score = self.best
+        if (metric, *info.cost) >= (score, *previous.cost):
             return
+        if (
+            self.progress.desc == "slice"
+            and not self.args.metric
+            and info.cost[1] >= previous.cost[1]
+        ):
+            return
+        edit = _edit(old, raw)
+        self.best = raw, info, metric
+        self.changes.append(
+            dict(
+                edit,
+                **{
+                    "pass": self.progress.desc,
+                    "size": len(info.used),
+                    "cost": (metric, *info.cost),
+                },
+            )
+        )
+        self.progress.set_postfix(calls=info.cost[0], touched=info.cost[1], refresh=False)
+
+    def patch(self, atoms):
         data = bytearray(self.raw)
-        body = np.frombuffer(data, np.uint8)[-len(self.info.used) :]
-        indices = indices[body[indices] != 0]
-        if not indices.size:
+        offset = len(data) - len(self.info.used) - self.base
+        for atom in atoms:
+            for addr, value in atom:
+                data[offset + addr] = value
+        return self.accept(bytes(data))
+
+    def subset(self, atoms, grain=1):
+        if self.args.seed:
+            self.rng.shuffle(atoms)
+        pending = [atoms] if atoms else []
+        while pending:
+            part = pending.pop()
+            if not self.patch(part) and len(part) > grain:
+                mid = len(part) // 2
+                pending.extend((part[mid:], part[:mid]))
+
+    def bisect(self, lo, hi, edit):
+        if lo >= hi or self.patch([edit(lo)]):
             return
-        body[indices] = 0
-        if not self.accept(bytes(data)) and len(indices) > 1:
-            for half in np.array_split(indices, 2):
-                self.zero(half)
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if self.patch([edit(mid)]):
+                hi = mid
+            else:
+                lo = mid
 
 
 def _songs(search):
     sid = SidFile.parse(search.raw)
     head = sid.header
     n = head.songs
-    low = 1
+    if n > 1 and search.accept(_header(search.raw, songs=1, start_song=1)):
+        return
+    low = 2
     while low < n:
         half = (low + n) // 2
         if search.accept(_header(search.raw, songs=half, start_song=min(half, head.start_song))):
             n = half
         else:
             low = half + 1
-    for song in range(1, n):
+    for song in sorted(range(1, n), key=lambda number: number != head.start_song - 1):
         addr = sid.load_address + len(sid.image)
         if addr + 5 > 65536:
             break
@@ -260,22 +247,6 @@ def _songs(search):
             break
 
 
-def _tables(search, kind):
-    info = search.info
-    tables = list(info.tables)
-    random.Random(search.args.seed).shuffle(tables)
-    for table in tables:
-        if kind == "voices" and len(table) == 3:
-            search.zero(table)
-        if kind == "counters":
-            search.zero(table[info.written[table]])
-        if kind == "sequences" and len(table) > 1:
-            data = np.frombuffer(SidFile.parse(search.raw).image, np.uint8)[table]
-            stops = np.flatnonzero((data == 0) | (data == 255))
-            for start, end in zip([0, *list(stops + 1)], stops):
-                search.zero(table[start:end])
-
-
 def _trim(search):
     end = int(np.flatnonzero(search.info.used)[-1]) + 1 if search.info.used.any() else 1
     search.accept(search.raw[: len(search.raw) - len(search.info.used) + end])
@@ -283,11 +254,12 @@ def _trim(search):
 
 PASSES = {
     "one_song": _songs,
-    "inert": lambda s: s.zero(np.flatnonzero(~s.info.used)),
-    "voices": lambda s: _tables(s, "voices"),
-    "sequences": lambda s: _tables(s, "sequences"),
-    "counters": lambda s: _tables(s, "counters"),
+    "inert": reducepasses.inert,
+    "voices": reducepasses.voices,
+    "sequences": reducepasses.sequences,
+    "counters": reducepasses.counters,
     "trim": _trim,
+    "slice": reducepasses.slice_code,
 }
 
 
@@ -301,11 +273,18 @@ def _reduce(args):
         search = Search(args, work / "candidate.sid", progress)
         try:
             if search.metric is not None:
-                for name in passes:
-                    progress.set_description_str(name)
-                    PASSES[name](search)
+                before = -1
+                while before != search.generation:
+                    before = search.generation
+                    for name in passes:
+                        progress.set_description_str(name)
+                        PASSES[name](search)
+                    if before == search.generation and "sequences" in passes:
+                        progress.set_description_str("sequences")
+                        reducepasses.terminated(search)
         except KeyboardInterrupt:
             pass
+    search.raw, search.info, search.metric = search.best
     report = {
         "input": str(args.source),
         "input_sha256": sha256(args.source.read_bytes()).hexdigest(),
@@ -313,6 +292,8 @@ def _reduce(args):
         "metric": args.metric,
         "passes": passes,
         "seed": args.seed,
+        "voices": args.voices,
+        "closed": search.info.closed,
         "caps": {
             "calls": args.calls,
             "max_cycles": args.max_cycles,
@@ -339,9 +320,10 @@ def main(argv, prog):
     mode.add_argument("--replay", type=Path)
     parser.add_argument("--metric", action="store_true")
     parser.add_argument("--calls", type=int, default=run.FRAMES)
-    parser.add_argument("--max-cycles", type=int, default=provenance.MAX_CYCLES)
-    parser.add_argument("--mean-cycles", type=float, default=provenance.MAX_CYCLES)
-    parser.add_argument("--passes", default=",".join(PASSES))
+    parser.add_argument("--max-cycles", type=int, default=Caps.max_cycles)
+    parser.add_argument("--mean-cycles", type=float, default=Caps.mean_cycles)
+    parser.add_argument("--passes", default=",".join(k for k in PASSES if k != "slice"))
+    parser.add_argument("--voices", type=int, default=3)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--timeout", type=float, default=120)
     args = parser.parse_args(argv)
@@ -351,7 +333,7 @@ def main(argv, prog):
                 replay(args.source.read_bytes(), json.loads(args.replay.read_text(encoding="utf8")))
             )
         else:
-            if min(args.calls, args.max_cycles, args.mean_cycles, args.timeout) <= 0:
+            if min(args.calls, args.max_cycles, args.mean_cycles, args.timeout, args.voices) <= 0:
                 raise ValueError("positive caps required")
             _reduce(args)
     except (ValueError, OSError, RuntimeError, KeyError, IndexError, TypeError) as exc:

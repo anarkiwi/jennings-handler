@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from pypsid import SidFile
 
-from conftest import BASIC, PLAYER, prg, sid
+from conftest import BASIC, PLAYER, VARIED, prg, sid
 from jennings_handler import ask, reduce
 
 
@@ -57,12 +57,12 @@ def test_stacks(write, capsys):
 
 
 def test_reduction(write, tmp_path):
-    src = write("a.sid", sid(songs=3, image=PLAYER + bytes(64)))
+    src = write("a.sid", sid(songs=3, image=VARIED + bytes(64)))
     out = tmp_path / "out.sid"
     cmd = f"{sys.executable} -m jennings_handler ask {{}} fact:load:100D:1027 --cost"
     assert reduce.main([src, str(out), "--test", cmd, "--metric"], "reduce") == 0
     data = SidFile.parse(out.read_bytes())
-    assert data.image == PLAYER[:40] and data.header.songs == 1
+    assert data.image == VARIED[:40] and data.header.songs == 1
     path = out.with_suffix(".json")
     report = json.loads(path.read_text(encoding="utf8"))
     assert {"trim", "one_song"} <= {c["pass"] for c in report["changes"]}
@@ -85,7 +85,7 @@ def test_data_passes(tmp_path, write):
 
 
 def test_isolate_song(write, tmp_path):
-    src = write("multi.sid", sid(songs=2))
+    src = write("multi.sid", sid(songs=2, image=VARIED))
     out = tmp_path / "only.sid"
     predicate = write(
         "predicate.py",

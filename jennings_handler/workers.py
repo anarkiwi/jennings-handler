@@ -68,7 +68,7 @@ def certify(images, play, volatile, calls, workers=DEFAULT):
 
 
 @lru_cache(maxsize=1)
-def _machine():
+def machine():
     rom = bytearray(65536)
     for base, data in freerun.real_roms().items():
         rom[base : base + len(data)] = data
@@ -80,7 +80,7 @@ def _machine():
 
 
 def _banked(image, play, calls):
-    got = runfacts.certify([image], play, (), calls=calls, machine=_machine())
+    got = runfacts.certify([image], play, (), calls=calls, machine=machine())
     fetches = defaultdict(set)
     for (addr, _), values in got.bank_fetches.items():
         fetches[addr].update(values)
@@ -114,7 +114,7 @@ def needs_map(bits, reads, stores):
 def bank_repeat(image, play, limit):
     """Call count to the first banked repeat, or None within the limit."""
     try:
-        got = runfacts.certify([image], play, (), limit=limit, machine=_machine())
+        got = runfacts.certify([image], play, (), limit=limit, machine=machine())
     except facts.Unproven as exc:
         if str(exc).endswith("banked orbit exceeds call limit"):
             return None
