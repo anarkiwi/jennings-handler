@@ -27,11 +27,11 @@ def _compare(song, left, right):
     return 0
 
 
-def _show(song, rows):
+def show(song, rows):
     for frame, writes in enumerate(rows):
         label = f"frame {frame}" if frame else "init"
         for row in writes:
-            pc = f" pc ${row[3]:04X}" if len(row) == 4 else ""
+            pc = "" if len(row) < 4 else f" pc ${row[3]:04X}" if row[3] >= 0 else " pc host"
             print(f"song {song} {label} cycle {row[0]} {_write(row)}{pc}")
 
 
@@ -67,7 +67,7 @@ def _trace(args):
         elif args.json:
             result[song] = traces[0][1:] if not traces[0][0] else traces[0]
         else:
-            _show(song, traces[0])
+            show(song, traces[0])
     if result:
         print(json.dumps(next(iter(result.values())) if len(result) == 1 else result))
     return status

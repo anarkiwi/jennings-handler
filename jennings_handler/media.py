@@ -1,14 +1,9 @@
-"""Cartridge and tape images, bare or inside gzip and zip nesting (:func:`found`): a ``.crt``
+"""Cartridge and tape images, which vagrant-moses ``media.iter_prgs`` yields whole: a ``.crt``
 (vagrant-moses ``cartridge.read_crt``) as what the C64 sees at power-up, each other bank of its
 ROML and ROMH chips an address space of its own (``romlN``, ``romhN``); a ``.tap``
-(vagrant-moses ``tape.parse_tap``), which has no file listing and is debugged in the datasette."""
+(vagrant-moses ``tape.parse_tap``) whole, as ``debug`` puts it in the datasette."""
 
 from __future__ import annotations
-
-import gzip
-import io
-import zipfile
-from collections.abc import Mapping
 
 import dejennings
 from vagrant_moses import cartridge as crt
@@ -20,8 +15,6 @@ __all__ = [
     "cart_image",
     "cart_lines",
     "cart_spaces",
-    "found",
-    "is_media",
     "mode",
     "tape_image",
     "windows",
@@ -39,36 +32,6 @@ VECTORS = ((0xFFFA, "nmi"), (0xFFFC, "reset"), (0xFFFE, "irq"))
 MODES = {(1, 1): "off", (0, 1): "8k", (0, 0): "16k", (1, 0): "ultimax"}
 #: The keys of the banks the C64 sees at power-up.
 START = ("roml0", "romh0")
-
-
-def is_media(data):
-    """Whether ``data`` is a CRT or a TAP image."""
-    return bytes(data[:16]).startswith((crt.SIGNATURE, tape.SIGNATURE))
-
-
-def found(name, data):
-    """``[(path, bytes)]`` of the CRT and TAP images ``data`` is or holds through gzip and zip
-    nesting, paths joined with ``/`` as vagrant-moses ``media.iter_prgs`` joins them."""
-    if isinstance(data, Mapping):
-        return []
-    data = bytes(data)
-    if is_media(data):
-        return [(name, data)]
-    try:
-        if data[:2] == b"\x1f\x8b":
-            inner = name[:-3] if name.lower().endswith(".gz") else name
-            return found(inner, gzip.decompress(data))
-        if data[:4] == b"PK\x03\x04":
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                return [
-                    m
-                    for info in zf.infolist()
-                    if not info.is_dir()
-                    for m in found("%s/%s" % (name, info.filename), zf.read(info))
-                ]
-    except (OSError, EOFError, zipfile.BadZipFile):
-        return []
-    return []
 
 
 def mode(cart):

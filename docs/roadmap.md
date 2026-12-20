@@ -21,8 +21,8 @@ marked expected to fail, naming the gap.
 
 - **Output (D5, D6, D9, G8):** a project file with comments and labels, label export, KickAss,
   64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
-- **Front ends (G4, G5, G6, G7):** a live listing, a VICE binary-monitor client and server, a DAP
-  adapter.
-- **Media (P10, P13, P18):** runs of a cartridge or tape (awhbitahl#56), a TAP file listing
-  (vagrant-moses#102), loader-family identification, a VIC picture.
+- **Front ends (G4, G5, G7):** a live listing, a VICE binary-monitor client, a DAP adapter.
+- **Media (P10, P13, P18):** runs of a cartridge or tape (awhbitahl#56), the cartridge banks
+  vagrant-moses' native recorders now carry in those runs' facts and copies, loader-family
+  identification, a VIC picture.
 - **Layouts (D7, D8, P19).**

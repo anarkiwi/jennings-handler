@@ -164,6 +164,7 @@ class _Reader(pickle.Unpickler):
             "awhbitahl.freerun": "WhoWrites",
             "awhbitahl.provenance": "State",
             "awhbitahl.synth": "Synthesized Run Side",
+            "awhbitahl.synthexplain": "Evidence",
             "darc_cyty.extents": "Layout Program Table Flow Overrun",
             "cloudchaymber.flow.graph": "Graph",
             "cloudchaymber.ranges": "Range",

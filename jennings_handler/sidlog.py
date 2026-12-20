@@ -1,14 +1,11 @@
 """SID bus writes grouped by freerun's paced calls, PC traps or VIC interrupt entries."""
 
 from heapq import merge
-from inspect import signature
 
 from awhbitahl import freerun, peripherals
-from cloudchaymber.isa import is_rmw
-from vagrant_moses import c64, kernal, memmap, smc
+from vagrant_moses import c64, kernal, memmap
 from vagrant_moses.machine import Machine, NativeSid
 from vagrant_moses.program import Program
-from vagrant_moses.sid import sid_at
 
 
 class _Frames(freerun._Host):  # pylint: disable=protected-access
@@ -30,9 +27,8 @@ def _boot(img, ntsc, log_pc):
     roms = freerun.real_roms()
     models = img.header.get("models", [0])
     bases = img.header.get("sids", ["$D400"])
-    options = {"pc": True} if log_pc else {}
     chips = {
-        int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, **options)
+        int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, pc=log_pc)
         for base, model in zip(bases, models)
     }
     machine = Machine(ntsc=ntsc, roms=roms, sids=chips)
@@ -54,23 +50,13 @@ def _writes(base, chip):
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
 
 
-def _pcs(rec, watch, chips):
-    chunk = rec.writes(watch)
-    if chunk.dropped:
-        raise RuntimeError("SID write log overflow")
-    for row in chunk.log:
-        if smc.TARGETS[row["target"]] != "ram" and sid_at(chips, int(row["addr"])) is not None:
-            yield int(row["pc"])
-            if is_rmw(int(row["op"])):
-                yield int(row["pc"])
-
-
 def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail):
-    """Return init and play frames. The SID clock counts PHI1 cycles."""
+    """Return init and play frames. The SID clock counts PHI1 cycles; with ``detail`` each
+    write carries the pc of the instruction that made it (vagrant-moses ``NativeSid(pc=True)``,
+    -1 for a host or DMA write)."""
     ntsc = img.header.get("clock") == "NTSC"
     period = freerun.frame_cycles(ntsc)
-    log_pc = detail and "pc" in signature(NativeSid).parameters
-    machine, chips = _boot(img, ntsc, log_pc)
+    machine, chips = _boot(img, ntsc, detail)
     peripherals.prepare(machine, inputs, drives)
     first = freerun.Call(start)
     repeat = None
@@ -81,29 +67,16 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
         repeat = freerun.Call(play, 0, img.ports[play], True)
     idle = freerun._idle(machine, img.merged())  # pylint: disable=protected-access
     freerun._loop(machine, idle)  # pylint: disable=protected-access
-    rec = watch = None
-    if detail and not log_pc:
-        rec = smc.Recorder(machine, bytes(machine.ram), banked=True)
-        rec.begin()
-        watch = rec.watch(memmap.SID_BASE, 0xDFFF, period)
-    host = _Frames(machine, {"pc": idle}, idle, [first], repeat, period, rec)
+    host = _Frames(machine, {"pc": idle}, idle, [first], repeat, period, None)
     marks = host.marks = []
     host.arm([frame_pc] if play is None and frame_pc is not None else ())
     begin = machine.cycle
-    pcs = []
-    if rec:
-        host.tick, host.step = lambda: pcs.extend(_pcs(rec, watch, chips)), period
     host.go(begin + (frames + 1) * period, desc="sidtrace" if progress else None)
-    if rec:
-        host.tick()
-        rec.disarm()
     if play is None and frame_pc is None:
         marks = [c for c, event in machine.events if c >= begin and event == "video_irq_entry"]
     if len(marks) < frames:
         raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
     writes = merge(*(_writes(base, chip) for base, chip in chips.items()))
-    if rec:
-        writes = ((*row, pc) for row, pc in zip(writes, pcs, strict=True))
     return _group(writes, [host.init, *marks], frames)
 
 

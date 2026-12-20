@@ -9,7 +9,7 @@ from vagrant_moses import roms
 import jennings_handler as jh
 from jennings_handler import debug, drives
 from jennings_handler.cli import main
-from jennings_handler.drivecpu import cpu_name, drive_names, next_pcs, tag
+from jennings_handler.drivecpu import cpu_name, drive_names, tag
 from jennings_handler.session import Session, SessionError
 
 needs_roms = pytest.mark.skipif(
@@ -19,47 +19,7 @@ needs_roms = pytest.mark.skipif(
 SYM = c64prot.drive_mw()[1]
 CODE, MARK, VALUE = SYM["dcode"], SYM["dmark"], SYM["dmval"]
 STORE, RTS = CODE + SYM["dstore"] - SYM["dbody"], CODE + SYM["dlen"] - 1
-VECTORS = {0xFFFA: 0xA1B2, 0xFFFC: 0xC3D4, 0xFFFE: 0xE5F6}
 _JSR = 0x20
-
-
-class FakeDrive:
-    """A drive's CPU and memory as ``next_pcs`` reads them from a ``Machine``."""
-
-    def __init__(self, code, pc=0x0600, sp=0xF0, mem=None):
-        self.ram = bytearray(0x10000)
-        for at, v in VECTORS.items():
-            self.ram[at : at + 2] = v.to_bytes(2, "little")
-        for at, data in (mem or {}).items():
-            self.ram[at : at + len(data)] = bytes(data)
-        self.ram[pc : pc + len(code)] = bytes(code)
-        self.pc, self.sp = pc, sp
-
-    def drive_cpu(self, unit):
-        assert unit == 8
-        return self.pc, 0, 0, 0, self.sp, 0, 0
-
-    def drive_read(self, unit, addr, n):
-        assert unit == 8
-        return bytes(self.ram[(addr + k) & 0xFFFF] for k in range(n))
-
-
-def after(code, **kw):
-    """The non-vector addresses :func:`next_pcs` gives for ``code`` at ``$0600``."""
-    return set(next_pcs(FakeDrive(code, **kw), 8)) - set(VECTORS.values())
-
-
-def test_next_pcs_follow_every_way_out_of_an_instruction():
-    assert set(VECTORS.values()) <= set(next_pcs(FakeDrive([0xEA]), 8))
-    assert after([0xEA]) == {0x0601}
-    assert after([0xD0, 0x05]) == {0x0602, 0x0607}
-    assert after([0x4C, 0x34, 0x12]) == {0x1234}
-    assert after([_JSR, 0x34, 0x12]) == {0x0603, 0x1234}
-    assert after([0x60], mem={0x01F1: [0x34, 0x12]}) == {0x1235}
-    assert after([0x40], mem={0x01F1: [0x00, 0x78, 0x56]}) == {0x5678}
-    wrap = {0x10FF: [0x00, 0x20], 0x1000: [0x30]}
-    assert after([0x6C, 0xFF, 0x10], mem=wrap) == {0x2000, 0x3000}
-    assert after([0x60], sp=0xFF, mem={0x0100: [0x01, 0x02]}) == {0x0202}
 
 
 def test_cpu_names_and_parsing():
@@ -274,16 +234,65 @@ def test_cpu_errors_and_prompt(capsys, mw):
     assert d.prompt() == "(jh c64) "
 
 
+def forward(s, n):
+    """Step the current drive ``n`` instructions: the ``(digest, registers)`` before each."""
+    seen = []
+    for _ in range(n):
+        seen.append((s.m.digest(), s.regs()))
+        s.step()
+    return seen
+
+
 @needs_roms
-def test_no_checkpoint_where_a_drive_stands_at_its_stop(mw):
+def test_back_from_a_drive_stop_is_the_forward_runs_previous_instruction(mw):
     s, _ = at_code(mw)
+    s.delete()
+    seen = forward(s, 40)
+    for digest, regs in reversed(seen[-10:]):
+        stop = s.back()
+        assert (stop.reason, stop.unit, stop.pc) == ("back", 8, regs["pc"])
+        assert (s.m.digest(), s.regs()) == (digest, regs)
+    assert s.back(5).reason == "back" and s.m.digest() == seen[25][0]
+    s.m.drive_history_disarm(8)
+    assert s.back().reason == "back" and (s.m.digest(), s.regs()) == seen[24]
+    assert s.back(24).reason == "back" and (s.m.digest(), s.regs()) == seen[0]
+
+
+@needs_roms
+def test_a_drive_step_into_a_handler_is_an_interrupt(mw):
+    s, _ = at_code(mw)
+    s.delete()
+    for _ in range(5000):
+        stop = s.step()
+        if stop.reason != "step":
+            break
+    irq = s.peek(0xFFFE) | s.peek(0xFFFF) << 8
+    assert (stop.reason, stop.detail, stop.pc, stop.unit) == ("interrupt", "drive 8 irq", irq, 8)
+    assert s.step().reason == "step" and s.back().pc == irq
+
+
+@needs_roms
+def test_a_checkpoint_at_a_drive_stop_replays_there(mw):
+    s, _ = at_code(mw)
+    s.delete()
     saved = len(s.cps.saved)
-    for _ in range(9000):
+    for _ in range(20000):
         s.step()
         if len(s.cps.saved) != saved:
             break
+    cp = s.cps.saved[-1]
+    assert s.m.last_stop.unit == 8 and cp.cycle == s.cycle and cp.digest == s.m.digest()
     s.select(None)
-    assert s.back().reason == "back"
+    s.step(3)
+    assert s.back(40).reason == "back" and s.cycle < cp.cycle
+    assert s.seek(cp.cycle).reason == "step" and s.m.digest() == cp.digest
+    s.select(8)
+    s.step(5)
+    s.back(30)
+    s.select(None)
+    cycles = [s.cycle] + [s.back().cycle for _ in range(3)]
+    assert cycles[0] < cp.cycle and cycles == sorted(cycles, reverse=True)
+    assert len(set(cycles)) == 4
 
 
 @needs_roms

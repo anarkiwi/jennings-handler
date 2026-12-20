@@ -3,8 +3,9 @@
 `jennings-handler COMMAND IMAGE [options]` runs a dejennings command on any input. The commands
 are `dis`, `xref`, `find`, `info`, `hex` and `trace`, with every dejennings option (dejennings
 docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `debug`
-([below](#debug)), `where` and `who-writes` ([queries](#queries-over-the-run)) and `tracks`
-([track map](#track-map)) are the app's own commands.
+([below](#debug)), `serve` ([serving the machine](#serving-the-machine)), `where` and
+`who-writes` ([queries](#queries-over-the-run)) and `tracks` ([track map](#track-map)) are the
+app's own commands.
 
 ## Inputs
 
@@ -13,14 +14,16 @@ docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `
 | `.sid` (PSID/RSID, v1-v5) | pypsid `SidFile` | init (the load address when 0) and play (when not 0). With the `[sid]` extra, each `JMP` of the slot table at the load address is a `slot` entry (pysidtracker `slots.add_slots`). A PSID takes the `$01` sidplayfp's driver banks in at each address (vagrant-moses `c64.psid_iomap`). An RSID takes `$37`, its slots too. An RSID at `$0801` without init is a BASIC program entered at its `SYS` line |
 | PRG, VICE snapshot (`.vsf`), 64 KiB dump, `PATH@ADDR` | dejennings `load` | the BASIC `SYS` target, or the snapshot's PC |
 | zip, gzip, D64/D71/D81, T64, PC64 `.p00`, nested in any order | vagrant-moses `media.iter_prgs` | those of the file inside |
-| G64, G71, NIB, NBZ, P64 | vagrant-moses `media` (`gcr_sectors`: decoded to a D64, a D71 for a two-sided image) | those of the file inside |
-| Flux: SCP; a KryoFlux stream set as a directory, one of its `trackNN.S.raw` files (the set sharing its name prefix) or a zip | vagrant-moses `media` (`gcr_sectors`: each track's best revolution decoded) | those of the file inside, as `SET/FILE` (`dump/track/GAME`) |
-| IMD (ImageDisk, 250 kbps MFM) | vagrant-moses `media` (`mfm_sectors`: decoded to a D81) | those of the file inside |
+| G64, G71, NIB, NBZ, P64 | vagrant-moses `images.disks.load`, its files by `media.iter_prgs` of that `Disk` | those of the file inside |
+| Flux: SCP; a KryoFlux stream set as a directory, one of its `trackNN.S.raw` files (the set sharing its name prefix) or a zip | vagrant-moses `images.disks.load` (each track's best revolution), its files by `media.iter_prgs` of that `Disk` | those of the file inside, as `SET/FILE` (`dump/track/GAME`) |
+| IMD (ImageDisk, 250 kbps MFM) | vagrant-moses `images.disks.load` (an `MfmDisk`), its files by `media.iter_prgs` | those of the file inside |
 | `.crt` (bare, or in zip/gzip) | vagrant-moses `cartridge.read_crt` | bank 0's ROML/ROMH as the `c64` image; each other bank its own listing, `romlN`/`romhN`, at the chip's load address (ROMH at `$E000` when the header sets Ultimax). Entries: the CBM80 cold (`reset`) and warm (`nmi`) starts at `$8000`, or in Ultimax the `$FFFA`-`$FFFF` vectors |
-| `.tap` (v0-v2, bare, or in zip/gzip) | vagrant-moses `tape.parse_tap` | none: no file listing yet ([vagrant-moses#102](https://github.com/anarkiwi/vagrant-moses/issues/102)); `debug` it |
+| `.tap` (v0-v2, bare, or in zip/gzip) | vagrant-moses `media.iter_prgs` (its standard KERNAL files, `TAPE/NAME`); `debug` and `serve` take the tape whole (`tape.parse_tap`) | those of the file inside |
 
-A file from a disk image keeps the disk (vagrant-moses `images.disks.load`) for the drive its
-runs put it in (*Drives on the serial bus*). A malformed or truncated dump is a load error.
+A disk image is decoded once (vagrant-moses `images.disks.load`): its files are listed from that
+`Disk` and a file from it keeps the `Disk` for the drive its runs put it in (*Drives on the
+serial bus*). A malformed or truncated dump is a load error. A TAP's files are its readable
+KERNAL programs; a tape whose programs are turbo-loaded or unreadable holds none.
 
 `info` on a `.crt` starts with its type, mode and banks:
 
@@ -36,8 +39,9 @@ file      crt SWITCH
 
 `dis`, `xref` and `info` list each bank under its own heading (`; ==== roml1 (c64) ====`); `hex`
 and `find` read bank 0. `--run`, `--stages`, `where`, `who-writes`, `why`, `ask` and `sidtrace`
-on a `.crt` or `.tap` are errors: awhbitahl's run takes no cartridge or tape yet
-([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)).
+on a `.crt` are errors: awhbitahl's run takes no cartridge or tape yet
+([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)). A file picked from a `.tap`
+is a PRG and runs as one, without its tape.
 
 The header fields of a `.sid` go to `info`. They are the name, author, released, load, init,
 play, songs, start song, version, clock, SID addresses and SID models.
@@ -256,8 +260,9 @@ the same from Python.
 ## Track map
 
 `jennings-handler tracks IMAGE [--file NAME] [--all] [--json]` maps the tracks of a GCR disk
-image: D64, D71, G64, G71, NIB, NBZ, P64, SCP or a KryoFlux stream set (a directory, a stream
-file or a zip), or the one inside a container (`--file` picks among several). It is vagrant-moses
+image (D64, D71, G64, G71, NIB, NBZ, P64, SCP or a KryoFlux stream set: a directory, a stream
+file or a zip) or a 1581 MFM one (D81, IMD), or the one inside a container (`--file` picks among
+several). It is vagrant-moses
 `images.diskmap.disk_map` over the image's captures (`images.image`), judged against the
 clean-DOS bounds the library ships. Each track gets a kind:
 
@@ -288,8 +293,24 @@ TRACK  KIND         ZONE  SECTORS  SYNCS ERRORS         ANOMALIES
 `--json` gives every track: `track` (`17.5` a halftrack), `side`, `kind`, `bits`, `zone`,
 `std_zone`, `sectors`, `expected`, `errors` (`{DOS error: count}`), `syncs`, `sync_max`,
 `anomalies` (`{class: regions}`) and `regions` (`kind`, `class`, `rev`, `start`, `end` bits,
-`detail`, `stability`). A 1581 disk (D81, IMD) has no track map: the library maps GCR tracks
-only. A progress bar goes to stderr when it is a terminal.
+`detail`, `stability`). A progress bar goes to stderr when it is a terminal.
+
+A 1581 disk (D81, IMD) has a row per cylinder and physical head, both from 0, named
+`CYLINDER` or `CYLINDER/1` (the head; a 1581 sector ID's side is `1 - head`). Its rows give the
+IMD mode instead of the zone, the readable sectors of the 10 DOS lays out, and its errors by
+name (`bad_id`, `bad_data` CRC failures, `rnf` sectors not found) instead of syncs and DOS
+codes; `--json` has `mode`, `sectors`, `expected`, `errors` and `layout` (`missing`, `extra`,
+`deleted`, `odd_size`, `odd_gap`, `interleave`) for each:
+
+```
+jennings-handler tracks game.imd
+game.imd: 160 tracks, 158 standard (0-4/1, 5/1-9/1, 10/1-79/1)
+TRACK  KIND         MODE  SECTORS  ERRORS               ANOMALIES
+5      non-standard 5     9/10     bad_data:1           data 1
+       DATA_CHECKSUM  bits 15344-19464, unconfirmed
+10     non-standard 5     9/10     rnf:1                header 1
+       ID_MISSING     whole track, unconfirmed
+```
 
 ## Coverage listings
 
@@ -355,7 +376,8 @@ session's start (*Inputs to the run*) and its drives (*Drives on the serial bus*
 A `.crt` is attached (vagrant-moses `Machine.attach_cartridge`) and the C64 reset: the session
 starts at the reset vector's first instruction, so `run` boots into the cartridge. A `.tap` is
 inserted in the datasette of a C64 booted to `READY` (`insert_tape`), its keys up; `--keys`
-types the `LOAD`, then `tape play` starts it. Neither takes `--entry` or `--stub`.
+types the `LOAD`, then `tape play` starts it (`--file NAME` picks a `.tap` inside a container,
+taken whole). Neither takes `--entry` or `--stub`.
 
 Commands are separated by `;` or new lines; `#` starts a comment. Addresses are hex; counts are
 decimal, `Nf` is N frames. A script stops at its first error.
@@ -374,12 +396,14 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `dis [ADDR] [N]` (`d`) | dejennings `insn_text` over the CPU's view |
 | `who ADDR` | the byte's last writer since the start and its latest writes, each with its target (`ram`, `vic`, `sid`, ...) |
 | `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
+| `serve [PORT]` | serve the machine to a VICE binary-monitor client on 127.0.0.1 (port 6502 by default) until it sends QUIT, then return to the prompt (*Serving the machine*) |
 | `print EXPR` (`p`) | evaluate |
 | `cart` | the cartridge's state (`cart_state()`: bank, mode, EXROM/GAME, enabled, RAM, NMI, the last register writes) |
 | `freeze` | press the cartridge's freeze button (Action Replay) |
 | `tape [play\|stop\|rewind]` | press a datasette key (`rewind` puts the tape back at its start, keys up); the button, position and length in pulses, and the motor |
 
-A stop prints its reason (`step`, `break`, `watch`, `done`, `limit`, `jam`, `back`, `start`),
+A stop prints its reason (`step`, `interrupt`, `break`, `watch`, `done`, `limit`, `jam`, `back`,
+`start`),
 the instruction at pc and the registers. A watch stop names the access: `$0401 = $03 (was $02)
 by $1203` for a write, `$0400 read $01 by $1200` for a read.
 
@@ -421,15 +445,36 @@ $ jennings-handler debug mw.d64 --do "cpu 8; break 0500; run; step; watch 0510; 
 > run
 break drive 8 $0500
   0500  A9 5A     LDA #$5A
-  drive 8 A=45 X=03 Y=00 SP=43 P=..-B..ZC  cycle 2559141
+  drive 8 A=45 X=03 Y=00 SP=43 P=..-B..ZC  cycle 2559123
 > step
 step
   0502  8D 10 05  STA BUF2+$10
-  drive 8 A=5A X=03 Y=00 SP=43 P=..-B...C  cycle 2559143
+  drive 8 A=5A X=03 Y=00 SP=43 P=..-B...C  cycle 2559125
 > run
 watch drive 8 $0510 = $5A (was $00) ram by $0502
   0505  60        RTS
 ...
+```
+
+A drive's step that enters an interrupt handler stops at the handler's first instruction as
+`interrupt drive 8 irq` (or `nmi`, by the vector it landed on): the drive's CPU runs the
+interrupt sequence in the step of the instruction before it, so `back` from the handler lands
+on that instruction:
+
+```
+$ jennings-handler debug mw.d64 --do "cpu 8; break 0500; run; delete; step 1089; step; back"
+> step 1089
+step
+  DAF0  20 02 DB  JSR $DB02
+  drive 8 A=FF X=0E Y=00 SP=43 P=..-B...C  cycle 2562766
+> step
+interrupt drive 8 irq
+  FE67  48        PHA
+  drive 8 A=FF X=0E Y=00 SP=3E P=..-B.I.C  cycle 2562779
+> back
+back
+  DAF0  20 02 DB  JSR $DB02
+  drive 8 A=FF X=0E Y=00 SP=43 P=..-B...C  cycle 2562766
 ```
 
 A drive's registers line has its own cycle count (its clock, from the machine's cycle 0). Its
@@ -495,24 +540,61 @@ How it works, each part a library call:
   after the access (a watch), the C64 at its first instruction start after it and the other
   drives within an instruction (`last_stop.unit` names the CPU). The C64's steps pass over the
   drives' stops as over its own, running on until the C64 has moved.
-- A drive step sets a drive breakpoint on every address the drive's next instruction may start
-  at (`jennings_handler.drivecpu.next_pcs`: the static successors and `JSR` callee from
-  dejennings `decode`, the return an `RTS` or `RTI` pulls, a `JMP (ind)` target with and without
-  the page wrap, and the NMI, reset and IRQ vectors for an interrupt taken after it), runs to the
-  first stop of that drive after where it stood, passing over the rest, and clears them.
-  vagrant-moses has no drive step of its own (a drive's `run(cycle + 1, boundary=True)`), so
-  the successors are the app's. `next` and `finish` step it so, `until` sets one breakpoint.
-- Checkpoints are taken only where no CPU has a hit or breakpoint stop waiting
-  (`pending_hits(unit)`, `pending_break(unit)`) and no drive stands at a stop: a drive stopped
-  behind the C64 is in a state a run with no stops never reaches at that C64 cycle, so a replay
-  passing such a checkpoint would differ from its digest. `seek` forward clears the stops first.
-- A drive's `back N` replays a clone of the latest checkpoint where the drive stood before its
-  present instruction, stepping the drive to list its instruction starts up to now; then it
-  replays from that checkpoint (`Checkpoints.seek`) to the Nth start back by a drive breakpoint
-  there, stopping on the arrival with that drive cycle. The machine it reaches has the digest
-  the forward run had there. `who` on a drive replays a clone of the start under a drive
+- A drive step is vagrant-moses' `drive_step(unit, limit)`: the run ends where the drive starts
+  its next instruction (`Stop.reason` `step`, or `interrupt` at a handler's first instruction),
+  passing over the C64's and the other drives' stops met first. `next` and `finish` step it so,
+  checking the drive's breakpoints and every CPU's watch hits at each; `until` sets one
+  breakpoint.
+- Checkpoints are taken where no CPU has a hit or breakpoint stop waiting (`pending_hits(unit)`,
+  `pending_break(unit)`) and no drive waits for a step (`pending_step(unit)`), drive stops
+  included: a checkpoint at a drive stop records the drive and its cycle, and a replay reaching
+  that checkpoint's C64 cycle runs there by `run_until_drive(unit, cycle)`, which stands the
+  machine where the stop stood it (the same digest). `seek` forward clears the stops first.
+- Each drive's instruction history is armed on the live machine (`drive_history_arm`, 4096
+  starts) and kept across replays up to where the drive stands after them. A drive's `back N`
+  takes the Nth instruction start back from that history, or, when it holds fewer, from the
+  history of a clone of the latest checkpoint at least N starts back run to the drive's present
+  cycle (`run_until_drive`); then it replays from the latest checkpoint before that start
+  (`Checkpoints.seek`) and runs to it by `run_until_drive`. The machine it reaches has the
+  digest the forward run had there. `who` on a drive replays a clone of the start under a drive
   watchpoint on the byte (`dummy=True`), keeping the writes before the drive's present cycle.
-- The profile is the decode hook's pc, cycle and stack pointer per instruction, attributed by a
-  call stack (a frame opens at the decode after a `JSR`, or an interrupt entry, and closes once
-  the stack rises above it), and `Machine.beam` per instruction. Routine and line totals both
-  equal the run's cycles.
+- The profile is vagrant-moses' native call-stack profile (`profile_arm`, `profile`,
+  `profile_disarm`): each instruction's cycles, from its opcode fetch to the next, to the routine
+  on the shadow stack when it was decoded (a frame opens at a `JSR` target or an interrupt
+  handler and closes once the stack rises above it), and each cycle to the raster line the beam
+  is on in it, so an instruction crossing a line counts to both. Routines entered both by `JSR`
+  and as a handler are one row. Routine and line totals both equal the run's cycles; the
+  routines and calls are those the decode hook the app used before gave (`tests/profref.py`).
+
+### Serving the machine
+
+`jennings-handler serve IMAGE [--host 127.0.0.1] [--port 6502] [--history N]` boots IMAGE as
+`debug` does (its options: `--file`, `--base`, `--kind`, `--entry`, `--song`, `--stub`, the
+inputs, `--drive`, `--no-drive`; a `.crt` attached, a `.tap` in the datasette) and serves the
+machine to VICE binary-monitor clients (vagrant-moses `binmon.serve`) until one sends QUIT;
+`--history` is the CPU history kept per CPU (default 65535, 0 none). The protocol has no
+authentication: it binds to 127.0.0.1 by default, and a host that is not a loopback address
+gets a warning on stderr. Memspace 0 is the C64, 1 to 4 drives 8 to 11; a drive checkpoint
+stops the whole bus.
+
+```
+$ jennings-handler serve mw.d64 &
+serving mw.d64 on 127.0.0.1:6502 until QUIT (VICE binary monitor)
+$ python
+>>> from vice_driver.binmon import BinMon, CHECK_EXEC, CHECK_STORE
+>>> c = BinMon(auto_resume=False); c.connect()
+>>> at = c.checkpoint_set(0x0502, op=CHECK_EXEC, stop_when_hit=True, memspace=1)
+>>> c.wait_for_checkpoint(at.checknum, timeout=60)
+>>> r = c.registers_get(memspace=1); hex(r[3]), hex(r[0]), c.mem_get(0x0510, 0x0510, memspace=1)
+('0x502', '0x5a', b'\x00')
+>>> c.checkpoint_delete(at.checknum)
+>>> p = c.checkpoint_set(0x0510, op=CHECK_STORE, stop_when_hit=True, memspace=1)
+>>> c.wait_for_checkpoint(p.checknum, timeout=60)
+>>> c.mem_get(0x0510, 0x0510, memspace=1), [hex(h.pc) for h in c.cpuhistory_get(2, memspace=1)]
+(b'Z', ['0x500', '0x502'])
+>>> c.quit()
+```
+
+`serve [PORT]` in `debug` serves the session's machine the same way on 127.0.0.1 and returns to
+the prompt at QUIT. A client can change anything, so the session's reverse history, `who` and
+the drives' histories start anew where the client leaves the machine.

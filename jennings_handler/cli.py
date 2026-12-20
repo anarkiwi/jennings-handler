@@ -19,14 +19,13 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import ask, reduce, debug, proof, sidtrace, snapshot, drives, inputs, media, query, run
+from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
+from . import run
 from .load import load
 
 __all__ = ["Front", "main"]
 
 PROG = "jennings-handler"
-#: The issue logging that vagrant-moses lists no files on a TAP image.
-TAP_LISTING_ISSUE = "anarkiwi/vagrant-moses#102"
 #: Frames ``--run`` takes by default: per song for a .sid, else from the entry.
 FRAMES = run.FRAMES
 
@@ -87,11 +86,6 @@ class Front(FrontEnd):
         img = load(path, base, kind, args.file)
         if args.run:
             run.runnable(img)
-        if img.kind == media.TAP:
-            raise dejennings.LoadError(
-                "%s is a tape: no file listing yet (%s); debug it with %s debug %s"
-                % (path, TAP_LISTING_ISSUE, PROG, path)
-            )
         if img.kind == media.CRT and args.command == "info" and not args.json:
             print("\n".join(media.cart_lines(img)))
         return img
@@ -231,6 +225,7 @@ def _spaces(args, ends):
 
 COMMANDS = {
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
     "sidtrace": (sidtrace, "trace or compare SID writes per frame"),
     "ask": (ask, "answer a question by exit status"),

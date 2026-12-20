@@ -1,8 +1,8 @@
 """A debugger session on vagrant-moses' C64 ``Machine``: runs and steps at instruction
 boundaries, native breakpoints and watchpoints, who-wrote-this by its SMC ``Recorder``, reverse
-execution by jennings' ``Checkpoints`` over ``clone()`` and ``digest()``, and a profile. Drives,
-a cartridge and a tape (:mod:`.expansion`) are attached before the first checkpoint; each
-drive's CPU is debugged as the C64's, in its model's dejennings ``space``."""
+execution by jennings' ``Checkpoints`` over ``clone()`` and ``digest()``, and the native profile.
+Drives, a cartridge and a tape (:mod:`.expansion`) are attached before the first checkpoint;
+each drive's CPU is debugged as the C64's, in its model's dejennings ``space``."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from awhbitahl import freerun, peripherals
 from dejennings.space import space as address_space
 from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
-from vagrant_moses import kernal, smc, vsf
+from vagrant_moses import binmon, kernal, smc, vsf
 from vagrant_moses import memmap as mm
 from vagrant_moses import roms as vroms
 from vagrant_moses.machine import Machine
@@ -22,7 +22,8 @@ from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
 from . import media, run
-from .drivecpu import drive_names, drive_step, drop_all, next_pcs, tag
+from .drivecpu import drive_names, drive_step, drop_all, entered, tag, unstep
+from .drivestops import STEP_BUDGET, DriveStops
 from .expansion import CART_CHIPS, Expansion, SessionError
 from .expr import Expr
 
@@ -39,10 +40,10 @@ __all__ = [
 
 #: The memory views: as the CPU sees it under ``$01``, RAM, the ROMs, the I/O chips.
 VIEWS = ("cpu", "ram", "rom", "io")
-#: The cycles one instruction may take, stalls included.
-STEP_BUDGET = 1 << 16
 #: Checkpoints kept besides the session's start.
 KEEP = 256
+#: The binary monitor's default interface, port and CPU history per CPU (VICE's).
+LOOPBACK, PORT, MONITOR_HISTORY = "127.0.0.1", 6502, 0xFFFF
 #: Rows the ``who`` recorder keeps per take beyond one per cycle.
 MARGIN = 256
 #: Names a condition reads; ``value``, ``old``, ``addr`` and ``wpc`` are a watched access's.
@@ -139,7 +140,7 @@ def condition(text, access=False):
     return Expr(text, NAMES + (ACCESS_NAMES if access else ()), FUNCTIONS)
 
 
-class Session(Expansion):
+class Session(Expansion, DriveStops):
     """A machine under debug, its C64 and the drives on its serial bus (``drives``).
 
     Checkpoints are kept every ``interval`` cycles where no CPU owes a stop; ``cpu`` is the
@@ -160,10 +161,12 @@ class Session(Expansion):
         self.cpu = None
         self.cart, self.tape = machine.cart_state() is not None, None
         self._live, self.cps, self.refused = machine, None, None
+        self._dstops, self._hist = [], {}
         try:
             peripherals.attach(machine, drives)
         except (ValueError, RomFetchError, NotImplementedError) as e:
             raise SessionError("drives: %s" % e) from e
+        self._record({})
         if inputs:
             try:
                 machine.schedule_inputs(timed.cycles(inputs, machine.ntsc, machine.cycle))
@@ -176,9 +179,16 @@ class Session(Expansion):
         self._armed, self._wids, self._bids = None, None, {}
 
     def _checkpoints(self, machine):
-        """Checkpoints of ``machine`` from where it stands, the first kept."""
+        """Checkpoints of ``machine`` from where it stands, the first kept; a replay reaches
+        each checkpoint taken at a drive stop by :meth:`_run_to`."""
+        self._dstops = []
         return Checkpoints(
-            machine, self.interval, self.keep, self.progress or None, run=_boundary, pin_first=True
+            machine,
+            self.interval,
+            self.keep,
+            self.progress or None,
+            run=self._run_to,
+            pin_first=True,
         )
 
     @property
@@ -435,11 +445,10 @@ class Session(Expansion):
         return self.cps
 
     def _quiet(self):
-        """Whether a checkpoint here replays: no CPU owes a stop and no drive stands at one
-        behind where a run with no stops leaves it."""
+        """Whether a checkpoint here replays: no CPU owes a stop, and no drive waits for a
+        step or a run to a cycle."""
         m = self.m
-        hit = m.last_stop
-        if hit is not None and hit.unit is not None:
+        if any(m.pending_step(u) is not None for u in self.units):
             return False
         units = (None, *self.units)
         return all(not m.pending_hits(u) and m.pending_break(u) is None for u in units)
@@ -447,7 +456,7 @@ class Session(Expansion):
     def _mark(self):
         due = self.cps is not None and self.m.cycle - self.cps.saved[-1].cycle >= self.interval
         if due and self._quiet():
-            self.cps.checkpoint()
+            self.checkpoint()
 
     def _stop(self, reason, detail="", unit=..., bank=...):
         unit = self.cpu if unit is ... else unit
@@ -478,14 +487,21 @@ class Session(Expansion):
     # Forward
 
     def step(self, n=1):
-        """Execute ``n`` instructions of the current CPU (an interrupt entry is not one)."""
+        """Execute ``n`` instructions of the current CPU (an interrupt entry is not one).
+
+        A drive's step that enters an interrupt handler stops there as ``interrupt``.
+        """
+        hit = None
         for _ in range(n):
             if self.cpu is not None:
-                if not drive_step(self.m, self.cpu, self.m.cycle + STEP_BUDGET, self._drop):
+                hit = drive_step(self.m, self.cpu, self.m.cycle + STEP_BUDGET, self.units)
+                if hit is None:
                     return self._stop("limit")
             elif not self._step1():
                 return self._stop("jam")
             self._mark()
+        if hit is not None and hit.reason == "interrupt":
+            return self._stop("interrupt", tag(self.cpu) + entered(self.m, self.cpu, hit.pc))
         return self._stop("step")
 
     def next(self, n=1, limit=None):
@@ -602,18 +618,14 @@ class Session(Expansion):
         return None
 
     def _dsteps(self, end, until, done):
-        """:meth:`_steps` for the current drive, an instruction at a time by a breakpoint on
-        each address its next instruction may start at (:func:`next_pcs`)."""
+        """:meth:`_steps` for the current drive, an instruction at a time by vagrant-moses'
+        drive step."""
         m, unit = self.m, self.cpu
         while m.cycle < end:
             t0 = self._clock(unit)
-            ids = [m.drive_breakpoint(unit, a) for a in next_pcs(m, unit)]
-            try:
-                stop = self._dnext(end, unit, t0)
-            finally:
-                for i in ids:
-                    m.drive_clear_breakpoint(unit, i)
+            stop = self._dnext(end, unit, t0)
             if stop is not None or self._clock(unit) <= t0:
+                unstep(m, unit)
                 return stop
             if until():
                 return self._stop(done)
@@ -628,16 +640,15 @@ class Session(Expansion):
         condition holds, or at a jam; else None."""
         m = self.m
         while m.cycle < end:
-            m.run(end, boundary=True)
+            hit = m.drive_step(unit, limit=end)
             if m.jammed:
                 return self._stop("jam")
-            hit = m.last_stop
             if hit is None:
                 continue
             stop = self._watched(hit)
             if stop is not None:
                 return stop
-            if hit.unit == unit:
+            if hit.unit == unit and m.pending_step(unit) is None:
                 if self._clock(unit) > t0 and self._settled(hit, unit):
                     return None
             elif hit.reason == "break":
@@ -695,7 +706,7 @@ class Session(Expansion):
         """Undo ``n`` instructions of the current CPU; the start when fewer ran since it.
 
         Replayed from the latest checkpoint before the target, checked by the digests of the
-        checkpoints it passes; a drive's target is reached by a drive breakpoint on it.
+        checkpoints it passes; a drive's target, from its history, by ``run_until_drive``.
         """
         cps = self._reverse("reverse execution")
         if self.cpu is not None:
@@ -706,56 +717,6 @@ class Session(Expansion):
             self._replay(cps.seek, cps.start)
             return self._stop("start")
         return self._stop("back")
-
-    def _dback(self, cps, unit, n):
-        here, now = self.m.cycle, self._clock(unit)
-        for cp in reversed(cps.saved):
-            m = cp.state.clone()
-            if cp.cycle > here or m.drive_cpu(unit)[6] >= now:
-                continue
-            marks = self._dmarks(m, unit, now, here)
-            if len(marks) >= n:
-                self._replay(cps.seek, cp.cycle)
-                cycle, pc = marks[-n]
-                if cycle != self._clock(unit):
-                    self._dreach(unit, cycle, pc, here)
-                return self._stop("back")
-        self._replay(cps.seek, cps.start)
-        return self._stop("start")
-
-    def _dmarks(self, m, unit, now, here):
-        """``[(cycle, pc)]`` of each instruction start of drive ``unit`` on clone ``m`` before
-        its cycle ``now``, stepping it there (:func:`_drive_step`)."""
-        marks, end = [], here + STEP_BUDGET
-        pbar = tqdm(total=now, disable=not self.progress, desc="drive %d" % unit, unit="cyc")
-        pbar.update(m.drive_cpu(unit)[6])
-        try:
-            while True:
-                pc, *_, cycle = m.drive_cpu(unit)
-                if cycle >= now:
-                    return marks
-                marks.append((cycle, pc))
-                if not drive_step(m, unit, end, lambda: drop_all(m, self.units)):
-                    raise SessionError("replay of drive %d stopped short of the run" % unit)
-                pbar.update(m.drive_cpu(unit)[6] - cycle)
-        finally:
-            pbar.close()
-
-    def _dreach(self, unit, cycle, pc, here):
-        """Run the live machine until drive ``unit`` stops at ``pc`` on its cycle ``cycle``."""
-        m, end = self.m, here + STEP_BUDGET
-        self._disarm()
-        b = m.drive_breakpoint(unit, pc)
-        try:
-            while m.cycle < end and not m.jammed:
-                self._drop()
-                m.run(end, boundary=True)
-                hit = m.last_stop
-                if hit is not None and hit.unit == unit and hit.cycle == cycle:
-                    return
-        finally:
-            m.drive_clear_breakpoint(unit, b)
-        raise SessionError("replay of drive %d missed $%04X at cycle %d" % (unit, pc, cycle))
 
     def seek(self, cycle):
         """Go to the first C64 instruction boundary at or after ``cycle`` (back or forward)."""
@@ -773,10 +734,15 @@ class Session(Expansion):
         return self._stop("back")
 
     def _replay(self, how, arg):
+        """``how(arg)``, a replay of the checkpoints, keeping each drive's history up to where
+        it stands after it."""
+        before = {unit: self._history(unit) for unit in self.units}
         try:
             how(arg)
         except Nondeterministic as e:
             raise SessionError("replay diverged from the run: %s" % e) from e
+        finally:
+            self._record(before)
 
     # Who wrote this
 
@@ -820,39 +786,44 @@ class Session(Expansion):
     # Profile
 
     def profile(self, cycles):
-        """Run ``cycles`` C64 cycles (breakpoints ignored) and attribute each instruction's
-        cycles to the routine it ran in (by ``JSR`` target or interrupt entry) and its line."""
+        """Run ``cycles`` C64 cycles (breakpoints ignored) under vagrant-moses' native
+        call-stack profile: each instruction's cycles to the routine it ran in (by ``JSR``
+        target or interrupt entry) and each cycle to its raster line."""
         if self.cpu is not None:
             raise SessionError("profile: the C64's CPU only (cpu c64)")
-        m, start = self.m, self.m.cycle
-        r = m.mpu
-        rows = [(start - 1, r.pc, r.sp, 0)]
-        ram = m.ram
-
-        def hook(mc):
-            sp = mc.mpu.sp
-            pushed = ram[0x100 | ((sp + 1) & 0xFF)] | ram[0x100 | ((sp + 2) & 0xFF)] << 8
-            rows.append((mc.cycle, mc.mpu.pc, sp, pushed))
-
-        end = start + cycles
+        m = self.m
+        end = m.cycle + cycles
         pbar = tqdm(total=cycles, disable=not self.progress, unit="cyc", unit_scale=True)
-        m.set_decode_hook(hook)
+        m.profile_arm()
         try:
             while m.cycle < end and not m.jammed:
                 before = m.cycle
                 m.run(min(end, before + self.interval), boundary=True)
                 self._mark()
                 pbar.update(m.cycle - before)
+            got = m.profile()
         finally:
-            m.set_decode_hook(None)
+            m.profile_disarm()
             pbar.close()
+            for cp in self.cps.saved if self.cps is not None else ():
+                if cp.state.profile_armed:
+                    cp.state.profile_disarm()
         self._stop("step")
-        a = np.array(rows, np.int64)
-        cyc = np.append(a[:, 0], m.cycle - 1)
-        spent = np.diff(cyc)
-        frames, calls = _frames(a[:, 1], a[:, 2], a[:, 3])
-        _, line, _ = m.beam(a[:, 0])
-        return _tally(spent, frames, calls, line, int(cyc[-1] - cyc[0]))
+        return _tallied(got)
+
+    # Serving
+
+    def serve(self, host=LOOPBACK, port=PORT, history=MONITOR_HISTORY):
+        """Serve the live machine to VICE binary-monitor clients until one sends QUIT
+        (vagrant-moses ``binmon.serve``); a client may change anything, so the reverse
+        history, ``who`` and the drives' histories start anew where it leaves the machine."""
+        self._disarm()
+        try:
+            self._host(lambda m: binmon.serve(m, host, port, history=history))
+        except OSError as e:
+            raise SessionError("serve %s:%d: %s" % (host, port, e)) from e
+        finally:
+            self._record({})
 
 
 def _set_watch(m, w):
@@ -899,14 +870,6 @@ def _takes(tap, end, step):
         yield [rec.writes(i).log for i in ids]
 
 
-def _boundary(m, limit):
-    """``Machine.run`` to the first instruction boundary at or after ``limit``, passing over
-    watch hits and breakpoints."""
-    m.run(limit, boundary=True)
-    while m.cycle < limit and m.last_stop is not None and not m.jammed:
-        m.run(limit, boundary=True)
-
-
 def _last(a, keep):
     return a[max(0, len(a) - keep) :]
 
@@ -915,40 +878,21 @@ def _at_or_above(m, sp):
     return lambda: m.mpu.sp >= sp
 
 
-def _frames(pc, sp, pushed):
-    """The routine entry each instruction ran in: a frame opens at the decode after a
-    ``JSR`` (the stack drops 2 holding the return less one) or an interrupt entry (it drops
-    3 to 5) and closes once the stack rises above its height; -1 for the first routine. Also
-    ``{entry: frames opened}``."""
-    n = len(pc)
-    out = np.full(n, -1, np.int64)
-    entry, height, calls = [-1], [0x1FF], {}
-    for i in range(1, n):
-        drop = sp[i - 1] - sp[i]
-        while len(height) > 1 and sp[i] > height[-1]:
-            entry.pop()
-            height.pop()
-        jsr = drop == 2 and pushed[i] == (pc[i - 1] + 2) & 0xFFFF
-        if jsr or 3 <= drop <= 5:
-            entry.append(int(pc[i]))
-            height.append(sp[i])
-            calls[entry[-1]] = calls.get(entry[-1], 0) + 1
-        out[i] = entry[-1]
-    return out, calls
-
-
-def _tally(spent, frames, calls, line, total):
-    keys, idx = np.unique(frames, return_inverse=True)
-    cyc = np.bincount(idx, weights=spent, minlength=len(keys)).astype(np.int64)
-    routines = {
-        (None if k < 0 else int(k)): (int(c), calls.get(int(k), 0)) for k, c in zip(keys, cyc)
-    }
+def _tallied(got):
+    """The :class:`Profile` of a vagrant-moses ``profile.Profile``: each routine's self cycles
+    and calls by its entry over every kind it was entered as (None the root), and the self
+    cycles of each routine on each raster line."""
+    r = got.routines
+    keys = [None if e < 0 else int(e) for e in r["entry"].tolist()]
+    routines = {}
+    for key, own, calls in zip(keys, r["self_cycles"].tolist(), r["calls"].tolist()):
+        cyc, n = routines.get(key, (0, 0))
+        routines[key] = (cyc + own, n + (0 if key is None else calls))
     lines = {}
-    for ln, k, c in zip(line.tolist(), frames.tolist(), spent.tolist()):
-        row = lines.setdefault(ln, {})
-        key = None if k < 0 else k
-        row[key] = row.get(key, 0) + c
-    return Profile(total, routines, dict(sorted(lines.items())))
+    for row, line in zip(*np.nonzero(got.routine_raster)):
+        at = lines.setdefault(int(line), {})
+        at[keys[row]] = at.get(keys[row], 0) + int(got.routine_raster[row, line])
+    return Profile(got.cycles, routines, dict(sorted(lines.items())))
 
 
 def _entry(img, song):
