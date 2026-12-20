@@ -11,6 +11,7 @@ resumed with its chip state, and darc-cyty's presentation extents of play's cert
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 import sys
 
 import dejennings
@@ -24,6 +25,7 @@ from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
+from jennings_handler import sidlog
 from jennings_handler.listing import facts_oracle
 
 __all__ = [
@@ -45,6 +47,7 @@ __all__ = [
     "scope",
     "settle",
     "songs",
+    "sid_writes",
     "stages",
     "where",
     "who_writes",
@@ -132,7 +135,8 @@ def joined(stages_):
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     """awhbitahl's observed facts (``trace.Facts``) of ``img`` running free for ``frames``
-    frames: a ``.sid``'s init per song then play once a frame under the driver's banking, a
+    frames (an integer or a song-to-count mapping): a ``.sid``'s init per song then play
+    once a frame under the driver's banking, a
     snapshot from its RAM and registers, else from :func:`entry` as ``SYS`` enters it.
     ``inputs`` are input events timed in frames (:mod:`jennings_handler.inputs`) from the
     run's start, for a ``.sid`` from each song's; ``drives`` the ``(unit, model, disk)`` on the
@@ -142,6 +146,8 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
     if not _sid(img):
         fn = _resume if isinstance(_start(img)[0], dict) else freerun.run
         return _replayed(fn, img, frames, progress, inputs=inputs, drives=drives, end=end)
+    if isinstance(frames, Mapping):
+        return _per_song(img, frames, want, progress, inputs, drives, end)
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
     ntsc = img.header.get("clock") == "NTSC"
@@ -161,6 +167,22 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
         )
     except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError("--run: %s" % e) from e
+
+
+def _per_song(img, frames, want, progress, inputs, drives, end):
+    groups = {}
+    for song in songs(img, want):
+        if song not in frames:
+            raise RunError(f"missing frame count for song {song}")
+        groups.setdefault(frames[song], []).append(song)
+    merged, ends = None, {}
+    for count, group in groups.items():
+        result = observe(img, count, group, progress, inputs, drives, end)
+        if end:
+            result, states = result
+            ends.update(states)
+        merged = result if merged is None else merged.union(result)
+    return (merged, ends) if end else merged
 
 
 def _resume(mem, regs, frames, segments=(), **kw):
@@ -295,7 +317,7 @@ def _positions(at):
 
 def beams(facts):
     """``{pc: [text]}``: notes on rows (``FrontEnd.notes``) of the raster line and line cycle
-    of beam positions in observed ``facts`` (the first :data:`BEAMS`, then how many more):
+    of beam positions in ``facts`` (the first :data:`BEAMS`, then how many more):
     per interrupt handler, each the CPU began entering it at (``entry_beams``), then per I/O
     access site on the instruction's row, each its access was made at (``io_beams``), as
     ``write $D020 at line 48 cycle 12``."""
@@ -357,7 +379,7 @@ def _beyond_dos(facts, model):
 
 def drive_spaces(facts, ends, drives=()):
     """``{key: (Image, Oracle)}`` as ``FrontEnd.spaces`` gives them: per drive of ``drives``
-    (``(unit, model, disk)``) whose CPU ran code outside its DOS ROM in observed ``facts``
+    (``(unit, model, disk)``) whose CPU executed code outside its DOS ROM in ``facts``
     (``Facts.drives``), its RAM in ``ends`` (``RunState.drives``) placed from address 0 in the
     model's dejennings address space, with the drive's facts as the oracle. ``ends`` is the
     run's end ``freerun.RunState``, None for none, or a ``.sid``'s ``{song: RunState}``; the
@@ -439,3 +461,43 @@ def extents(img, want=(), calls=None):
     print("extents: play certified %s" % scope(counts), file=sys.stderr)
     lay = layout.layout(got, images, [play], VOLATILE, lookup)
     return [dejennings.Extent(**e) for e in lay.extents()]
+
+
+def sid_writes(
+    img,
+    frames,
+    song=1,
+    frame_pc=None,
+    inputs=(),
+    drives=(),
+    detail=False,
+    progress=False,
+    include_init=False,
+):
+    """Per-frame (cycle, SID register offset, value) writes, optionally with PC and init."""
+    if frames < 1:
+        raise RunError("--frames must be at least 1")
+    play = None
+    if program(img):
+        start = entry(img)
+    else:
+        songs(img, [song])
+        start, play = _at(img, "init"), _at(img, "play")
+        if play is None:
+            raise RunError("sidtrace needs a play entry")
+    try:
+        rows = sidlog.record(
+            img,
+            start,
+            frames,
+            song,
+            play,
+            frame_pc,
+            timed.cycles(inputs, img.header.get("clock") == "NTSC"),
+            drives,
+            progress,
+            detail,
+        )
+    except (RomFetchError, RuntimeError, ValueError) as e:
+        raise RunError(str(e)) from e
+    return rows if include_init else rows[1:]

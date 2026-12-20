@@ -24,8 +24,9 @@ dependencies = [
     "pypsid>=0.1.1",
     "vagrant-moses[images]>=0.44.0",
     "jennings>=0.47.0",
-    "awhbitahl>=0.8.6",
-    "darc-cyty>=0.5.1",
+    "awhbitahl>=0.8.7",
+    "darc-cyty>=0.6.3",
+    "cloudchaymber>=0.16.0",
     "numpy>=1.24",
     "tqdm>=4.60",
 ]

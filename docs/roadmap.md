@@ -23,6 +23,5 @@ marked expected to fail, naming the gap.
   64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
 - **Front ends (G4, G5, G6, G7):** a live listing, a VICE binary-monitor client and server, a DAP
   adapter.
-- **Proof-backed queries (G9).**
 - **Media (P10, P13, P18):** tape, CRT cartridges, a VIC picture.
 - **Layouts (D7, D8, P19).**

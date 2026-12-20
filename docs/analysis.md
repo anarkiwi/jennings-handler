@@ -1,0 +1,67 @@
+# Examine a run
+
+## Proof queries
+
+```
+jennings-handler why tune.sid 1023
+jennings-handler why tune.sid end:1020
+jennings-handler why tune.sid pc:100D --json
+jennings-handler why tune.sid sides --frames 1
+jennings-handler why tune.sid side:1016-1018
+jennings-handler why tune.sid repeat --calls 1000
+jennings-handler why tune.sid cell:FB@100D
+jennings-handler dis tune.sid --run --synth
+```
+
+Addresses are hexadecimal. A byte query follows accesses and dispatch tables to their
+sources. Use `end:` for the proof of an object's exclusive upper bound or `pc:` for
+instruction execution, accesses and transfers. A program started from a SYS or entry
+address gives observed facts and last writers.
+
+For SID play, `--song N` selects a song and can be repeated. `--frames N` controls
+observation. `--songlengths FILE` sets documented lengths and `--calls N` bounds a proof
+or repeat search. A repeat compares the whole retained memory state. Omit `@PC` from
+a cell query to get its values across play.
+
+A side is taken by a song, closed by a synthetic run, proven unreachable or open.
+`--synth` adds the joined facts to the listing and labels sides. A query prints its
+chain, origin and scope. `--expect song|synthetic|none` returns 1 for an unexpected
+origin. An unanswered query returns 2.
+
+## Snapshots
+
+```
+jennings-handler dis a.sid --run --save runs/a
+jennings-handler info b.sid --run --save runs/b
+jennings-handler why runs/a 1023
+jennings-handler diff runs/a runs/b --json
+```
+
+Use `--save DIR` with `dis`, `info` or `xref`. The directory includes a stamp, state
+digests, observed and certified facts, side outcomes, memory layout, cell classifications,
+byte explanations and a full listing. For programs without a SID play routine the
+proof-specific records are empty. Keep the pickle files for `why` on the same installation.
+Use only trusted snapshots. The portable comparison uses JSON and the listing even
+when pickle files are missing. Exit status is 0 for equal stages, 1 for a difference
+and 2 for invalid input. The input hash and installation versions describe the run
+and do not count as stage differences.
+
+## SID register writes
+
+```
+jennings-handler sidtrace tune.sid --song 1 --frames 8 --detail
+jennings-handler sidtrace tune.sid edit.sid --songlengths Songlengths.md5 --times 2
+jennings-handler sidtrace tune.sid player.prg --frame-pc 0815 --frames 100
+```
+
+Each play call or PRG frame starts a new group. PRGs use VIC interrupt entries by
+default. Supply a PC reached once a frame to select a different boundary. The input
+and drive options match `--run`. A comparison checks register and value in order,
+including initialization, and returns 1 at a difference. Frame and write numbers start
+at one, with frame zero reserved for initialization. `--times K` multiplies the length.
+
+`--json` gives lists of writes for one song or a mapping by song for several songs.
+Each write contains cycles from the boundary, register offset from $D400 and value.
+`--detail` appends the instruction PC. An initialization group appears first if it
+contains writes. The Python API `run.sid_writes(img, frames, song=1)` returns play
+frames by default. Use `include_init=True` to always include the initialization group.

@@ -149,6 +149,13 @@ def test_t1_exo_stages_list_the_decrypt_stage_at_its_cut(progs):
     assert row(got["stage0"], 0x080D).startswith("080D  BA")
 
 
+def test_observed_question_on_decrypted_code(progs):
+    status, out, _ = cli(
+        "ask", progs["t1_xor"], "fact:executed:C000@observed", "--frames", str(FRAMES)
+    )
+    assert status == 0 and "yes" in out
+
+
 def test_rom_code_is_named_not_listed_as_brk(progs):
     got, _ = info(progs["t1_xor"], "--run", "--frames", str(FRAMES))
     assert got["rom"]["$FF48"] == "PULS" and "$EA81" in got["rom"]

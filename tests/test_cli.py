@@ -86,7 +86,11 @@ def test_errors(capsys, write):
 def test_top_level_help_lists_debug_and_the_queries(capsys):
     assert main(["--help"]) == 0
     out = capsys.readouterr().out
-    assert "trace,debug,where,who-writes,tracks}" in out
+    commands = out.partition("{")[2].partition("}")[0].split(",")
+    assert set(commands) == set(
+        "dis xref find info hex trace debug where who-writes "
+        "tracks why ask reduce diff sidtrace".split()
+    )
     assert "\n    where  " in out and "\n    who-writes  " in out and "\n    tracks  " in out
 
 
@@ -145,6 +149,7 @@ def test_songlengths_leave_unlisted_songs_forever(capsys, write):
         capsys, "dis", path, "--run", "--frames", "9", "--songlengths", lengths
     )
     assert code == 0 and "play certified song 1 for 6 calls, song 2 forever" in err
+    assert "song 1 ran 6 frames, song 2 ran 9 frames" in err
     assert table_rows(out, 8)
     other = write("Other.md5", songlengths((sid(songs=2, name="Other"), ["0:00.100"])))
     code, _, err = run_main(capsys, "dis", path, "--run", "--frames", "9", "--songlengths", other)

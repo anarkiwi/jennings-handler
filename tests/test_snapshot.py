@@ -1,0 +1,37 @@
+import json
+
+from conftest import BASIC, PLAYER, prg, sid
+from test_cli import run_main
+
+
+def test_save_diff_restore(write, capsys, tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    variant = PLAYER[:21] + b"\x04" + PLAYER[22:]
+    for directory, program in ((a, PLAYER), (b, variant)):
+        path = write(directory.name + ".sid", sid(image=program))
+        status, out, err = run_main(
+            capsys, "dis", path, "--run", "--save", str(directory), "--frames", "9"
+        )
+        assert status == 0, err
+        assert (directory / "listing.s").read_text() == out
+        assert json.loads((directory / "because.json").read_text())["4131"]["object"][0] == 4128
+    assert run_main(capsys, "why", str(a), "1023", "--expect", "song")[0] == 0
+    assert run_main(capsys, "diff", str(a), str(a))[0] == 0
+    args = "diff", str(a), str(b)
+    status, out, _ = run_main(capsys, *args)
+    assert status == 1 and out.startswith("first facts")
+    assert "load $100D of $1024-$1027 removed" in out and "$1020-$1023" in out
+    assert json.loads(run_main(capsys, *args, "--json")[1])["elements"]["access"]["removed"]
+    for p in a.glob("*.pkl"):
+        p.unlink()
+    assert run_main(capsys, *args)[1] == out
+    assert run_main(capsys, "diff", str(a), str(tmp_path))[0] == 2
+
+
+def test_program_snapshot(write, capsys, tmp_path):
+    path = write("t.prg", prg(0x801, BASIC))
+    directory = str(tmp_path / "prg")
+    status, _, err = run_main(capsys, "info", path, "--run", "--frames", "2", "--save", directory)
+    assert status == 0, err
+    status, out, err = run_main(capsys, "why", directory, "d020")
+    assert status == 0 and "$080D" in out, err
