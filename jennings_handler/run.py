@@ -21,7 +21,7 @@ import dejennings
 import numpy as np
 from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
-from darc_cyty import extents as layout
+from darc_cyty import extents as layout, typed
 from dejennings.space import space
 from vagrant_moses import cartridge as crt
 from vagrant_moses import memmap, vsf
@@ -349,10 +349,11 @@ def who_writes(
     )
 
 
-def name_entries(img, facts):
+def name_entries(img, facts, oracle_=None):
     """``img`` with each interrupt entry of observed ``facts`` (``{pc: "irq" or "nmi"}``, from
     the run's entry events) an entry of that name, where ``img`` has none there."""
-    for pc, kind in sorted(facts.entries.items()):
+    entries = facts.entries if oracle_ is None else oracle_.entry_kinds
+    for pc, kind in sorted(entries.items()):
         img.entry(pc, kind)
     return img
 
@@ -396,7 +397,10 @@ def beams(facts, views=None):
     for pc, at in sorted(handled.items()):
         out[pc] = [_positions(at)]
     for (pc, addr, kind), at in sorted(io.items()):
-        out.setdefault(pc, []).append("%s $%04X at %s" % (kind, addr, _positions(at)))
+        note = "%s $%04X at %s" % (kind, addr, _positions(at))
+        if memmap.COLOUR_RAM <= addr <= memmap.COLOUR_LAST:
+            note += " (colour RAM)"
+        out.setdefault(pc, []).append(note)
     return out
 
 
@@ -470,13 +474,7 @@ def banked(img, facts, notes=None):
     (:func:`media.cart_spaces`), keyed ``romlN`` or ``romhN``, with the facts of the starts
     the run fetched from that bank's chip under the mappings it fetched them under as its
     oracle (:func:`keyed`). A start run under several mappings is in each listing it ran in."""
-    banks = media.cart_spaces(img)
-    on = {}
-    for pc, mappings in facts.banks.items():
-        for value in mappings:
-            chip, bank = crt.chip_at(pc, value & 7, value)
-            key = f"{chip}{bank}" if bank else None
-            on.setdefault(key if key in banks else None, set()).add((pc, value))
+    banks, on = media.cart_views(img, facts.banks)
     mapped = {a for a, vs in facts.banks.items() if vs}
     views = on.pop(None, set()) | {(a, None) for a in set(facts.starts) - mapped}
     spaces = {
@@ -504,6 +502,14 @@ def keyed(facts, views):
     views = frozenset(views)
     flat = frozenset(a for a, v in views if v is None)
     given = restrict(facts_oracle(facts), {a for a, _ in views})
+    mapped = {pc for pc, _ in facts.bank_entry_beams}
+    local = {pc for pc, v in facts.bank_entry_beams if (pc, v) in views}
+    entries = given.entries - (mapped - local - flat)
+    given = dataclasses.replace(
+        given,
+        entries=entries,
+        entry_kinds={p: k for p, k in given.entry_kinds.items() if p in entries},
+    )
     edges = {(p, q) for p, v, q, _ in map(tuple, facts.bank_edges) if (p, v) in views}
     fetches = _grouped(
         [(a, ops) for a, ops in given.fetches.items() if a in flat]
@@ -622,13 +628,10 @@ def documented_calls(img, path, want=()):
     return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
 
 
-def observed_extents(oracle_, mem, facts):
+def observed_extents(oracle_, mem, facts, state=None):
     """Presentation rows for one generation of the C64 address space."""
     copied = tuple((dst, dst + n) for dst, _, n, _ in facts.copies)
-    return [
-        dejennings.Extent(name="observed data", **row)
-        for row in layout.observed(oracle_, bytes(mem), VOLATILE + copied)
-    ]
+    return [dejennings.Extent(**row) for row in typed.rows(oracle_, mem, VOLATILE + copied, state)]
 
 
 def program_rows(img, frames, inputs, drives):
@@ -641,15 +644,15 @@ def program_rows(img, frames, inputs, drives):
         views, _ = banked(img, facts)
         staged = cart_stages(img, staged, views)
         mem = _bank0(img, np.array(mem, np.uint8))
-    return facts, observed_extents(dejennings.end_facts(staged), mem, facts)
+    return facts, observed_extents(dejennings.end_facts(staged), mem, facts, state)
 
 
-def observed_stages(staged, facts):
+def observed_stages(staged, facts, original):
     """Apply each stage's own access set and instruction forms to its memory."""
     out = []
     for k, item in enumerate(staged):
         stage = item if isinstance(item, dejennings.Stage) else dejennings.Stage.of(item, k)
-        rows = observed_extents(stage.oracle, stage.mem, facts)
+        rows = observed_extents(stage.oracle, stage.mem, facts, original[k].state)
         out.append(dataclasses.replace(stage, extents=tuple(rows)))
     return out
 

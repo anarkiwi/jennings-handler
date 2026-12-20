@@ -584,8 +584,20 @@ def test_a_runs_freeze_enters_the_action_replays_nmi_handler(write):
     assert frozen.entries == {0xE100: "nmi"} and {0xE100, 0xE103} <= set(frozen.starts)
     assert frozen.accesses[0xE100, True] == [0x0401] and state.ram[0x0401]
     assert state.cart_state["mode"] == "ultimax"
-    code, _, err = run_cli("dis", "--run", "--frames", "20", path, "--freeze", "10")
-    assert code == 0 and "run ended at $E1" in err, err
+    views, spaces = run.banked(img, frozen)
+    assert 0xE100 not in run.keyed(frozen, views).entries
+    alias, oracle = spaces["romh0_e000"]
+    assert alias.mem[0xE100] == img.mem[0x8100] == 0xEE
+    assert oracle.entry_kinds == {0xE100: "nmi"}
+    assert oracle.accesses[0xE100, True] == {0x401}
+    assert (0xE103, 0xE100) in oracle.edges
+    for opts in ((), ("--stages",)):
+        code, out, err = run_cli("dis", "--run", "--frames", "20", path, "--freeze", "10", *opts)
+        assert code == 0 and "run ended at $E1" in err, err
+        main, bank = out.split("; ==== romh0_e000 (c64) ====")
+        assert "NMI_E100" not in main and "INC $0400" in main
+        row = next(r for r in bank.splitlines() if r.startswith("E100"))
+        assert "NMI_E100" in row and "INC $0401" in row and "line " in row
 
 
 def test_freeze_in_a_run_needs_a_cartridge(write):

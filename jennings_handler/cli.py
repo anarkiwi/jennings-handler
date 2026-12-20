@@ -20,7 +20,7 @@ from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
-from . import identify, run, workers
+from . import disk, identify, run, workers
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -120,7 +120,7 @@ class Front(FrontEnd):
             args.run_stages, state = _staged(img, args, progress)
             args.run_facts = run.joined(args.run_stages)
             args.run_stages = run.observed_stages(
-                _spaces(args, img, state, args.run_stages), args.run_facts
+                _spaces(args, img, state, args.run_stages), args.run_facts, args.run_stages
             )
             if args.save:
                 args.analysis.observed = args.run_facts
@@ -134,11 +134,11 @@ class Front(FrontEnd):
             facts = args.run_facts = run.joined(staged)
             run.settle(img, state)
             observed = dejennings.end_facts(_spaces(args, img, state, staged))
-            rows = run.observed_extents(observed, img.mem, facts)
+            rows = run.observed_extents(observed, img.mem, facts, state)
             if args.save:
                 args.analysis.observed = facts
                 args.analysis.rows = rows
-            run.name_entries(img, facts)
+            run.name_entries(img, facts, observed)
             return observed, rows
         frames = (
             {s: n if n is not None else args.frames for s, n in calls.items()}
@@ -265,6 +265,7 @@ def _spaces(args, img, ends, staged=()):
 
 
 COMMANDS = {
+    "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
     "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
