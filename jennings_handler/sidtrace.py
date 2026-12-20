@@ -3,7 +3,6 @@
 import argparse
 import json
 import sys
-from pathlib import Path
 from itertools import zip_longest
 
 import dejennings
@@ -45,13 +44,12 @@ def _capture(args):
         raise ValueError("--capture needs jennings-handler[sid]") from exc
     if len(args.images) != 1 or len(args.song) > 1 or args.times != 1:
         raise ValueError("--capture needs one .sid and one song")
-    data = Path(args.images[0]).read_bytes()
     img = load_run(args.images[0])
     if img.kind != "psid":
         raise ValueError("--capture needs a PSID")
     (song,) = run.songs(img, args.song or [img.header["start"]])
     try:
-        diff = psid.against(args.capture, data, song)
+        diff = psid.against(args.capture, img.sid, song)
     except psid.SidError as exc:
         raise ValueError(str(exc)) from exc
     if diff is None:

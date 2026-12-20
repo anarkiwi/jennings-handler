@@ -5,7 +5,7 @@ import zstandard
 from conftest import BASIC, PLAYER, SYS, prg, sid
 from test_cli import run_main
 
-from jennings_handler import psid, run, sidtrace
+from jennings_handler import playcoverage, psid, run, sidtrace
 from jennings_handler.load import load_bytes
 
 
@@ -86,3 +86,26 @@ def test_reference():
     assert psid.boot_ram(data, "8580")[0x1023] == 19
     mem, _ = psid.machine(0x1000, PLAYER, {0x1023: 3}, psid.header_model(data))
     assert mem[0x1023] == 3
+
+
+def test_play_coverage():
+    data = sid()
+    cov = playcoverage.coverage(data, [2, 3], [0, 0], jobs=2, init=True)
+    assert (cov.hits[0x1000], cov.hits[0x1003]) == (2, 5)
+    assert playcoverage.code_bytes(data, cov)[0x1012]
+    assert (0x1016, 0x1018) in playcoverage.one_way(data, cov)
+    assert not playcoverage.one_way(data, playcoverage.coverage(data, 8))
+
+
+def test_no_boot_source():
+    img = load_bytes(sid(image=bytes.fromhex("a9 08 8d 18 d4 60 60"), play=0x1006))
+    init, play = run.sid_writes(img, 1, detail=True, include_init=True)
+    assert init[0][1:] == (24, 8, 0x1002, -1)
+    assert not play
+
+
+def test_cia_slow_timer():
+    code = bytes.fromhex("a9 ff 8d 04 dc 8d 05 dc 60 ee 00 11 ad 00 11 8d 00 d4 60")
+    img = load_bytes(sid(speed=1, image=code, play=0x1009))
+    frames = run.sid_writes(img, 8)
+    assert [row[0][2] for row in frames] == list(range(1, 9))

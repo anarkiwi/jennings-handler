@@ -151,7 +151,7 @@ def song_calls(data, song, hvsc):
     return song_frames(data, song + 1, hvsc=hvsc)
 
 
-def against(path, data, song):
+def against(path, data, song, max_lead=4):
     """None if the render of 1-based `song` of PSID `data` (pysidtracker's `file_oracle`)
     matches the sidtrace capture at `path` over its play calls within a silent lead-in, else
     (frame, register, capture, render) at their first difference."""
@@ -159,13 +159,14 @@ def against(path, data, song):
         rows = read_sidtrace(path)
     except zstandard.ZstdError as exc:
         raise ValueError(f"invalid compressed capture: {exc}") from exc
-    if not sidtrace_calls(rows):
+    calls = sidtrace_calls(rows)
+    if not calls:
         raise ValueError("capture contains no complete play calls")
-    n, ref = oracle_frames(rows, nframes=sidtrace_calls(rows))
-    got = np.asarray(file_oracle(data, song, n)[1])
-    if aligned_match(ref.tolist(), got.tolist()):
+    n, ref = oracle_frames(rows, nframes=calls)
+    got = np.asarray(file_oracle(data, song, n + max_lead)[1])
+    if np.array_equal(ref, got[:n]) or aligned_match(ref.tolist(), got.tolist(), max_lead=max_lead):
         return None
-    v = verdict_lead(ref, got, max_lead=0)
+    v = verdict_lead(ref, got[:n], max_lead=0)
     f, r = v.first, v.first_reg
     return f, r, int(ref[f, r]), int(got[f, r])
 

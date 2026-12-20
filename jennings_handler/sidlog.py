@@ -17,6 +17,7 @@ class _Frames(freerun._Host):  # pylint: disable=protected-access
             self.marks.append(mc.cycle)
         else:
             self.init = mc.cycle
+            mc.clear_last_load()
         super()._enter(mc, call)
 
     def _site(self, mc, pc):
@@ -51,8 +52,6 @@ def _boot(img, ntsc, log_pc, media=None):
         return machine, chips
     for chip in chips.values():
         chip.drain_writes()
-    if log_pc:
-        machine.clear_last_load()
     for lo, hi in img.merged():
         machine.ram[lo:hi] = img.mem[lo:hi].tobytes()
     return machine, chips
