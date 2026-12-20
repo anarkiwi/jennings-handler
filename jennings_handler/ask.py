@@ -10,7 +10,7 @@ import time
 import dejennings
 from awhbitahl import facts
 
-from . import drives, inputs, proof, query, run, workers
+from . import drives, inputs, predicates, proof, query, run, workers
 from .load import load_run
 
 
@@ -28,13 +28,9 @@ def _duration(img, args):
 
 def _fact(got, q):
     kind, pc, *rest = q.split(":")
-    pc = query.addr(pc)
-    if kind == "executed" and not rest:
-        return int(pc in (got.starts if hasattr(got, "starts") else got.executed))
-    if kind not in ("load", "store") or len(rest) > 1:
+    if len(rest) > 1:
         raise ValueError("invalid fact")
-    at = got.accesses.get((pc, kind == "store"), ())
-    return int(query.addr(rest[0]) in at) if rest else len(at)
+    return predicates.fact(got, kind, query.addr(pc), query.addr(rest[0]) if rest else None)
 
 
 def _certificate(img, calls, key, value, threads=workers.DEFAULT):
@@ -53,7 +49,7 @@ def _certificate(img, calls, key, value, threads=workers.DEFAULT):
         return sum(route == value for route in got.proven.values()), value
     if key == "count":
         name, limit = value.split(">=")
-        count = max(int(rec[name] or 0) for rec in got.certificates if name in rec)
+        count = int(predicates.count(got, name))
         return count, f"{name}={count}", int(limit)
     if key == "fact":
         return _fact(got, value.removesuffix("@song")), value
