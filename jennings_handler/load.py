@@ -1,28 +1,49 @@
 """Anything a C64 analyst is handed, as a dejennings ``Image`` with its entries: a ``.sid``
 through pypsid, disk and tape images, archives and PC64 files through vagrant-moses
 ``media`` (one file picked by name), and everything else through dejennings' own loader
-(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``). A VICE snapshot keeps
-its bytes as ``vsf``, for its chip state on resume; a file from a disk image keeps the disk
-(vagrant-moses ``images.disks``) as ``disk``, and the drive model it is made for as
-``disk_model``, for the drive a run puts it in."""
+(PRG with its BASIC ``SYS`` line, VICE snapshot, dump, ``PATH@ADDR``). Disk images include
+GCR, flux and capture dumps (G64, NIB, P64, SCP, a KryoFlux stream set as a directory, one of
+its stream files or a zip, IMD). A VICE snapshot keeps its bytes as ``vsf``, for its chip state
+on resume; a file from a disk image keeps the disk (vagrant-moses ``images.disks``) as ``disk``,
+and the drive model it is made for as ``disk_model``, for the drive a run puts it in."""
 
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Mapping
 from pathlib import Path
 
 import dejennings
 from pypsid import PSID_MAGIC, RSID_MAGIC, SidFile, SidFormatError
 from vagrant_moses.c64 import psid_iomap
-from vagrant_moses.images import disks
-from vagrant_moses.media import DISK_EXTS, GCR_EXTS, GEOMETRY_BY_SIZE, iter_prgs
+from vagrant_moses.images import disks, kryoflux
+from vagrant_moses.media import (
+    DISK_EXTS,
+    GCR_EXTS,
+    GEOMETRY_BY_SIZE,
+    MFM_EXTS,
+    MediaError,
+    gcr_sectors,
+    iter_prgs,
+)
 
-__all__ = ["RSID_PORT", "disk_kind", "load", "load_bytes", "members", "sid_image"]
+__all__ = [
+    "RSID_PORT",
+    "disk_images",
+    "disk_kind",
+    "load",
+    "load_bytes",
+    "members",
+    "read_input",
+    "sid_image",
+]
 
 #: The ``$01`` an RSID's code runs under (BASIC, KERNAL and I/O banked in).
 RSID_PORT = 0x37
 #: The extensions of the disk images vagrant-moses ``media`` reads files from.
-EXTS = DISK_EXTS + GCR_EXTS
+EXTS = DISK_EXTS + GCR_EXTS + MFM_EXTS
+#: The kind of a KryoFlux stream set.
+KRYOFLUX = "kryoflux"
 
 
 def sid_image(data):
@@ -91,32 +112,80 @@ def disk_kind(data):
         return None
 
 
-def _found(name, data, on_error):
-    """``[(path, bytes, disk)]`` of the files inside ``data``, ``disk`` the ``(kind, bytes)``
-    of the disk image a file was read from, else None."""
-    out = []
-    for path, inner in iter_prgs(name, data, on_error, disks=False):
+def _disks(name, data, on_error):
+    """``(disks, leaves)`` of ``data`` (bytes, or a ``{path: bytes}`` map of KryoFlux stream
+    files): ``[(path, kind, source)]`` of the disk images inside it (``kind`` None for one
+    known only by its extension; ``source`` its bytes, or a stream set's ``{path: bytes}``),
+    and ``[(path, bytes)]`` of the other files."""
+    if isinstance(data, Mapping):
+        found = list(data.items())
+    else:
+        found = list(iter_prgs(name, bytes(data), on_error, disks=False))
+    streams = {p: d for p, d in found if kryoflux.stream_name(p) is not None}
+    images, leaves = [], []
+    for path, inner in found:
+        if path in streams:
+            continue
         kind = disk_kind(inner)
-        disk = None if kind is None else (kind, inner)
-        if disk is not None or len(inner) in GEOMETRY_BY_SIZE or path.lower().endswith(EXTS):
-            out += [(p, d, disk) for p, d in iter_prgs(path, inner, on_error)]
+        if kind is not None or len(inner) in GEOMETRY_BY_SIZE or path.lower().endswith(EXTS):
+            images.append((path, kind, inner))
         else:
-            out.append((path, inner, None))
+            leaves.append((path, inner))
+    for prefix, names in kryoflux.stream_sets(streams).items():
+        images.append((prefix, KRYOFLUX, {n: streams[n] for n in names.values()}))
+    return images, leaves
+
+
+def _disk_files(path, kind, raw, on_error):
+    """``[(path, bytes)]`` of the files on the disk image ``raw`` (:func:`_disks`)."""
+    if kind != KRYOFLUX:
+        return list(iter_prgs(path, raw, on_error))
+    try:
+        sectors = gcr_sectors(raw)
+    except MediaError as e:
+        on_error(path, e)
+        return []
+    return list(iter_prgs(path, sectors, on_error))
+
+
+def _found(name, data, on_error):
+    """``[(path, bytes, disk)]`` of the files inside ``data``, ``disk`` the ``(kind, source)``
+    of the disk image a file was read from, else None."""
+    images, leaves = _disks(name, data, on_error)
+    out = [(p, d, None) for p, d in leaves]
+    for path, kind, raw in images:
+        disk = None if kind is None else (kind, raw)
+        out += [(p, d, disk) for p, d in _disk_files(path, kind, raw, on_error)]
     return out
 
 
-def _members(name, data):
+def _known_disks(name, data, on_error):
+    """The disk images inside ``data`` (:func:`_disks`) of a kind ``images.disks`` sniffs."""
+    return [m for m in _disks(name, data, on_error)[0] if m[1] is not None]
+
+
+def _gather(name, data, find):
+    """``find(name, data, on_error)``, raising the errors it reports when it finds nothing.
+
+    Raises:
+      dejennings.LoadError: nothing found, and something unreadable.
+    """
     errors = []
-    found = _found(name, bytes(data), lambda path, e: errors.append((path, e)))
+    found = find(name, data, lambda path, e: errors.append((path, e)))
     if errors and not found:
         raise dejennings.LoadError("; ".join("%s: %s" % (p, e) for p, e in errors))
     return found
 
 
+def _members(name, data):
+    return _gather(name, data, _found)
+
+
 def members(name, data):
     """``[(path, bytes)]`` of the files inside ``data`` (vagrant-moses ``media``: zip, gzip,
-    disk and tape images, PC64, and the GCR disk images ``images.disks`` reads), or
-    ``[(name, data)]`` when it holds none.
+    disk and tape images, PC64, and the GCR, flux and MFM disk images ``images.disks`` reads;
+    a ``{path: bytes}`` map of KryoFlux stream files), or ``[(name, data)]`` when it holds
+    none.
 
     Raises:
       dejennings.LoadError: no file can be read from the container.
@@ -124,15 +193,15 @@ def members(name, data):
     return [(p, d) for p, d, _ in _members(name, data)]
 
 
-def _pick(found, name, want):
+def _pick(found, name, want, what="file"):
     if not found:
-        raise dejennings.LoadError("%s holds no file" % name)
+        raise dejennings.LoadError("%s holds no %s" % (name, what))
     if len(found) == 1 and want is None:
         return found[0]
     if want is None:
         raise dejennings.LoadError(
-            "%s holds %d files; pick one with --file NAME:\n  %s"
-            % (name, len(found), "\n  ".join(m[0] for m in found))
+            "%s holds %d %ss; pick one with --file NAME:\n  %s"
+            % (name, len(found), what, "\n  ".join(m[0] for m in found))
         )
 
     def inner(path):
@@ -150,21 +219,32 @@ def _pick(found, name, want):
 
 def _keep(img, data, disk=None):
     """``img`` with a VICE snapshot's bytes ``data`` as ``vsf``, and the disk image ``disk``
-    (``(kind, bytes)``) it was read from as ``disk`` (``images.disks.load``) with its drive
-    model as ``disk_model``."""
+    (``(kind, source)``, :func:`_disks`) it was read from as ``disk`` (``images.disks.load``)
+    with its drive model as ``disk_model``.
+
+    Raises:
+      dejennings.LoadError: the library cannot make the disk's media.
+    """
     if img.kind == "vsf":
         img.vsf = bytes(data)
     if disk is not None:
         kind, raw = disk
-        img.disk, img.disk_model = disks.load(raw, kind), disks.DRIVE_MODELS[kind]
+        try:
+            img.disk = disks.load(raw, kind)
+        except ValueError as e:
+            raise dejennings.LoadError("%s disk: %s" % (kind, e)) from e
+        img.disk_model = disks.DRIVE_MODELS[kind]
     return img
 
 
 def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
     """The ``Image`` of ``data``: a PSID/RSID by :func:`sid_image`, else dejennings'
     ``load_bytes``; a container's file named ``file`` (its path inside the container, its
-    name, or a shell pattern of its name), which may be left out when it holds one."""
+    name, or a shell pattern of its name), which may be left out when it holds one. ``data``
+    may be a ``{path: bytes}`` map of KryoFlux stream files."""
     opened = base is None and kind is None
+    if isinstance(data, Mapping) and not opened:
+        raise dejennings.LoadError("%s is a KryoFlux stream set, not a program" % name)
     found = _members(name, data) if opened else [(name, bytes(data), None)]
     path, data, disk = _pick(found, name, file)
     if data[:4] in (PSID_MAGIC, RSID_MAGIC) and opened:
@@ -177,17 +257,60 @@ def load_bytes(data, base=None, kind=None, name="IMAGE", file=None):
     return img
 
 
+def _stream_set(p):
+    """``{path: bytes}`` of the KryoFlux stream files in the directory ``p``, or of those
+    sharing the stream file ``p``'s name prefix in its directory, else None."""
+    if p.is_dir():
+        folder, prefix = p, None
+    elif p.is_file() and kryoflux.stream_name(p.name) is not None:
+        folder, prefix = p.parent, kryoflux.stream_name(p.name)[0]
+    else:
+        return None
+    try:
+        files = [f for f in sorted(folder.iterdir()) if f.is_file()]
+        names = kryoflux.stream_sets(f.name for f in files)
+        keep = {n for k, v in names.items() if prefix in (None, k) for n in v.values()}
+        return {"%s/%s" % (folder.name, f.name): f.read_bytes() for f in files if f.name in keep}
+    except OSError as e:
+        raise dejennings.LoadError(str(e)) from e
+
+
+def read_input(path):
+    """``(name, data)`` of the input at ``path``: its file name and bytes, or for a directory
+    or a KryoFlux stream file, the directory's name and the ``{path: bytes}`` of its stream set
+    (:func:`load_bytes` reads either)."""
+    p = Path(path)
+    streams = _stream_set(p)
+    if streams is not None:
+        return p.parent.name if p.is_file() else p.name, streams
+    try:
+        return p.name, p.read_bytes()
+    except OSError as e:
+        raise dejennings.LoadError(str(e)) from e
+
+
+def disk_images(path, file=None):
+    """``(path, kind, source)`` of the disk image the input at ``path`` is or holds: a
+    container's named ``file`` (as :func:`load_bytes` names files), which may be left out
+    when it holds one; ``source`` its bytes, or a KryoFlux stream set's ``{path: bytes}``.
+
+    Raises:
+      dejennings.LoadError: no disk image, or ``file`` names none or several.
+    """
+    name, data = read_input(path)
+    images = _gather(name, data, _known_disks)
+    return _pick(images, name, file, "disk image")
+
+
 def load(path, base=None, kind=None, file=None):
     """:func:`load_bytes` of the file at ``path``; ``PATH@ADDR`` and ``.prg``/``.vsf``
-    suffixes as dejennings reads them."""
+    suffixes as dejennings reads them; a directory or a KryoFlux stream file as its stream
+    set (:func:`read_input`)."""
     p = Path(path)
     if not p.exists() or (base is None and kind is None and p.suffix.lower() in (".prg", ".vsf")):
         img = dejennings.load(path, base, kind)
         if file is not None:
             raise dejennings.LoadError("%s is not a container: --file %s" % (path, file))
         return _keep(img, p.read_bytes()) if img.kind == "vsf" else img
-    try:
-        data = p.read_bytes()
-    except OSError as e:
-        raise dejennings.LoadError(str(e)) from e
-    return load_bytes(data, base, kind, p.name, file)
+    name, data = read_input(p)
+    return load_bytes(data, base, kind, name, file)

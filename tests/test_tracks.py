@@ -1,0 +1,179 @@
+"""``tracks``: the track map of synthetic GCR disks and their flux dumps, each with or without
+one track that differs from clean DOS."""
+
+import json
+
+import numpy as np
+import pytest
+from conftest import BASIC, d64, d81, prg, run_cli, scp_image, zipped
+from vagrant_moses.images import (
+    D71,
+    G64Track,
+    gcr,
+    p64,
+    read_d64,
+    write_d64,
+    write_d71,
+    write_g64,
+    write_p64,
+)
+from vagrant_moses.images import image as captures
+from vagrant_moses.images.convert import d64_to_g64
+from vagrant_moses.images.sector import SectorError
+
+from jennings_handler.tracks import STANDARD
+
+ONE = prg(0x0801, BASIC)
+#: A disk of random sectors, so that no two tracks hold the same cells.
+CLEAN = d64([("ONE", ONE)], fill=1)
+KILLER = 20
+
+
+def g64(disk, sync=None):
+    """A G64 of the D64 ``disk``, the track ``sync`` all sync unless it is None."""
+    image = d64_to_g64(read_d64(disk), progress=False)
+    if sync is not None:
+        image.tracks[2 * sync].data[:] = 0xFF
+    return write_g64(image)
+
+
+def killer(disk):
+    return g64(disk, KILLER)
+
+
+def halftrack(disk, data):
+    """A G64 of the D64 ``disk`` with ``data`` as the halftrack after :data:`KILLER`."""
+    image = d64_to_g64(read_d64(disk), progress=False)
+    image.tracks[2 * KILLER + 1] = G64Track(np.asarray(data, np.uint8), 2)
+    return write_g64(image)
+
+
+def cli(*argv):
+    return run_cli("tracks", *argv)
+
+
+def tracks(path, *opts):
+    code, out, err = cli(path, "--json", *opts)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def odd(got):
+    """``{track: kind}`` of the tracks that are not standard."""
+    return {r["track"]: r["kind"] for r in got["tracks"] if r["kind"] != STANDARD}
+
+
+@pytest.mark.parametrize(
+    "name,data",
+    [
+        ("c.d64", CLEAN),
+        ("c.g64", g64(CLEAN)),
+        ("c.scp", scp_image(CLEAN)),
+    ],
+)
+def test_a_clean_disk_has_every_track_standard(write, name, data):
+    got = tracks(write(name, data))
+    assert len(got["tracks"]) == 35 and not odd(got)
+    assert all(r["sectors"] == r["expected"] and not r["errors"] for r in got["tracks"])
+    code, out, _ = cli(write(name, data))
+    assert (code, out) == (0, "%s: 35 tracks, 35 standard (1-35)\n" % name)
+
+
+def test_a_clean_stream_set_has_every_track_standard(streams):
+    got = tracks(str(streams(CLEAN)))
+    assert (got["image"], got["format"]) == ("dump/track", "kryoflux") and not odd(got)
+
+
+@pytest.mark.parametrize("make", [killer, lambda d: scp_image(killer(d))], ids=["g64", "scp"])
+def test_the_killer_track_alone_is_flagged(write, make):
+    got = tracks(write("k.img", make(CLEAN)))
+    assert odd(got) == {str(KILLER): "killer"}
+    row = got["tracks"][KILLER - 1]
+    assert (row["sectors"], row["expected"], row["syncs"]) == (0, 19, 1)
+    assert [r["kind"] for r in row["regions"]] == ["KILLER"]
+    assert row["anomalies"] == {"sync": 1}
+
+
+def test_the_text_map_summarises_standard_tracks(write):
+    code, out, _ = cli(write("k.g64", killer(CLEAN)))
+    lines = out.splitlines()
+    assert code == 0 and lines[0] == "k.g64: 35 tracks, 34 standard (1-19, 21-35)"
+    assert lines[1].split() == ["TRACK", "KIND", "ZONE", "SECTORS", "SYNCS", "ERRORS", "ANOMALIES"]
+    assert lines[2].split() == ["20", "killer", "2", "0/19", "1", "-", "sync", "1"]
+    assert lines[3].split() == ["KILLER", "whole", "track,", "unconfirmed"]
+    assert len(lines) == 4
+    code, out, _ = cli(write("k.g64", killer(CLEAN)), "--all")
+    assert len(out.splitlines()) == 2 + 35 + 1
+
+
+def test_sector_errors_name_their_track_and_dos_code(write):
+    image = read_d64(CLEAN)
+    image.errors = np.full(len(image.data), SectorError.OK, np.uint8)
+    image.errors[:21] = SectorError.NO_SYNC
+    image.errors[400] = SectorError.DATA_CHECKSUM
+    got = tracks(write("e.d64", write_d64(image)))
+    assert odd(got) == {"1": "unformatted", "20": "non-standard"}
+    row = got["tracks"][19]
+    assert row["errors"] == {"23": 1} and row["anomalies"] == {"data": 1}
+    out = cli(write("e.d64", write_d64(image)))[1]
+    assert "1      unformatted" in out and " 23:1 " in out
+    assert "33 standard (2-19, 21-35)" in out
+
+
+def test_a_two_sided_disk_names_its_second_side(write):
+    image = D71(np.random.default_rng(2).integers(0, 256, (1366, 256), np.uint8))
+    got = tracks(write("d.d71", write_d71(image)))
+    assert len(got["tracks"]) == 70 and not odd(got)
+    assert [r["side"] for r in got["tracks"][34:36]] == [0, 1]
+    image.errors = np.full(1366, SectorError.OK, np.uint8)
+    image.errors[683] = SectorError.DATA_CHECKSUM
+    code, out, _ = cli(write("d.d71", write_d71(image)))
+    assert code == 0 and "\n1/1    non-standard" in out
+
+
+def test_a_container_picks_its_disk_image(write):
+    path = write("two.zip", zipped([("a.g64", killer(CLEAN)), ("b.d64", CLEAN)]))
+    code, _, err = cli(path)
+    assert code == 1 and "holds 2 disk images" in err
+    assert odd(tracks(path, "--file", "a.g64")) == {str(KILLER): "killer"}
+    assert not odd(tracks(path, "--file", "b.*"))
+
+
+@pytest.mark.parametrize(
+    "name,data,why",
+    [
+        ("d.d81", d81([("ONE", ONE)]), "d.d81 is a 1581 (MFM) disk"),
+        ("t.g64", b"GCR-1541", "t.g64: truncated"),
+        ("x.prg", ONE, "x.prg holds no disk image"),
+    ],
+)
+def test_disks_without_a_track_map_are_errors(write, name, data, why):
+    code, out, err = cli(write(name, data))
+    assert (code, out) == (1, "") and why in err
+
+
+def test_weak_pulses_read_differently_each_revolution(write):
+    image = d64_to_g64(read_d64(CLEAN), progress=False)
+    pulses = captures.to_p64(captures.from_g64(image))
+    bits = gcr.to_bits(image.tracks[2 * KILLER].data)
+    pulses.tracks[2 * KILLER] = p64.track_from_bits(bits, weak=[(20000, 800)])
+    got = tracks(write("w.p64", write_p64(pulses)))
+    assert odd(got) == {str(KILLER): "weak"}
+    assert "weak" in got["tracks"][KILLER - 1]["anomalies"]
+
+
+def test_a_halftrack_of_its_neighbour_is_empty(write):
+    data = d64_to_g64(read_d64(CLEAN), progress=False).tracks[2 * KILLER].data
+    got = tracks(write("h.g64", halftrack(CLEAN, data)))
+    assert odd(got) == {"20.5": "empty"}
+    code, out, _ = cli(write("h.g64", halftrack(CLEAN, data)))
+    assert (code, out) == (0, "h.g64: 36 tracks, 35 standard (1-35), 1 empty (20.5)\n")
+
+
+def test_a_halftrack_without_syncs_is_unformatted(write):
+    got = tracks(write("u.g64", halftrack(CLEAN, np.full(7000, 0x55))))
+    assert odd(got) == {"20.5": "unformatted"}
+    row = got["tracks"][KILLER]
+    assert (row["track"], row["expected"], row["syncs"]) == ("20.5", None, 0)
+    out = cli(write("u.g64", halftrack(CLEAN, np.full(7000, 0x55))))[1]
+    assert "\n20.5   unformatted  2     0/-  " in out and "(1-20, 21-35)" in out
