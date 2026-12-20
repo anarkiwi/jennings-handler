@@ -16,9 +16,9 @@ of its own. Each capability it presents belongs to a library:
 | Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` (a `.sid`'s songs in one call, `frames={song: N}` with `--songlengths`) on vagrant-moses' machine and ROMs |
 | Interrupt entries named `irq`/`nmi`, their beams | awhbitahl `Facts.entries` (from the run's entry events) as dejennings `Oracle.entry_kinds` (`sections.Stage.of` and `end_facts` for a program, `listing.facts_oracle` for a `.sid`) and `Image.entry` (for `--linear`); `Facts.entry_beams` as `cli.FrontEnd.notes` on the handler's row and `info` entry line |
 | The beam of each I/O access | awhbitahl `Facts.io_beams` as `cli.FrontEnd.notes` on the accessing instruction's row |
-| Keys, joysticks and RESTORE (`--keys`, `--joy`, `--restore`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes`; `debug`: vagrant-moses `Machine.schedule_inputs` |
+| Keys, joysticks, RESTORE and the freeze button (`--keys`, `--joy`, `--restore`, `--freeze`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes` (a `(frame, "freeze")` counted in frames, every other event in cycles: `inputs.scheduled`); `debug`: vagrant-moses `Machine.schedule_inputs` |
 | Drives on the serial bus (`--drive`, `--no-drive`, a disk image's own drive 8) | awhbitahl `drives=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes` (`peripherals.MODELS`); `debug`: awhbitahl `peripherals.attach` (vagrant-moses `Machine.attach_drive`) before the first checkpoint |
-| Copied blocks at their run address, linked to their load-image source | awhbitahl `Facts.copies` of the observing pass (joined over the stages for a program; a tape's without the KERNAL loader's stores from `$BD` and `$A4`) as dejennings `Copy`s through `cli.FrontEnd.copies`, placed by dejennings (`loaded at $XXXX`) |
+| Copied blocks at their run address, linked to their load-image source | awhbitahl `Facts.copy_pcs` of the observing pass, each copy keyed by its storing instruction and mapping (joined over the stages for a program), without those stored by the KERNAL or BASIC ROM while mapped (`run.copies`; `Facts.copies` where a trace has no `copy_pcs`) as dejennings `Copy`s through `cli.FrontEnd.copies`, placed by dejennings (`loaded at $XXXX`) |
 | What each drive's CPU ran, uploaded `M-W`/`M-E` code included | awhbitahl `Facts.drives` (`{unit: Facts}` in the drive's address space) of the observing pass |
 | A drive's RAM at the run's end | awhbitahl `RunState.drives` (`{unit: peripherals.DriveState}`: `ram` from address 0, registers) of the end state; a `.sid`'s per song from `freerun.play(..., end=True)`, the observing pass itself |
 | A drive's address space listed (`driveUNIT`) | dejennings `Image(space=MODEL).place(0, ram)` (the space's ROM range from `space.space(MODEL).rom`, its ROM code by `--roms` from `verified_roms`), `listing.facts_oracle` of the drive's `Facts.drives[unit]`, through `cli.FrontEnd.spaces` into `sections.listings(spaces=...)`; a drive whose starts all lie in its DOS ROM is not listed |
@@ -28,7 +28,7 @@ of its own. Each capability it presents belongs to a library:
 | The run's end state, a jammed CPU | awhbitahl `freerun.stages(..., end=True)`: the stages and the end `RunState` (registers, `$00`/`$01`, RAM, `jammed`, beam, drives) from one replay |
 | The end state's facts, each address by its last generation | dejennings `end_facts` over awhbitahl `freerun.stages` |
 | Stages and their listings (`--stages`) | awhbitahl `freerun.stages` (`Stage`: cut `pc`, `cycle`, `end`, `facts`, `state`) into dejennings `cli.FrontEnd.stages`, read by `sections.Stage.of` and listed by `sections.listings(stages=...)` |
-| Start states, certified facts | awhbitahl `provenance.starts`; `runfacts.certify(..., calls=[N or None per state], workers=N)` with `facts.ASSUMED`, what `facts.certify(..., values=True)` gives, one call over every song (awhbitahl 0.8.0's planned pipeline) through `jennings_handler.workers.certify`; `--workers` its threads (awhbitahl 0.8.9) |
+| Start states, certified facts | awhbitahl `provenance.starts`; `facts.certify(..., values=True, calls=[N or None per state], workers=N)`, one call over every song (awhbitahl 0.8.0's planned pipeline) through `jennings_handler.workers.certify`; `--workers` its threads (awhbitahl 0.8.11) |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |
@@ -68,9 +68,9 @@ the handler's row and its `info` entry line, with the beams of each I/O access o
 accessing instruction's row. The run's copies are `Front.copies`, added to `--copy`'s. Each
 drive that ran code outside its DOS ROM is `Front.spaces`, listed from its RAM at the run's end
 once, after the stages with `--stages` (dejennings lists another space once, not per stage);
-a cartridge run's banks but 0 come before them, each with the facts of the starts it ran. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
-one list of input events in frames, placed in cycles by the image's clock for each run and for
-the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
+a cartridge run's banks but 0 come before them, each with the facts of the starts it ran. `--keys`, `--joy`, `--restore` and `--freeze` give `jennings_handler.inputs`
+one list of input events in frames, placed in cycles by the image's clock for each run (a
+freeze stays in frames, which awhbitahl counts) and for the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
 drives next to it, led by the disk image the program was loaded from in drive 8. `where` and
 `who-writes` are the app's own commands, dispatched before dejennings' parser as `debug` is: dejennings' `FrontEnd` adds options to its commands but no commands.
 
@@ -84,5 +84,5 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | vagrant-moses | a way to drop a drive's waiting step or run to a cycle without its waiting hits | `drop_hits(unit)` drops both, so the app drops a step left waiting only when no hit waits |
 | vagrant-moses | `binmon.serve` reporting the port it bound (port 0), or taking a bound listener | the tests pick a free port and bind it again |
 | vagrant-moses | the PLA's chip and bank for an address under a packed cartridge mapping (vagrant-moses#124) | awhbitahl keys facts by mapping, not chip, so the app decodes the mapping itself (`run._chips`) |
-| awhbitahl | `Facts.io_beams` keyed by cartridge mapping, as `bank_accesses` is | the beam notes are per address, so each bank's listing notes every bank's I/O beams at its addresses |
+| dejennings | `FrontEnd.notes` per listing key (or notes carried with each of `FrontEnd.spaces`) | `cli._listings` puts one `{address: notes}` on every listing of the image's space, so a cartridge bank's listing shows every bank's beam notes at its addresses although `run.beams(facts, views)` gives each bank's own (awhbitahl 0.8.12 `bank_io_beams`, `bank_entry_beams`) |
 | darc-cyty | a layout of awhbitahl's port-banked facts (`runfacts.certify(..., machine=)`, which gives no `slots` or value facts) | play is certified flat, so a tune that switches `$01` to play from RAM under a ROM is certified as if that RAM were always mapped |

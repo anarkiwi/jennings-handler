@@ -22,6 +22,6 @@ marked expected to fail, naming the gap.
 - **Output (D5, D6, D9, G8):** a project file with comments and labels, label export, KickAss,
   64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
 - **Front ends (G4, G5, G7):** a live listing, a VICE binary-monitor client, a DAP adapter.
-- **Media (P10, P13, P18):** loader-family identification, freezer behaviour in runs, a VIC
+- **Media (P10, P13, P18):** loader-family identification, listing a freezer's Ultimax handler at `$E000`, a VIC
   picture.
 - **Layouts (D7, D8, P19).**

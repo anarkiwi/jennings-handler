@@ -119,8 +119,14 @@ def _media(img):
 
 def run_inputs(img, inputs):
     """The input events (timed in frames) of ``img``'s run given ``inputs``: a tape's run
-    types :data:`TAPE_KEYS` too when ``inputs`` type no key."""
+    types :data:`TAPE_KEYS` too when ``inputs`` type no key.
+
+    Raises:
+      RunError: ``inputs`` press a freeze button and ``img`` is not a cartridge.
+    """
     inputs = list(inputs)
+    if img.kind != media.CRT and any(e[1] == "freeze" for e in inputs):
+        raise RunError("--freeze needs a cartridge")
     if img.kind != media.TAP or any(e[1] == "key" for e in inputs):
         return inputs
     return sorted(timed.keys(TAPE_KEYS) + inputs, key=lambda e: e[0])
@@ -216,7 +222,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
             ntsc=ntsc,
             quiet=img.kind == "psid",
             progress=progress,
-            inputs=timed.cycles(inputs, ntsc),
+            inputs=timed.scheduled(run_inputs(img, inputs), ntsc),
             drives=list(drives),
             end=end,
         )
@@ -249,7 +255,7 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
             segments=segments,
             ntsc=ntsc,
             progress=progress,
-            inputs=timed.cycles(run_inputs(img, inputs), ntsc),
+            inputs=timed.scheduled(run_inputs(img, inputs), ntsc),
             drives=list(drives),
             **_media(img),
             **kw,
@@ -356,28 +362,75 @@ def _positions(at):
     return shown + (" and %d more" % (len(at) - BEAMS) if len(at) > BEAMS else "")
 
 
-def beams(facts):
+def beams(facts, views=None):
     """``{pc: [text]}``: notes on rows (``FrontEnd.notes``) of the raster line and line cycle
     of beam positions in ``facts`` (the first :data:`BEAMS`, then how many more):
     per interrupt handler, each the CPU began entering it at (``entry_beams``), then per I/O
     access site on the instruction's row, each its access was made at (``io_beams``), as
-    ``write $D020 at line 48 cycle 12``."""
+    ``write $D020 at line 48 cycle 12``. With ``views``, ``(start, mapping)`` pairs
+    (:func:`banked`), only those made at a start under its mapping (``bank_entry_beams``,
+    ``bank_io_beams``), every one of a start whose mapping is None."""
+    handled, io = facts.entry_beams, facts.io_beams
+    if views is not None:
+        views = frozenset(views)
+        flat = {a for a, v in views if v is None}
+        handled = _grouped(
+            [(pc, map(tuple, at)) for pc, at in handled.items() if pc in flat]
+            + [
+                (pc, map(tuple, at))
+                for (pc, v), at in facts.bank_entry_beams.items()
+                if (pc, v) in views
+            ]
+        )
+        io = _grouped(
+            [(k, map(tuple, at)) for k, at in io.items() if k[0] in flat]
+            + [
+                ((pc, a, kind), map(tuple, at))
+                for (pc, a, kind, v), at in facts.bank_io_beams.items()
+                if (pc, v) in views
+            ]
+        )
+        handled = {k: sorted(v) for k, v in handled.items()}
+        io = {k: sorted(v) for k, v in io.items()}
     out = {}
-    for pc, at in sorted(facts.entry_beams.items()):
+    for pc, at in sorted(handled.items()):
         out[pc] = [_positions(at)]
-    for (pc, addr, kind), at in sorted(facts.io_beams.items()):
+    for (pc, addr, kind), at in sorted(io.items()):
         out.setdefault(pc, []).append("%s $%04X at %s" % (kind, addr, _positions(at)))
     return out
 
 
+def _rom_copier(pcs, mappings):
+    """bool array: whether each store of ``pcs`` ran from the KERNAL or BASIC ROM under its
+    packed ``mappings`` (``Facts.copy_pcs``: the CPU port's effective bits, with a cartridge's
+    EXROM, GAME and presence bits above them, vagrant-moses ``cartridge.mapping``): an
+    Ultimax cartridge maps neither ROM, a 16K one maps ROMH over BASIC."""
+    pcs, mappings = np.asarray(pcs, np.int64), np.asarray(mappings, np.int64)
+    region = np.zeros(len(pcs), np.int64)
+    for port in np.unique(mappings & 7):
+        sel = (mappings & 7) == port
+        region[sel] = memmap.region(pcs[sel], int(port))
+    cart = (mappings & 64) != 0
+    exrom, game = cart & ((mappings & 8) != 0), cart & ((mappings & 16) != 0)
+    kernal = (region == memmap.KERNAL) & ~(game & ~exrom)
+    basic = (region == memmap.BASIC) & ~game
+    return kernal | basic
+
+
 def copies(facts):
-    """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs (``Facts.copies``): one per
-    run and source, whether it was stored under I/O or not, as dejennings places a copy by its
-    addresses alone; a destination copied from several sources keeps each, and dejennings
-    places none of those that overlap. A tape's run has the program's copies alone: awhbitahl
-    keeps none of the KERNAL loader's stores from its receive buffers while the KERNAL is
-    mapped."""
-    return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in facts.copies))
+    """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs: one per run and source,
+    whether it was stored under I/O or not, as dejennings places a copy by its addresses
+    alone; a destination copied from several sources keeps each, and dejennings places none
+    of those that overlap. Where the run kept each copy's storing instruction
+    (``Facts.copy_pcs``), the copies the KERNAL and BASIC ROMs made while mapped, their work
+    areas and loaders, are left out; else every run of ``Facts.copies``."""
+    sites = getattr(facts, "copy_pcs", None) or {}
+    rows = facts.copies
+    if sites:
+        keys = sorted(sites)
+        rom = _rom_copier([pc for pc, _ in keys], [m for _, m in keys])
+        rows = sorted(tuple(row) for key, kept in zip(keys, ~rom) if kept for row in sites[key])
+    return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in rows))
 
 
 def describe(state):
@@ -652,7 +705,7 @@ def sid_writes(
             song,
             play,
             frame_pc,
-            timed.cycles(run_inputs(img, inputs), img.header.get("clock") == "NTSC"),
+            timed.scheduled(run_inputs(img, inputs), img.header.get("clock") == "NTSC"),
             drives,
             progress,
             detail,

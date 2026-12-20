@@ -1,6 +1,6 @@
-"""``--keys``, ``--joy`` and ``--restore``: the inputs a run or a debugger session takes, as
-vagrant-moses input events (``vagrant_moses.inputs``) timed in frames from the run's start,
-then placed in cycles by the image's clock (``freerun.frame_cycles``)."""
+"""``--keys``, ``--joy``, ``--restore`` and ``--freeze``: the inputs a run or a debugger
+session takes, as vagrant-moses input events (``vagrant_moses.inputs``) timed in frames from
+the run's start, then placed in cycles by the image's clock (``freerun.frame_cycles``)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,18 @@ import re
 from awhbitahl import freerun
 from vagrant_moses import inputs as vm
 
-__all__ = ["DIRS", "KEY_GAP", "KEY_HOLD", "cycles", "joy", "keys", "options", "restore"]
+__all__ = [
+    "DIRS",
+    "KEY_GAP",
+    "KEY_HOLD",
+    "cycles",
+    "freeze",
+    "joy",
+    "keys",
+    "options",
+    "restore",
+    "scheduled",
+]
 
 #: Frames each typed key is held down.
 KEY_HOLD = 3
@@ -87,9 +98,14 @@ def restore(text):
     return _checked([(at, "restore", True), (at + 1, "restore", False)])
 
 
+def freeze(text):
+    """Events of ``FRAME``: the cartridge's freeze button pressed at ``FRAME``."""
+    return _checked([(_frame(text), "freeze")])
+
+
 def options(group):
-    """``--keys``, ``--joy`` and ``--restore`` on ``group``, all into one list ``inputs`` of
-    events timed in frames."""
+    """``--keys``, ``--joy``, ``--restore`` and ``--freeze`` on ``group``, all into one list
+    ``inputs`` of events timed in frames."""
     group.set_defaults(inputs=[])
     for flag, fn, metavar, what in (
         ("--keys", keys, "FRAME:TEXT", "type TEXT from FRAME (\\r or {return} is RETURN)"),
@@ -101,6 +117,7 @@ def options(group):
             "down, left, right, fire; empty releases) from FRAME",
         ),
         ("--restore", restore, "FRAME", "press RESTORE at FRAME"),
+        ("--freeze", freeze, "FRAME", "press the cartridge's freeze button at FRAME"),
     ):
         group.add_argument(
             flag,
@@ -117,3 +134,9 @@ def cycles(events, ntsc, start=0):
     ``ntsc`` names long."""
     per = freerun.frame_cycles(ntsc)
     return [(start + at * per, kind, *args) for at, kind, *args in events]
+
+
+def scheduled(events, ntsc):
+    """``events`` timed in frames as awhbitahl's ``freerun`` takes them: a freeze in frames,
+    every other event in machine cycles (:func:`cycles`)."""
+    return [e if e[1] == "freeze" else cycles([e], ntsc)[0] for e in events]

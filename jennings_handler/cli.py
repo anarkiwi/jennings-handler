@@ -172,7 +172,7 @@ def _needs_run(args):
         ("synth", "--synth"),
         ("songlengths", "--songlengths"),
         ("staged", "--stages"),
-        ("inputs", "--keys, --joy or --restore"),
+        ("inputs", "--keys, --joy, --restore or --freeze"),
         ("drives", "--drive"),
         ("no_drive", "--no-drive"),
     )

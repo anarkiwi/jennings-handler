@@ -525,7 +525,7 @@ def test_debug_schedules_the_inputs_from_the_sessions_start(progs):
 @pytest.mark.parametrize(
     "argv, why",
     [
-        (("dis", "{}", "--keys", "5:A"), "--keys, --joy or --restore needs --run"),
+        (("dis", "{}", "--keys", "5:A"), "--keys, --joy, --restore or --freeze needs --run"),
         (("dis", "{}", "--run", "--joy", "5:3:fire"), "argument --joy: joystick port must be"),
         (("where", "{}", "41", "--keys", "5"), "argument --keys: not FRAME:TEXT"),
         (("debug", "{}", "--restore", "soon"), "argument --restore: not a frame"),

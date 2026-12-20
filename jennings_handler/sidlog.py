@@ -3,10 +3,8 @@
 from heapq import merge
 
 from awhbitahl import freerun, peripherals
-from awhbitahl._run_host import buttons
-from vagrant_moses import c64, kernal, memmap
+from vagrant_moses import memmap
 from vagrant_moses.machine import Machine, NativeSid
-from vagrant_moses.program import Program
 
 
 class _Frames(freerun._Host):  # pylint: disable=protected-access
@@ -32,20 +30,16 @@ def _boot(img, ntsc, log_pc, media=None):
         int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, pc=log_pc)
         for base, model in zip(bases, models)
     }
-    machine = Machine(ntsc=ntsc, roms=roms, sids=chips)
-    if (media or {}).get("cartridge") is not None:
-        return (
-            freerun._cartridge_reset(  # pylint: disable=protected-access
-                machine, media["cartridge"]
-            ),
-            chips,
-        )
-    machine.reset(
-        c64.read_vector(roms[memmap.KERNAL_BASE], memmap.CPU_RESET_VECTOR - memmap.KERNAL_BASE)
+    media = media or {}
+    machine = freerun.start(
+        Machine(ntsc=ntsc, roms=roms, sids=chips),
+        roms,
+        cartridge=media.get("cartridge"),
+        tape=media.get("tape"),
+        tape_play=media.get("tape_play", ()),
     )
-    result = machine.run_program(Program(freerun.BOOT_CYCLES).run_to([kernal.READY]))
-    if result.status != "halt":
-        raise RuntimeError(f"KERNAL boot failed: {result}")
+    if media.get("cartridge") is not None:
+        return machine, chips
     for chip in chips.values():
         chip.drain_writes()
     for lo, hi in img.merged():
@@ -53,10 +47,9 @@ def _boot(img, ntsc, log_pc, media=None):
     return machine, chips
 
 
-def _free(machine, chips, frames, frame_pc, progress, media):
+def _free(machine, chips, frames, frame_pc, progress):
     """:func:`record` of a run that makes no call, from where ``machine`` is."""
     host = _Frames(machine, None, None, [], None, freerun.frame_cycles(machine.ntsc), None)
-    host.buttons = buttons(machine, media.get("tape"), media.get("tape_play", ()))
     host.marks = []
     host.arm([] if frame_pc is None else [frame_pc])
     begin = host.init = machine.cycle
@@ -93,7 +86,7 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
     machine, chips = _boot(img, ntsc, detail, media)
     peripherals.prepare(machine, inputs, drives)
     if start is None:
-        return _free(machine, chips, frames, frame_pc, progress, media or {})
+        return _free(machine, chips, frames, frame_pc, progress)
     first = freerun.Call(start)
     repeat = None
     if play is not None:

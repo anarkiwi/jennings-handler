@@ -1,6 +1,7 @@
 """``--workers``: certification over threads gives what one worker gives."""
 
 import argparse
+import dataclasses
 import os
 import re
 
@@ -30,7 +31,8 @@ def test_certify_is_awhbitahls_valued_certify(calls):
     states = provenance.starts(img.mem.tobytes(), init, run.VOLATILE, accs=range(SONGS))
     images = [bytes(s.memory) for s in states]
     assert len(set(images)) == SONGS
-    want = facts.certify(images, play, run.VOLATILE, values=True, calls=calls)
+    want = runfacts.certify(images, play, run.VOLATILE, calls=calls)
+    want = dataclasses.replace(want, assumed=tuple(facts.ASSUMED))
     assert workers.certify(images, play, run.VOLATILE, calls, 2) == want
     assert want.state_slots is not None and want.assumed == facts.ASSUMED
 
@@ -45,13 +47,13 @@ def settled(got):
 @pytest.fixture(name="spied")
 def _spied(monkeypatch):
     seen = []
-    real = runfacts.certify
+    real = facts.certify
 
     def spy(*args, **kw):
         seen.append(kw["workers"])
         return real(*args, **kw)
 
-    monkeypatch.setattr(runfacts, "certify", spy)
+    monkeypatch.setattr(facts, "certify", spy)
     return seen
 
 

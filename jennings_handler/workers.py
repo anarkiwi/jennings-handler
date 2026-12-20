@@ -1,13 +1,12 @@
 """``--workers``: how many threads certify play's start states at once, and the certification
-that takes them (awhbitahl's ``runfacts.certify`` ``workers``, docs/usage.md#workers)."""
+that takes them (awhbitahl's ``facts.certify`` ``workers``, docs/usage.md#workers)."""
 
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import os
 
-from awhbitahl import facts, runfacts
+from awhbitahl import facts
 
 __all__ = ["DEFAULT", "certify", "count", "options"]
 
@@ -52,5 +51,4 @@ def certify(images, play, volatile, calls, workers=DEFAULT):
     Raises:
       awhbitahl.facts.Unproven: no proof makes the facts of some state exact.
     """
-    got = runfacts.certify(images, play, volatile, calls=calls, workers=workers)
-    return dataclasses.replace(got, assumed=tuple(facts.ASSUMED))
+    return facts.certify(images, play, volatile, values=True, calls=calls, workers=workers)

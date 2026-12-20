@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import dejennings
 import numpy as np
 import pytest
+from asm import assemble
 from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
 from awhbitahl.peripherals import DriveState
@@ -352,6 +353,49 @@ def test_copies_are_one_per_run_and_source_whatever_the_bank():
         dejennings.Copy(0x086F, 0xD000, 6),
     ]
     assert not run.copies(SimpleNamespace(copies=[]))
+
+
+def test_copies_leave_out_the_stores_the_kernal_and_basic_roms_made_while_mapped():
+    ultimax, sixteen, eight = 64 | 16 | 7, 64 | 8 | 16 | 7, 64 | 8 | 7
+    facts = SimpleNamespace(
+        copies=[],
+        copy_pcs={
+            (0x0812, 7): [[0xC000, 0x0900, 16, False]],
+            (0xE148, 7): [[0x030C, 0x0900, 1, False]],
+            (0xA537, 7): [[0x0022, 0x002B, 1, False]],
+            (0xE148, 5): [[0x0310, 0x0900, 2, False]],
+            (0xA537, 6): [[0x0320, 0x002B, 3, False]],
+            (0xE000, ultimax): [[0x0400, 0x0800, 4, False]],
+            (0xA000, sixteen): [[0x0500, 0x0800, 5, False]],
+            (0xA000, eight): [[0x0600, 0x0800, 6, False]],
+            (0xE000, eight): [[0x0700, 0x0800, 7, False]],
+        },
+    )
+    assert run.copies(facts) == [
+        dejennings.Copy(0x0900, 0x0310, 2),
+        dejennings.Copy(0x002B, 0x0320, 3),
+        dejennings.Copy(0x0800, 0x0400, 4),
+        dejennings.Copy(0x0800, 0x0500, 5),
+        dejennings.Copy(0x0900, 0xC000, 16),
+    ]
+
+
+def copying_prg():
+    """A BASIC ``SYS`` program that copies the 16 bytes at $0900 to $C000, then loops."""
+    code = assemble(
+        {
+            0x080D: ["LDX #$0F", "LDA $0900,X", "STA $C000,X", "DEX", "BPL $080F", "JMP $0818"],
+            0x0900: [".byte " + ",".join("$%02X" % (0x40 + k) for k in range(16))],
+        }
+    )
+    return jh.load_bytes(prg(0x0801, BASIC[:12] + code), name="c.prg")
+
+
+@needs_roms
+def test_a_prg_runs_copies_keep_the_programs_copy():
+    facts = run.observe(copying_prg(), 5)
+    assert facts.copy_pcs[0x0812, 7] == [[0xC000, 0x0900, 16, False]]
+    assert run.copies(facts) == [dejennings.Copy(0x0900, 0xC000, 16)]
 
 
 def drive_state(size, at=0x0500, code=b"\xa9\x5a\x60"):
