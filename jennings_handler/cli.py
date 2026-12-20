@@ -20,7 +20,7 @@ from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
-from . import run, workers
+from . import identify, run, workers
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -38,6 +38,11 @@ class Front(FrontEnd):
 
     def options(self, group):
         debug.file_option(group)
+        group.add_argument(
+            "--identify",
+            action="store_true",
+            help="show SIDId player or Exomizer evidence in info or static dis",
+        )
         group.add_argument(
             "--run",
             action="store_true",
@@ -89,6 +94,12 @@ class Front(FrontEnd):
         img = (load_run if args.run else load)(path, base, kind, args.file)
         if args.run:
             run.runnable(img)
+        if args.identify:
+            if args.command not in ("info", "dis") or args.run:
+                raise dejennings.LoadError("--identify needs static info or dis")
+            hits = img.header["identification"] = identify.identify(img)
+            if args.command == "info" and not args.json:
+                print("matches   " + (", ".join(map(identify.describe, hits)) or "unknown"))
         if img.kind == media.CRT and args.command == "info" and not args.json:
             print("\n".join(media.cart_lines(img)))
         return img
@@ -172,6 +183,9 @@ class Front(FrontEnd):
             return args.bank_notes[img.space]
         facts = getattr(args, "run_facts", None)
         notes = {} if facts is None else run.beams(facts)
+        if getattr(args, "command", None) == "dis":
+            for hit in img.header.get("identification", ()):
+                notes.setdefault(hit["address"], []).append(identify.describe(hit))
         if getattr(args, "synth", False):
             for pc, lines in args.analysis.notes.items():
                 notes.setdefault(pc, []).extend(lines)

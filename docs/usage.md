@@ -7,6 +7,29 @@ docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `
 `who-writes` ([queries](#queries-over-the-run)) and `tracks` ([track map](#track-map)) are the
 app's own commands.
 
+## Identify players and packed programs
+
+```sh
+jennings-handler info tune.sid --identify --json
+jennings-handler info game.d64 --file GAME --identify
+jennings-handler dis game.prg --identify
+```
+
+Use `--identify` on a static listing or summary. It examines the selected file before
+overlays. Text summaries list candidates or report `unknown`. JSON places all candidates
+in `header.identification`, an empty list when nothing matches. A listing annotates the
+row at each matching address when present. Multiple matches remain separate.
+
+- For a PSID or RSID, install `jennings-handler[sid]`. pysidtracker's SIDId signatures
+  apply to the loaded payload, excluding the file header. Each matching player gets its
+  first matching signature number, address and length in bytes.
+- For a PRG, pydexomizer checks Exomizer `mem` streams in both directions with the default
+  protocol `-P39`. The end marker must consume the final stream byte. For `sfx basic`,
+  the SYS target must contain the stack-copy loop and bounded emulation must extract
+  data. JSON reports the variant, evidence, address, output start and output length.
+  The SFX output range describes the largest contiguous block written during extraction.
+  Custom stubs and other protocols can go unrecognized.
+
 ## Inputs
 
 | Input | Read by | Entries and banks |
