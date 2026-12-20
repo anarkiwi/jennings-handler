@@ -31,7 +31,7 @@ dependencies = [
     "numpy>=1.24",
     "vice-driver[numpy]>=0.8.1",
     "tqdm>=4.60",
-    "vice-driver>=0.8.0",
+    "vice-driver>=0.8.1",
 ]
 
 [project.optional-dependencies]
