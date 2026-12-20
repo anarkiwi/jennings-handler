@@ -434,7 +434,7 @@ def test_a_machine_with_drives_attached_profiles():
     s = with_drive()
     start = s.cycle
     p = s.profile(9000)
-    assert p.cycles == s.cycle - start >= 9000 and LEAF in p.routines
+    assert p.cycles == (s.cycle - 1) - start >= 9000 and LEAF in p.routines
     assert s.back().reason == "back"
 
 
@@ -514,7 +514,7 @@ def test_profile_totals_are_the_run_cycles():
     s = stub()
     start, count = s.cycle, s.peek(0x400)
     p = s.profile(9000)
-    assert p.cycles == s.cycle - start >= 9000
+    assert p.cycles == (s.cycle - 1) - start >= 9000
     assert sum(c for c, _ in p.routines.values()) == p.cycles
     assert sum(sum(row.values()) for row in p.lines.values()) == p.cycles
     calls = (s.peek(0x400) - count) & 0xFF
@@ -658,3 +658,16 @@ def test_drives_are_on_the_bus_before_the_first_checkpoint(monkeypatch):
     s.step(30)
     assert s.seek(0).reason == "start" and (s.cycle, s.m.digest()) == start
     assert s.m.drives == [9]
+
+
+def test_c64_history_covers_reset_and_disarmed_replay():
+    s = stub()
+    start = s.m.digest()
+    assert s.m.reset_pending and s.m.history_armed
+    s.step(3)
+    assert [row.pc for row in s.m.history()] == [MAIN, BODY, MAIN + 3]
+    assert s.back(2).pc == BODY
+    s.step(8)
+    s.m.history_disarm()
+    assert s.back(9).pc == MAIN and s.m.digest() == start
+    assert s.m.history_armed

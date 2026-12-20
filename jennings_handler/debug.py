@@ -369,9 +369,15 @@ def _freeze(d, args):
 
 
 def _tape(d, args):
-    if len(args) > 1:
-        raise CommandError("tape [%s]" % "|".join(TAPE_KEYS))
-    if args:
+    if len(args) == 2 and args[0].lower() == "seek":
+        try:
+            pulse = int(args[1], 10)
+        except ValueError as e:
+            raise CommandError("bad tape pulse %r" % args[1]) from e
+        d.s.tape_seek(pulse)
+    elif len(args) > 1:
+        raise CommandError("tape [%s] or tape seek PULSE" % "|".join(TAPE_KEYS))
+    elif args:
         d.s.tape_key(args[0].lower())
     t = d.s.tape_state()
     d.say(
@@ -389,10 +395,14 @@ def _serve(d, args):
             port = int(args[0], 10)
         except ValueError as e:
             raise CommandError("bad port %r" % args[0]) from e
-        if not 0 < port <= 0xFFFF:
+        if not 0 <= port <= 0xFFFF:
             raise CommandError("port out of range: %r" % args[0])
-    d.say("serving on %s:%d until QUIT (VICE binary monitor)" % (LOOPBACK, port))
-    d.s.serve(LOOPBACK, port)
+
+    def ready(address):
+        d.say("serving on %s:%d until QUIT (VICE binary monitor)" % address)
+        d.out.flush()
+
+    d.s.serve(LOOPBACK, port, ready=ready)
     d.say("served: the reverse history starts here")
     d.where()
 
@@ -470,9 +480,9 @@ HELP = {
     ),
     "beam": "frame, line and line cycle",
     "cart": "the cartridge's state: bank, mode, EXROM/GAME, enabled, RAM, NMI",
-    "freeze": "press the cartridge's freeze button (history starts anew)",
-    "tape [play|stop|rewind]": "the datasette's button, position and motor; press a key "
-    "(history starts anew)",
+    "freeze": "press the cartridge's freeze button",
+    "tape [play|stop|rewind]": "the datasette's button, position and motor; press a key",
+    "tape seek PULSE": "position the tape without changing the keys",
     "serve [PORT]": "serve the machine to a VICE binary-monitor client on 127.0.0.1 until it "
     "sends QUIT (history starts anew)",
     "help": "this list",

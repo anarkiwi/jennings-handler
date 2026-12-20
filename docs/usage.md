@@ -514,6 +514,7 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `cart` | the cartridge's state (`cart_state()`: bank, mode, EXROM/GAME, enabled, RAM, NMI, the last register writes) |
 | `freeze` | press the cartridge's freeze button (Action Replay) |
 | `tape [play\|stop\|rewind]` | press a datasette key (`rewind` puts the tape back at its start, keys up); the button, position and length in pulses, and the motor |
+| `tape seek PULSE` | position the tape at a zero-based pulse or its end, leaving the button unchanged |
 
 A stop prints its reason (`step`, `interrupt`, `break`, `watch`, `done`, `limit`, `jam`, `back`,
 `start`),
@@ -524,9 +525,12 @@ With a cartridge, a stop whose pc lies in its windows, or a watch hit on them, e
 bank (`break $8009 (bank 1)`), a watch hit names the chip (`$8008 read $30 roml by $FD07`), and
 `mem` and `dis` read the windows as the C64 does. Conditions read `bank` (-1 without a
 cartridge): `break 8009 if bank == 1`. The cartridge is in every clone and digest, so `back`
-and `seek` across a bank switch restore the bank. `freeze` and the tape keys act on the live
-machine, which a replay cannot repeat: `back`, `seek` and `who` then reach back only to the
-last of them.
+and `seek` across a bank switch restore the bank.
+
+`freeze`, tape keys and `tape seek PULSE` act immediately. Replays from earlier checkpoints
+apply them at the start of the corresponding cycle in command order. `back`, `seek` and `who`
+retain the history before the controls. Issuing a new control after reversing replaces the
+remaining interactive controls from that cycle onward. Scripted inputs stay scheduled.
 
 ```
 $ jennings-handler debug game.tap --keys '0:LOAD\rRUN\r' --do "run 100f; tape play; watch d020; run 1000f; tape"
@@ -663,6 +667,10 @@ How it works, each part a library call:
   included: a checkpoint at a drive stop records the drive and its cycle, and a replay reaching
   that checkpoint's C64 cycle runs there by `run_until_drive(unit, cycle)`, which stands the
   machine where the stop stood it (the same digest). `seek` forward clears the stops first.
+- The C64's `back N` counts executed instructions using the native history ring. If the ring
+  lacks enough starts or a checkpoint needs verification, the debugger replays the relevant
+  intervals on clones with history armed. A reset starts at the entry PC before its first
+  opcode fetch. Reverse stepping to that instruction restores the pending fetch.
 - Each drive's instruction history is armed on the live machine (`drive_history_arm`, 4096
   starts) and kept across replays up to where the drive stands after them. A drive's `back N`
   takes the Nth instruction start back from that history, or, when it holds fewer, from the
@@ -684,7 +692,9 @@ How it works, each part a library call:
 `jennings-handler serve IMAGE [--host 127.0.0.1] [--port 6502] [--history N]` boots IMAGE as
 `debug` does (its options: `--file`, `--base`, `--kind`, `--entry`, `--song`, `--stub`, the
 inputs, `--drive`, `--no-drive`; a `.crt` attached, a `.tap` in the datasette) and serves the
-machine to VICE binary-monitor clients (vagrant-moses `binmon.serve`) until one sends QUIT;
+machine to VICE binary-monitor clients (vagrant-moses `binmon.serve`) until one sends QUIT.
+Use `--port 0` or the debugger command `serve 0` to let the OS select a port. The server prints
+the bound address once it is listening.
 `--history` is the CPU history kept per CPU (default 65535, 0 none). The protocol has no
 authentication: it binds to 127.0.0.1 by default, and a host that is not a loopback address
 gets a warning on stderr. Memspace 0 is the C64, 1 to 4 drives 8 to 11; a drive checkpoint

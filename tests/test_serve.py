@@ -3,12 +3,14 @@ VICE binary monitor in a thread, driven by vice-driver's ``BinMon`` client; no V
 
 import socket
 import threading
+from concurrent.futures import Future
 
 import c64prot
 import pytest
 from conftest import d64, run_cli
 from test_drive_debug import CODE, MARK, RTS, STORE, VALUE, needs_roms, session
 from test_session import LOOP, MAIN, SUB as LOOP_SUB, stub
+from vagrant_moses import binmon
 from vice_driver.binmon import CHECK_EXEC, CHECK_STORE, MEMSPACE_DRIVE8, BinMon
 
 from jennings_handler import debug, serve
@@ -18,28 +20,38 @@ from jennings_handler.session import SessionError
 COUNT, STX = 0x0400, MAIN + 3
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+@pytest.fixture(name="bound")
+def bound_address(monkeypatch):
+    address = Future()
+    serve_machine = binmon.serve
+
+    def listen(*args, ready, **kw):
+        def on_listen(at):
+            ready(at)
+            address.set_result(at)
+
+        return serve_machine(*args, ready=on_listen, **kw)
+
+    monkeypatch.setattr(binmon, "serve", listen)
+    return address
 
 
 class Served:
-    """``target(port)`` run in a thread until a client's QUIT: its result or exception."""
+    """``target(ready)`` run in a thread until a client's QUIT: its result or exception."""
 
-    def __init__(self, target):
-        self.port, self.result, self.error = free_port(), None, None
+    def __init__(self, target, address=None):
+        self.address, self.result, self.error = address or Future(), None, None
         self.thread = threading.Thread(target=self._run, args=(target,), daemon=True)
         self.thread.start()
 
     def _run(self, target):
         try:
-            self.result = target(self.port)
+            self.result = target(self.address.set_result)
         except Exception as e:  # pylint: disable=broad-exception-caught
             self.error = e
 
     def client(self):
-        return BinMon(port=self.port, auto_resume=False)
+        return BinMon(*self.address.result(timeout=30), auto_resume=False)
 
     def join(self):
         self.thread.join(30)
@@ -51,7 +63,7 @@ class Served:
 
 def test_a_c64_store_checkpoint_and_its_cpu_history():
     s = stub(LOOP)
-    served = Served(lambda port: s.serve(port=port, history=64))
+    served = Served(lambda ready: s.serve(port=0, history=64, ready=ready))
     with served.client() as client:
         point = client.checkpoint_set(COUNT, op=CHECK_STORE, stop_when_hit=True)
         client.wait_for_checkpoint(point.checknum)
@@ -70,7 +82,7 @@ def test_a_drive_store_checkpoint_on_uploaded_code(tmp_path):
     path = tmp_path / "mw.d64"
     path.write_bytes(d64([("MW", c64prot.drive_mw()[0])]))
     s = session(str(path))
-    served = Served(lambda port: s.serve(port=port))
+    served = Served(lambda ready: s.serve(port=0, ready=ready))
     with served.client() as client:
         at = client.checkpoint_set(STORE, op=CHECK_EXEC, stop_when_hit=True, memspace=1)
         client.wait_for_checkpoint(at.checknum, timeout=60)
@@ -85,23 +97,24 @@ def test_a_drive_store_checkpoint_on_uploaded_code(tmp_path):
     served.join()
     assert (before, regs[3], regs[0], after) == (0, STORE, VALUE, VALUE)
     assert [h.pc for h in history] == [CODE, STORE]
+    assert s.m.history_armed and s.m.drive_history_armed(8)
     assert s.peek(MARK) == VALUE and s.pc == RTS
     assert s.step().unit == 8 and s.back().reason == "start" and s.pc == RTS
 
 
-def test_quit_returns_control_to_the_debugger(capsys):
+def test_quit_returns_control_to_the_debugger(capsys, bound):
     s = stub(LOOP)
     d = debug.Debugger(s)
-    port = free_port()
 
     def client():
-        with BinMon(port=port, auto_resume=False) as c:
+        with BinMon(*bound.result(timeout=30), auto_resume=False) as c:
             c.advance_instructions(2)
             c.quit()
 
     t = threading.Thread(target=client, daemon=True)
     t.start()
-    d.run("serve %d" % port)
+    d.run("serve 0")
+    port = bound.result()[1]
     t.join(30)
     out = capsys.readouterr().out
     assert out.startswith("serving on 127.0.0.1:%d until QUIT" % port)
@@ -110,7 +123,7 @@ def test_quit_returns_control_to_the_debugger(capsys):
     for bad, why in (
         ("serve 1 2", r"serve \[PORT\]"),
         ("serve x", "bad port"),
-        ("serve 0", "range"),
+        ("serve -1", "range"),
     ):
         with pytest.raises(debug.CommandError, match=why):
             d.run(bad)
@@ -124,24 +137,24 @@ def test_a_port_in_use_is_a_session_error():
             stub(LOOP).serve(port=taken.getsockname()[1])
 
 
-def test_serve_an_image_until_quit(write):
+def test_serve_an_image_until_quit(write, bound):
     path = write("t.prg", bytes([0x00, 0x10]) + bytes([0xEA, 0x4C, 0x00, 0x10]))
     argv = ["serve", path, "--stub", "--entry", "1000"]
-    served = Served(lambda port: run_cli(*argv, "--port", str(port)))
+    served = Served(lambda _: run_cli(*argv, "--port", "0"), bound)
     with served.client() as client:
         client.advance_instructions(1)
         pc = client.registers_get()[3]
         client.quit()
     code, out, err = served.join()
     assert (code, out, pc) == (0, "", 0x1001)
-    assert "serving %s on 127.0.0.1:%d until QUIT" % (path, served.port) in err
+    assert "serving %s on 127.0.0.1:%d until QUIT" % (path, bound.result()[1]) in err
     assert "warning" not in err
 
 
 def test_serve_refusals(write):
     code, _, err = run_cli("serve", write("x.prg", b"\x00\x10\x60"), "--stub")
     assert code == 1 and "debug needs" in err
-    for port in ("0", "65536", "x"):
+    for port in ("-1", "65536", "x"):
         with pytest.raises(SystemExit):
             serve.main(["x.prg", "--port", port])
 

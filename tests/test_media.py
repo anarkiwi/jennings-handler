@@ -529,7 +529,7 @@ def test_without_a_cartridge_or_tape_their_commands_error():
 @needs_roms
 def test_a_cartridge_session_starts_at_the_reset_and_runs_the_cartridge():
     s = session(magic_desk(), "md.crt")
-    assert s.pc == 0xFCE2 and s.bank() == 0
+    assert s.m.reset_pending and s.pc == 0xFCE2 and s.bank() == 0
     s.break_at(COLD)
     stop = s.cont()
     assert (stop.reason, stop.pc, stop.bank) == ("break", COLD, 0)
@@ -568,7 +568,10 @@ def test_freeze_takes_the_action_replay_into_its_nmi_handler():
     s.run_to(0xE100, limit=1000)
     state = s.cart_state()
     assert s.pc == 0xE100 and state["mode"] == "ultimax" and state["nmi"]
-    assert s.back(5).reason == "start"
+    end, digest = s.cycle, s.m.digest()
+    assert s.back(5).reason == "back" and not s.cart_state()["nmi"]
+    s.seek(end)
+    assert s.m.digest() == digest
 
 
 @needs_roms
@@ -693,3 +696,42 @@ def test_same_io_site_has_only_the_current_chips_raster_positions():
         pc: ["write $D020 at line 25 cycle 3, line 30 cycle 2"],
         irq: ["line 50 cycle 6"],
     }
+
+
+@needs_roms
+def test_tape_history_replays_after_eviction_and_branches():
+    s = session(border_tap(), "b.tap", interval=30, keep=1, inputs=inputs.restore("1"))
+    s.step(5)
+    here = s.cycle
+    s.tape_key("play")
+    s.tape_seek(42)
+    s.step(12)
+    playing = s.cycle
+    s.tape_key("rewind")
+    s.step(12)
+    end, digest = s.cycle, s.m.digest()
+    assert s.cps.saved[1].cycle > playing
+    s.seek(s.cps.start)
+    s.seek(playing)
+    assert s.tape_state()["position"] == 42 and s.tape_state()["button"] == "play"
+    s.seek(end)
+    assert s.m.digest() == digest
+    s.seek(here)
+    s.tape_seek(100)
+    s.seek(end)
+    assert s.tape_state()["position"] == 100 and s.tape_state()["button"] == "stop"
+    assert [e[1] for e in s.m.inputs] == ["restore", "restore"]
+    branched = s.m.digest()
+    s.seek(s.cps.start)
+    s.seek(end)
+    assert s.m.digest() == branched
+
+
+@needs_roms
+def test_tape_seek_command(write):
+    path = write("b.tap", border_tap())
+    code, out, _ = run_cli("debug", path, "--do", "tape play; tape seek 45")
+    assert code == 0 and "tape play at pulse 45 " in out
+    for arg, message in (("-1", "out of range"), ("x", "bad tape pulse")):
+        code, _, err = run_cli("debug", path, "--do", "tape seek " + arg)
+        assert code == 1 and message in err

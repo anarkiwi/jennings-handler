@@ -40,11 +40,9 @@ def drop_all(m, units):
 
 
 def unstep(m, unit):
-    """Drop drive ``unit``'s waiting step or run to a cycle when nothing else waits there:
-    ``drop_hits`` drops both, so a waiting hit keeps the step."""
-    if m.pending_step(unit) is not None and not m.pending_hits(unit):
-        if m.pending_break(unit) is None:
-            m.drop_hits(unit)
+    """Cancel a drive step without consuming queued watch hits."""
+    if m.pending_step(unit) is not None and m.pending_break(unit) is None:
+        m.drop_hits(unit, hits=False)
 
 
 def entered(m, unit, pc):
