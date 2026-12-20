@@ -622,6 +622,38 @@ def documented_calls(img, path, want=()):
     return {s: song_calls(img.sid, s, lengths) for s in songs(img, want)}
 
 
+def observed_extents(oracle_, mem, facts):
+    """Presentation rows for one generation of the C64 address space."""
+    copied = tuple((dst, dst + n) for dst, _, n, _ in facts.copies)
+    return [
+        dejennings.Extent(name="observed data", **row)
+        for row in layout.observed(oracle_, bytes(mem), VOLATILE + copied)
+    ]
+
+
+def program_rows(img, frames, inputs, drives):
+    """Whole-run access evidence and the end listing's observed rows for why."""
+    got = stages(img, frames, inputs=inputs, drives=drives, end=True)
+    staged, state = got[0], got[1]
+    facts = joined(staged)
+    mem = state.ram
+    if img.kind == media.CRT:
+        views, _ = banked(img, facts)
+        staged = cart_stages(img, staged, views)
+        mem = _bank0(img, np.array(mem, np.uint8))
+    return facts, observed_extents(dejennings.end_facts(staged), mem, facts)
+
+
+def observed_stages(staged, facts):
+    """Apply each stage's own access set and instruction forms to its memory."""
+    out = []
+    for k, item in enumerate(staged):
+        stage = item if isinstance(item, dejennings.Stage) else dejennings.Stage.of(item, k)
+        rows = observed_extents(stage.oracle, stage.mem, facts)
+        out.append(dataclasses.replace(stage, extents=tuple(rows)))
+    return out
+
+
 def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or

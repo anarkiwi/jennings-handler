@@ -108,9 +108,12 @@ class Front(FrontEnd):
                 raise run.RunError("the run gives the facts: drop --facts")
             args.run_stages, state = _staged(img, args, progress)
             args.run_facts = run.joined(args.run_stages)
-            args.run_stages = _spaces(args, img, state, args.run_stages)
+            args.run_stages = run.observed_stages(
+                _spaces(args, img, state, args.run_stages), args.run_facts
+            )
             if args.save:
                 args.analysis.observed = args.run_facts
+                args.analysis.stage_rows = [s.extents for s in args.run_stages]
             return None, []
         calls = None
         if args.songlengths and img.kind in ("psid", "rsid"):
@@ -120,23 +123,28 @@ class Front(FrontEnd):
             facts = args.run_facts = run.joined(staged)
             run.settle(img, state)
             observed = dejennings.end_facts(_spaces(args, img, state, staged))
-        else:
-            frames = (
-                {s: n if n is not None else args.frames for s, n in calls.items()}
-                if calls
-                else args.frames
+            rows = run.observed_extents(observed, img.mem, facts)
+            if args.save:
+                args.analysis.observed = facts
+                args.analysis.rows = rows
+            run.name_entries(img, facts)
+            return observed, rows
+        frames = (
+            {s: n if n is not None else args.frames for s, n in calls.items()}
+            if calls
+            else args.frames
+        )
+        facts, ends = run.observe(
+            img, frames, args.song, progress, args.inputs, args.run_drives, end=True
+        )
+        if calls:
+            print(
+                ", ".join(f"song {s} ran {n} frames" for s, n in frames.items()),
+                file=sys.stderr,
             )
-            facts, ends = run.observe(
-                img, frames, args.song, progress, args.inputs, args.run_drives, end=True
-            )
-            if calls:
-                print(
-                    ", ".join(f"song {s} ran {n} frames" for s, n in frames.items()),
-                    file=sys.stderr,
-                )
-            observed = run.oracle(facts)
-            args.run_facts = facts
-            _spaces(args, img, ends)
+        observed = run.oracle(facts)
+        args.run_facts = facts
+        _spaces(args, img, ends)
         run.name_entries(img, facts)
         if args.synth or args.save:
             return _analysis(args, img, facts, observed, calls)
@@ -199,9 +207,6 @@ def _prepare(args, img):
 
 
 def _analysis(args, img, facts, observed, calls):
-    if run.program(img):
-        args.analysis.observed = facts
-        return observed, []
     try:
         args.analysis = proof.analyze(img, facts, args.song, calls, args.workers)
     except (RuntimeError, ValueError) as exc:

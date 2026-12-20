@@ -403,7 +403,8 @@ def test_a_kernal_tapes_loaded_program_is_in_its_run(write):
     path = write("b.tap", border_tap())
     code, out, err = run_cli("dis", "--run", "--frames", "1000", path, "0801-0811")
     assert code == 0, err
-    assert out.startswith("080D  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line")
+    assert "observed data" in out.splitlines()[0]
+    assert "\n080D  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line" in out
     assert "loaded at" not in out
     code, out, err = run_cli("where", path, "ee", "20", "d0", "--frames", "1000")
     assert code == 0, err
