@@ -162,6 +162,49 @@ def test_soundmonitor():
     entries = [cycle for cycle, _, _, event in host.raw if event == "video_irq_entry"]
     expected = [(reg, value) for cycle, reg, value in writes if cycle < entries[calls]]
     assert [(r[1], r[2]) for frame in rows for r in frame] == expected
+    del host, writes, expected
+    data = run.interrupt_analysis(img, calls)
+    assert data.interrupts[1].handlers["video_irq", 0x4F35] == calls
+    assert (0x4F3D, 0xC01F) in data.observed.edges
+    for pc in (0x5166, 0x5170):
+        assert data.interrupts[1].sites[pc, 0xD418, None, -1] > 0
+    assert sum(data.interrupts[1].sites.values()) == sum(map(len, rows))
     capture = path.with_suffix(".1.csv.zst")
     if capture.exists():
         assert psid.against(capture, img.sid, 1) is None
+
+
+def test_interrupt_evidence(write, capsys, tmp_path):
+    path = write("irq.sid", interrupt_sid("video_irq"))
+    dest = tmp_path / "saved"
+    status, out, err = run_main(capsys, "dis", path, "--run", "--frames", "3", "--save", str(dest))
+    assert status == 0 and "IRQ_1030" in out, err
+    report = json.loads((dest / "interrupts.json").read_text())["1"]
+    assert report["handlers"] == [{"source": "video_irq", "pc": 0x1030, "entries": 3}]
+    status, out, _ = run_main(capsys, "why", str(dest), "D400", "--expect", "observed")
+    assert status == 0 and "video_irq handler $1030: store $1039 of $D400 (3 writes)" in out
+    assert "entered 3 times" in run_main(capsys, "why", str(dest), "pc:1030")[1]
+    assert "before first frame" in run_main(capsys, "why", str(dest), "0314")[1]
+    for q in (
+        "fact:handler:1030@observed",
+        "fact:store:1002:0314@startup",
+        "origin:pc:1030=observed",
+    ):
+        assert run_main(capsys, "ask", path, q, "--calls", "3")[0] == 0
+    assert run_main(capsys, "ask", path, "fact:store:1039:D400@startup", "--frames", "3")[0] == 1
+
+
+def test_sample_and_music():
+    init = bytes.fromhex(
+        "a9408d1403 a9108d1503 a9608d1803 a9108d1903 a9008d04dd a9208d05dd a9818d0ddd a9118d0edd 60"
+    )
+    irq = bytes.fromhex("a9018d00d48d01d4 ad0ddc 4c81ea")
+    nmi = bytes.fromhex("a9028d18d4 ad0ddd 40")
+    code = (init.ljust(64, b"\xea") + irq).ljust(96, b"\xea") + nmi
+    img = load_bytes(sid(image=code, kind="RSID", play=0, embed_load=True))
+    data = run.interrupt_analysis(img, 4)
+    sites = data.interrupts[1].sites
+    assert sites[0x1042, 0xD400, "cia_irq", 0x1040] == 4
+    assert sites[0x1062, 0xD418, "nmi", 0x1060] == 10
+    assert data.observed.entries[0x1060] == "nmi"
+    assert data.observed.entries[0x1040] == "irq"

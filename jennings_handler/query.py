@@ -211,7 +211,7 @@ def _why_parser(prog):
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--calls", type=int)
     group.add_argument("--songlengths")
-    ap.add_argument("--expect", choices=("song", "synthetic", "none"))
+    ap.add_argument("--expect", choices=("song", "synthetic", "observed", "none"))
     ap.add_argument("--json", action="store_true")
     pool.options(ap)
     return ap
@@ -246,6 +246,35 @@ def _why(args):
     return int(args.expect is not None and args.expect != result["origin"])
 
 
+def _program_why(img, query, frames, want, inputs, drives, analysis):
+    pc = query.startswith("pc:")
+    a = addr(query.removeprefix("pc:"))
+    if analysis:
+        frames = analysis.frames
+        observed = analysis.observed
+        rows = getattr(analysis, "rows", ())
+    elif pc:
+        observed = run.observe(img, frames, want, False, inputs, drives)
+        rows = ()
+    else:
+        observed, rows = run.program_rows(img, frames, inputs, drives)
+    chain = links.observed_links(observed, a, pc)
+    for site, cell, kind in sorted(observed.io_beams):
+        if memmap.COLOUR_RAM <= cell <= memmap.COLOUR_LAST and (site if pc else cell) == a:
+            chain.append(f"colour RAM ${cell:04X} {kind} at ${site:04X}")
+    if not pc:
+        chain.extend(_row_lines(rows, a))
+        for k, group in enumerate(getattr(analysis, "stage_rows", ())):
+            chain.extend(_row_lines(group, a, f"stage{k} "))
+        got = (
+            analysis.writers
+            if analysis
+            else run.who_writes(img, frames, a, inputs=inputs, drives=drives)
+        )
+        chain.extend(writes_lines(got, a))
+    return links.answer(query, chain, f"observed {frames} frames")
+
+
 def why(
     img,
     query,
@@ -259,6 +288,16 @@ def why(
 ):
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
+    if run.interrupt_driven(img):
+        if query == "repeat" or query.startswith(("cell:", "side:")):
+            raise run.RunError("query needs a SID with play")
+        if analysis is None:
+            analysis = run.interrupt_analysis(
+                img, calls if isinstance(calls, int) else frames, want, _tty(), inputs, drives
+            )
+        pc = query.startswith("pc:")
+        a = addr(query.removeprefix("pc:"))
+        return links.interrupt_links(analysis, query, a, pc)
     if query == "repeat":
         if run.program(img):
             raise run.RunError("repeat needs a .sid")
@@ -268,32 +307,7 @@ def why(
         limit = frames if calls is None else calls
         return links.recurrence(states, play, limit)
     if run.program(img):
-        pc = query.startswith("pc:")
-        a = addr(query.removeprefix("pc:"))
-        if analysis:
-            frames = analysis.frames
-            observed = analysis.observed
-            rows = getattr(analysis, "rows", ())
-        elif pc:
-            observed = run.observe(img, frames, want, False, inputs, drives)
-            rows = ()
-        else:
-            observed, rows = run.program_rows(img, frames, inputs, drives)
-        chain = links.observed_links(observed, a, pc)
-        for site, cell, kind in sorted(observed.io_beams):
-            if memmap.COLOUR_RAM <= cell <= memmap.COLOUR_LAST and (site if pc else cell) == a:
-                chain.append(f"colour RAM ${cell:04X} {kind} at ${site:04X}")
-        if not pc:
-            chain.extend(_row_lines(rows, a))
-            for k, group in enumerate(getattr(analysis, "stage_rows", ())):
-                chain.extend(_row_lines(group, a, f"stage{k} "))
-            got = (
-                analysis.writers
-                if analysis
-                else run.who_writes(img, frames, a, inputs=inputs, drives=drives)
-            )
-            chain.extend(writes_lines(got, a))
-        return links.answer(query, chain, f"observed {frames} frames")
+        return _program_why(img, query, frames, want, inputs, drives, analysis)
     if analysis is None:
         if isinstance(calls, int):
             calls = dict.fromkeys(run.songs(img, want), calls)

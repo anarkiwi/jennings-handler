@@ -1,9 +1,12 @@
 """Trace the sidplayfp driver's interrupt dispatch on the native C64."""
 
+from collections import Counter, defaultdict
 from heapq import merge
+from itertools import takewhile, zip_longest
+from types import SimpleNamespace
 from operator import itemgetter
 
-from awhbitahl import peripherals
+from awhbitahl import freerun, peripherals, trace
 from pysidtracker.irqhost import _boot, _resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
 from pysidtracker.errors import SidError
@@ -11,10 +14,11 @@ from pysidtracker.image import SidImage
 from pysidtracker.roms import poweron_writes
 from tqdm import tqdm
 from vagrant_moses.machine import Machine
+from vagrant_moses import memmap
 
 from . import sidlog
 
-__all__ = ["record", "SidError"]
+__all__ = ["record", "analyze", "SidError"]
 
 
 def _dispatch(machine, end, vectors):
@@ -26,24 +30,27 @@ def _dispatch(machine, end, vectors):
                 vectors.append((hit.cycle, (machine.mpu.pc, hit.addr)))
 
 
-def _attribute(writes, events, vectors):
+def _attribute(writes, events, vectors, entries=None):
     """Pair nested entries with destinations observed at vector fetches."""
-    stack = [(None, -1)]
+    stack = [(None, -1, 0)]
     for row in merge(events, vectors, writes, key=itemgetter(0)):
         if len(row) > 2:
-            yield (*row, *stack[-1])
+            yield (*row, *stack[-1][:2])
             continue
         event = row[1]
         if isinstance(event, tuple):
             if len(stack) > 1:
                 pc, addr = event
                 if stack[-1][1] == -1 or addr < 0xFFFA:
-                    stack[-1] = (stack[-1][0], pc)
+                    source, _, cycle = stack[-1]
+                    stack[-1] = (source, pc, cycle)
+                    if entries is not None:
+                        entries[cycle] = (source, pc)
         elif event == "rti":
             if len(stack) > 1:
                 stack.pop()
         elif event.endswith("_entry"):
-            stack.append(stack[-1] if event == "brk_entry" else (event[:-6], -1))
+            stack.append(stack[-1] if event == "brk_entry" else (event[:-6], -1, row[0]))
 
 
 def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
@@ -75,7 +82,7 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
     return marks, events if frame_pc is None else machine.events
 
 
-def record(img, frames, song, frame_pc, inputs, drives, progress, detail):
+def _prepare(img, song, inputs, drives, detail):
     image = SidImage.from_bytes(img.sid)
     cadence = host_cadence(image, subtune=song - 1)
     ntsc, tune_ntsc = _resolve_ntsc(image, None)
@@ -84,12 +91,87 @@ def record(img, frames, song, frame_pc, inputs, drives, progress, detail):
     poweron = poweron_writes() if image.header.is_rsid else None
     start, _ = _boot(machine, image, song - 1, tune_ntsc, poweron)
     peripherals.prepare(machine, inputs, drives)
-    vectors = []
+    return machine, start, cadence
+
+
+def _watch(machine, detail):
     if detail:
         for high in (0x315, 0x319, 0xFFFB, 0xFFFF):
             machine.watchpoint(high, high, "r", dummy=False)
+
+
+def _writes(machine):
+    return merge(*(sidlog.writes_for_chip(base, chip) for base, chip in machine.sids.items()))
+
+
+def record(img, frames, song, frame_pc, inputs, drives, progress, detail):
+    machine, start, cadence = _prepare(img, song, inputs, drives, detail)
+    _watch(machine, detail)
+    vectors = []
     marks, events = _boundaries(machine, cadence, frames, frame_pc, progress, vectors)
-    writes = merge(*(sidlog.writes_for_chip(base, chip) for base, chip in chips.items()))
+    writes = _writes(machine)
     if detail:
         writes = _attribute(writes, events, vectors)
     return sidlog.group(writes, [start, *marks], frames)
+
+
+def _scan(machine, cadence, count, progress):
+    vectors = []
+    _watch(machine, True)
+    if cadence.source is None:
+        end = machine.cycle + count * cadence.cycles_per_call
+        _dispatch(machine, end, vectors)
+        events = machine.events
+        first = next((c for c, name in events if name.endswith("_entry")), end)
+    else:
+        marks, events = _boundaries(machine, cadence, count, None, progress, vectors)
+        first, end = marks[0], marks[count]
+    return first, end, events, vectors
+
+
+def _evidence(machine, scout, events, vectors, end, facts):
+    """Retain entry counts and write sites after verifying the traced CPU against the bus."""
+    entries = {}
+
+    def before(row):
+        return row[0] < end
+
+    writes = takewhile(before, _writes(scout))
+    rows = _attribute(writes, takewhile(before, events), takewhile(before, vectors), entries)
+    sites = Counter()
+    for row, actual in zip_longest(rows, _writes(machine)):
+        if row is None or row[:5] != actual:
+            raise ValueError("SID bus diverged during observation replay")
+        _, reg, _, pc, _, source, handler = row
+        sites[pc, memmap.SID_BASE + reg, source, handler] += 1
+    points = defaultdict(set)
+    for cycle, (source, pc) in entries.items():
+        if pc in facts.fetches:
+            facts.entries[pc] = "nmi" if source == "nmi" else "irq"
+            points[pc].add(machine.beam(cycle)[1:])
+    for pc, at in points.items():
+        facts.entry_beams[pc] = [list(point) for point in sorted(at)]
+    return Counter(entries.values()), sites
+
+
+def analyze(img, counts, inputs, drives, progress):
+    """Trace through the last complete call and retain each song's startup access facts."""
+    observed = trace.Facts()
+    ends, interrupts = {}, {}
+    for song, count in counts.items():
+        if count < 1:
+            raise ValueError("positive frame count required")
+        machine, start, cadence = _prepare(img, song, inputs, drives, True)
+        scout = machine.clone()
+        first, end, events, vectors = _scan(scout, cadence, count, progress)
+        base = memmap.KERNAL_BASE
+        roms = {base: bytes(machine.pages[base >> 12][base:])}
+        startup = freerun.observe(machine.clone(), roms, first - start)
+        facts, ends[song] = freerun.observe(
+            machine, roms, end - start, progress=progress, end=drives
+        )
+        handlers, sites = _evidence(machine, scout, events, vectors, end, facts)
+        interrupts[song] = SimpleNamespace(startup=startup, handlers=handlers, sites=sites)
+        observed = observed.union(facts)
+    scope = ", ".join(f"song {s} for {n} frames" for s, n in counts.items())
+    return SimpleNamespace(observed=observed, interrupts=interrupts, scope=scope), ends

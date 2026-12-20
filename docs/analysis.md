@@ -37,8 +37,42 @@ stores supplying it, and a closing run's stores at code no certified call runs a
 the song set's. `--json` gives the whole explanation as `proof`.
 `--synth` adds the joined facts to the listing and labels sides, each with how synth's search
 ended it where that differs from the outcome (`side $100C open (unread)`). A query prints its
-chain, origin and scope. `--expect song|synthetic|none` returns 1 for an unexpected
+chain, origin and scope. `--expect song|synthetic|observed|none` returns 1 for an unexpected
 origin. An unanswered query returns 2.
+
+## Interrupt-driven SID analysis
+
+With the `sid` extra, a non-BASIC SID without a play address runs under
+the same driver as `sidtrace`. The main interrupt determines the frame
+boundary. Observation includes the driver, setup, foreground code and
+all other interrupt sources. Each traced write must match the timing run
+in cycle, register, value, instruction PC and last read address. A tune
+without a detected play source can still be observed for video frames.
+Its startup evidence ends at the first interrupt or the end of observation.
+
+```sh
+tune="$HVSC_ROOT/DEMOS/0-9/3_Oversample.sid"
+lengths="$HVSC_ROOT/DOCUMENTS/Songlengths.md5"
+jennings-handler dis "$tune" --run --songlengths "$lengths" --save build/sample
+jennings-handler why build/sample pc:4f35 --expect observed
+jennings-handler why build/sample d418
+jennings-handler ask "$tune" fact:handler:4f35@observed --songlengths "$lengths"
+```
+
+The saved `interrupts.json` groups evidence by one-based song. It gives
+entry counts by source and destination, SID write counts by instruction,
+register and active handler, and the observed accesses before the first
+frame. A null source denotes foreground execution including driver setup.
+`why` reports observed evidence. Certification, synthesis and recurrence
+queries require a play entry.
+
+For [Soundmonitor](https://github.com/anarkiwi/gravity-inversion/issues/46)
+the raster handler at `$4F35` acknowledges the VIC and jumps to `$C01F`.
+The foreground loop reads samples through `($BA),Y` and writes the high
+and low nibbles to `$D418` at `$5166` and `$5170`. A C lift needs both
+execution paths, shared RAM and the interrupt return context. Treating
+the handler as an ordinary play subroutine would omit the sample stream.
+Use `sidtrace --detail` to check the interleaving against the lift.
 
 ## Snapshots
 

@@ -27,6 +27,8 @@ def count(song, field):
 
 def fact(got, kind, pc, addr=None):
     """Multiplicity of an execution or access in observed or certified facts."""
+    if kind == "handler" and addr is None and hasattr(got, "entries"):
+        return int(pc in got.entries)
     if kind == "executed" and addr is None:
         return int(pc in (got.starts if hasattr(got, "starts") else got.executed))
     if kind not in ("load", "store"):

@@ -63,6 +63,8 @@ def _answer(img, args):
     options = {"inputs": args.inputs, "drives": drives.chosen(img, args.drives, args.no_drive)}
     if args.frames < 1:
         raise ValueError("positive frames required")
+    if run.interrupt_driven(img) and args.calls:
+        frames = calls
     if key == "fact" and value.endswith("@observed"):
         got = run.observe(img, frames, args.song, **options)
         held = (
@@ -71,7 +73,13 @@ def _answer(img, args):
             else f"{frames} frames"
         )
         return (_fact(got, value.removesuffix("@observed")), value), held
-    if run.program(img) or not img.header.get("play"):
+    if key == "fact" and value.endswith("@startup") and run.interrupt_driven(img):
+        data = run.interrupt_analysis(img, frames, args.song, **options)
+        n = sum(
+            _fact(item.startup, value.removesuffix("@startup")) for item in data.interrupts.values()
+        )
+        return (n, value), data.scope
+    if run.program(img) or (not img.header.get("play") and key != "origin"):
         raise ValueError("needs a SID with play")
     if key == "fact" and value.endswith("@synthetic"):
         observed = run.observe(img, frames, args.song, **options)

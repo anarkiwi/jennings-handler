@@ -48,6 +48,25 @@ def _save(args, img, options, listing):
     got = getattr(data, "got", None)
     observed = _observed(data.observed)
     scope = run.scope(data.counts) if got else f"observed {args.frames} frames"
+    if hasattr(data, "interrupts"):
+        scope = data.scope
+        dump(
+            "interrupts",
+            {
+                song: {
+                    "handlers": [
+                        {"source": source, "pc": pc, "entries": n}
+                        for (source, pc), n in info.handlers.items()
+                    ],
+                    "sid_writes": [
+                        {"pc": pc, "address": a, "source": source, "handler": handler, "count": n}
+                        for (pc, a, source, handler), n in info.sites.items()
+                    ],
+                    "startup": triage.listed(_observed(info.startup), numeric=False),
+                }
+                for song, info in data.interrupts.items()
+            },
+        )
     source = Path(args.image)
     raw = source.read_bytes() if source.is_file() else img.mem.tobytes()
     dump(

@@ -276,3 +276,19 @@ def _accesses(src, a, pc, origins):
                 + _reasons(src, "bank_access", key, origins)
             )
     return out
+
+
+def interrupt_links(data, query, a, pc):
+    chain = observed_links(data.observed, a, pc)
+    for song, info in data.interrupts.items():
+        prefix = f"song {song}"
+        for line in observed_links(info.startup, a, pc):
+            chain.append(f"{prefix} before first frame: {line}")
+        for (source, handler), count in info.handlers.items():
+            if pc and handler == a:
+                chain.append(f"{prefix} {source} handler ${handler:04X} entered {count} times")
+        for (site, cell, source, handler), count in info.sites.items():
+            if (site if pc else cell) == a:
+                who = f"{source} handler ${handler:04X}" if source else "outside handler"
+                chain.append(f"{prefix} {who}: {_access(site,True,cell)} ({count} writes)")
+    return answer(query, chain, data.scope, "observed")
