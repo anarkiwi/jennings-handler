@@ -59,6 +59,29 @@ when pickle files are missing. Exit status is 0 for equal stages, 1 for a differ
 and 2 for invalid input. The input hash and installation versions describe the run
 and do not count as stage differences.
 
+### Comparing existing analyses in Python
+
+`jennings_handler.triage` also accepts results produced by another caller of
+awhbitahl and darc-cyty. Save the resulting dictionaries as JSON to compare
+analyses without replaying the tune.
+
+```python
+from jennings_handler import triage
+
+report = triage.summary(song, synthetic, scope=scope, dispatch=dispatch)
+model = triage.memory(layout, addresses, progress=True)
+evidence = triage.Evidence(report)
+for kind, key in evidence.accesses(0xD400):
+    print(evidence.record(kind, key))
+```
+
+`song` is certified Facts. The synthetic result, JSON scope and dispatch
+tables are optional. Pass an awhbitahl `Sources` instance as the second
+argument to `Evidence` for individual run contributors. Compare two reports
+with `elements_diff(old["song"], new["song"])` and `synth_diff(old, new)`.
+Use `memory_diff` on two models to locate changes to objects, overruns,
+byte classifications and mirrors.
+
 ## SID register writes
 
 ```
