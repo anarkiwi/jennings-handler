@@ -191,7 +191,7 @@ and HIRAM set in 8K and 16K modes, ROMH at `$A000` with HIRAM in 16K, both alway
 with ROMH at `$E000`; cartridge RAM over ROML is neither). A start run from a bank but 0 goes to
 that bank's listing, and every other start to the `c64` listing, whose memory is the run's end
 state (or each stage's, with `--stages`) with bank 0's chips over their windows. Each listing
-takes only the edges, fetches and accesses its own mappings made, so a start run from several
+takes only the edges, fetches, beam positions and accesses its own mappings made, so a start run from several
 banks is in each of their listings with what it did there. An edge that switches the bank is
 the listing's it leaves: `STA $DE00` at `$800B` in bank 0, landing on `$800E` in bank 1, is a
 `$800B -> $800E` edge of the `c64` listing alone. A bank the run never executed is listed from
@@ -601,7 +601,7 @@ How it works, each part a library call:
   `writes`). Each write row carries its `target` (`smc.TARGETS`:
   `ram`, `vic`, `sid`, `colour`, `cia1`, `cia2`, `io1`, `io2`), where the machine's mapping sent
   the store; `Who.target` holds the names and `who` prints each next to its row
-  (`cycle N  $PC  $F0 -> $05  vic    cpu`). An I/O register has no owner. A store to RAM, the
+  (`cycle N  $PC  $F0 -> $05  vic    cpu`). The current mapping selects the I/O or RAM writer. A store to RAM, the
   VIC, colour RAM or a CIA has its `old`: the RAM byte, or the register as a side-effect-free
   read returned it before the store (a read-modify-write's double store shows the last value
   stored and the register before the first). SID and the I/O expansion areas have no such read:

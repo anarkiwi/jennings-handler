@@ -49,14 +49,12 @@ class DriveStops:
     def _run_to(self, m, limit):
         """Run ``m`` to the first C64 instruction boundary at or after ``limit`` (passing over
         stops), standing it at the drive stop a checkpoint was taken at when it lands there.
-
-        ``run_until_drive``'s C64 limit stops at the first boundary after it, hence ``- 1``.
         """
         k = bisect.bisect_right(self._dstops, (m.cycle, 1 << 30, 0))
         if k < len(self._dstops) and m.cycle < limit <= self._dstops[k][0]:
             _, unit, cycle = self._dstops[k]
             ahead = m.drive_cpu(unit)[6] <= cycle
-            if ahead and m.run_until_drive(unit, cycle, limit - 1) != "reached":
+            if ahead and m.run_until_drive(unit, cycle, limit) != "reached":
                 m.drop_hits(unit)
         if m.cycle < limit:
             _boundary(m, limit)

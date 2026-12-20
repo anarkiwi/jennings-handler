@@ -154,7 +154,7 @@ def test_who_shows_the_value_an_io_store_stored(capsys, write):
     path = write("banked.bin", assemble(BANKED))
     code, out, err = debugs(capsys, path, "step 10; who d020")
     assert code == 0, err
-    assert "who $D020: cpu at $100B (op $8D)" in out
+    assert "who $D020: cpu at $1014 (op $8D)" in out
     assert "$1002  $F0 -> $05  vic    cpu" in out and "$100B  $FF -> $09  ram    cpu" in out
     assert "$1014  $F5 -> $0E  vic    cpu" in out
     path = write("sid.bin", assemble(SID_STORES))
@@ -170,4 +170,4 @@ def test_a_booted_session(capsys, write):
     out = capsys.readouterr().out
     assert code == 0
     assert "watch $D020" in out and "by $%04X" % SYS in out and "E5CD" in out
-    assert "who $D020: no owner (I/O)" in out
+    assert "who $D020: cpu at $%04X (op $EE)" % SYS in out
