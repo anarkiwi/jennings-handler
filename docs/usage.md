@@ -100,8 +100,11 @@ with a play address, play is also certified from every song's start state (awhbi
 song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
 of the certified facts gives its presentation extents (`Layout.extents`) to dejennings, so the
 tables play reads are listed as data rows with their strides and split word tables. When play can't be certified, the reason
-goes to stderr and the listing has no extents. `--run` gives the facts itself, so it can't be
-combined with `--facts`.
+goes to stderr and the listing has no extents. Play is certified over one flat 64 KiB address
+space, so a tune that switches `$01` to play from RAM under a ROM is certified as if that RAM
+were always mapped: awhbitahl's port-banked route (`runfacts.certify(..., machine=)`) gives no
+`slots` or value facts, which darc-cyty's layout needs. `--run` gives the facts itself, so it
+can't be combined with `--facts`.
 
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
 `freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
@@ -179,16 +182,20 @@ See [analysis](analysis.md) for `why`, `--synth`, `--save`, `diff` and `sidtrace
 ### Cartridges and tapes
 
 A cartridge's run lists bank 0 as the `c64` listing and each other bank as its own `romlN` or
-`romhN` listing, each with its own run facts. awhbitahl keeps the cartridge mapping each start
+`romhN` listing, each with its own run facts. awhbitahl keeps the cartridge mappings each start
 ran under (`Facts.banks`: the CPU port, EXROM and GAME, cartridge RAM and the bank;
-vagrant-moses `cartridge.mapping`); the app reads which chip the CPU fetched each start from as
-the C64's PLA maps it (ROML at `$8000` with LORAM and HIRAM set in 8K and 16K modes, ROMH at
-`$A000` with HIRAM in 16K, both always in Ultimax with ROMH at `$E000`; cartridge RAM over ROML
-is neither). A start in a bank but 0 goes to that bank's listing, with its edges, fetches and
-accesses; every other start goes to the `c64` listing, whose memory is the run's end state (or
-each stage's, with `--stages`) with bank 0's chips over their windows. A start run from several
-banks is in each of their listings. A bank the run never executed is listed from its entries
-alone.
+vagrant-moses `cartridge.mapping`), and the edges, opcodes and data accesses of each start per
+mapping (`Facts.bank_edges`, `bank_fetches`, `bank_accesses`). The app reads which chip the CPU
+fetched each start from under each mapping as the C64's PLA maps it (ROML at `$8000` with LORAM
+and HIRAM set in 8K and 16K modes, ROMH at `$A000` with HIRAM in 16K, both always in Ultimax
+with ROMH at `$E000`; cartridge RAM over ROML is neither). A start run from a bank but 0 goes to
+that bank's listing, and every other start to the `c64` listing, whose memory is the run's end
+state (or each stage's, with `--stages`) with bank 0's chips over their windows. Each listing
+takes only the edges, fetches and accesses its own mappings made, so a start run from several
+banks is in each of their listings with what it did there. An edge that switches the bank is
+the listing's it leaves: `STA $DE00` at `$800B` in bank 0, landing on `$800E` in bank 1, is a
+`$800B -> $800E` edge of the `c64` listing alone. A bank the run never executed is listed from
+its entries alone.
 
 ```
 $ jennings-handler dis --run --frames 20 switch.crt 8009-8014
@@ -205,14 +212,19 @@ run ended at $800B, cycle 393120: A=$00 X=$00 Y=$00 SP=$FF P=$37 $00=$2F $01=$37
 ```
 
 A tape's run lists its end state's whole RAM, so the program the tape loaded is listed where it
-ran. The KERNAL's tape loader stores each byte it assembles in `$BD` (awhbitahl records those
-as copies): a tape's run places no bytes before it starts, so it gives dejennings no copies.
+ran, and its copies are placed (`loaded at`). awhbitahl leaves out the KERNAL loader's stores of
+each byte from its tape and serial receive buffers (`$BD`, `$A4`) while the KERNAL is mapped, so
+the copies are those the code made once running, the KERNAL's and BASIC's own work-area copies
+from typing `LOAD` and `RUN` among them.
 
 ```
 $ jennings-handler dis --run --frames 1000 game.tap 0801-0811
 run ended at $E5CF, cycle 19656000: A=$00 X=$00 Y=$0A SP=$F2 P=$32 $00=$2F $01=$27, raster line 300 cycle 55
 080D  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line 222 cycle 17; write $D020 at line 222 cycle 19
 0810  60               RTS  ; -> $E147
+$ jennings-handler dis --run --frames 1500 copy.tap c000-c00f
+run ended at $E5CF, cycle 29484002: A=$00 X=$00 Y=$0A SP=$F2 P=$32 $00=$2F $01=$27, raster line 300 cycle 57
+C000  40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F  DC000: .byte $40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$4A,$4B,$4C,$4D,$4E,$4F  ; loaded at $0900; "@ABCDEFGHIJKLMNO"
 ```
 
 ### Inputs to the run

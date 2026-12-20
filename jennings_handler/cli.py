@@ -151,7 +151,7 @@ class Front(FrontEnd):
             return []
         if facts.copies_dropped:
             print("the run dropped %d copies" % facts.copies_dropped, file=sys.stderr)
-        return run.copies(facts, img)
+        return run.copies(facts)
 
     def spaces(self, args, img):
         return getattr(args, "run_spaces", None) or media.cart_spaces(img)
@@ -233,8 +233,8 @@ def _spaces(args, img, ends, staged=()):
     cartridge's with bank 0 and its facts alone (:func:`run.banked`)."""
     args.run_spaces = {}
     if img.kind == media.CRT:
-        pcs, args.run_spaces = run.banked(img, args.run_facts)
-        staged = run.cart_stages(img, staged, pcs)
+        views, args.run_spaces = run.banked(img, args.run_facts)
+        staged = run.cart_stages(img, staged, views)
     args.run_spaces.update(run.drive_spaces(args.run_facts, ends, args.run_drives))
     return staged
 
