@@ -22,5 +22,6 @@ packer families and tape loaders with format-specific evidence and negative fixt
   with proven round trips, HTML and `dot`.
 - **Front ends (G5, G7):** a VICE binary-monitor client, a DAP adapter.
 - **Media (P10, P18):** loader-family identification and VIC rendering.
-- **Layouts (D7, D8):** extend straight-line return-frame handling to data-dependent
-  routines and extend observed types to text, character sets and bitmaps.
+- **Layouts (D7, D8):** extend [inline data](usage.md#inline-data-after-jsr)
+  recovery to nested calls and [observed display types](usage.md#reading-observed-data-types)
+  to changes of VIC-II configuration within one stage.
