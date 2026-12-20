@@ -10,12 +10,11 @@ in screen RAM and under I/O with a stack-keyed decrypt, a double-IRQ raster with
 KERNAL `OPEN` to device 8), committed with their expected listings. Those a gap still blocks are
 marked expected to fail, naming the gap.
 
-## Without new run facts
+## Identification (P15, D10)
 
-- **Library code under the app (P3, P9, P4, D11):** `--roms`, `--space 1541/1571/1581` and
-  `--copy` from dejennings 0.2.0.
-- **Identification (P15, D10):** packer and cruncher signatures, and exomizer streams
-  unpacked statically by pydexomizer.
+[Static identification](usage.md#identify-players-and-packed-programs) covers SIDId player
+signatures, Exomizer mem streams and the BASIC SFX stub. Extend recognition to other
+packer families and tape loaders with format-specific evidence and negative fixtures.
 
 ## Later
 
@@ -24,4 +23,5 @@ marked expected to fail, naming the gap.
 - **Front ends (G4, G5, G7):** a live listing, a VICE binary-monitor client, a DAP adapter.
 - **Media (P10, P13, P18):** loader-family identification, listing a freezer's Ultimax handler at `$E000`, a VIC
   picture.
-- **Layouts (D7, D8, P19).**
+- **Layouts (D7, D8):** extend straight-line return-frame handling to data-dependent
+  routines and recover semantic data types from the observed extents available under P19.
