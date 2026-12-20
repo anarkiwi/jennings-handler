@@ -44,6 +44,7 @@ __all__ = [
     "joined",
     "oracle",
     "program",
+    "runnable",
     "scope",
     "settle",
     "songs",
@@ -61,6 +62,8 @@ ENTRIES = ("entry", "sys", "pc")
 REGS = ("a", "x", "y", "sp", "p", "port_dir", "port_data")
 #: Frames a run takes by default: per song for a .sid, else from the entry.
 FRAMES = 3000
+#: The issue logging that awhbitahl's ``freerun`` cannot run a cartridge or a tape.
+MEDIA_ISSUE = "anarkiwi/awhbitahl#56"
 #: The beam positions :func:`beams` shows per handler before it counts the rest.
 BEAMS = 8
 
@@ -77,6 +80,17 @@ def songs(img, want=()):
     if bad:
         raise RunError("no song %s: the file has %d" % (", ".join(map(str, bad)), n))
     return got
+
+
+def runnable(img):
+    """Raise :class:`RunError` for an image a run cannot take: a cartridge or a tape, which
+    awhbitahl's ``freerun`` has no parameter for yet (:data:`MEDIA_ISSUE`)."""
+    what = {"crt": "a cartridge", "tap": "a tape"}.get(img.kind)
+    if what is not None:
+        raise RunError(
+            "a run cannot take %s yet: awhbitahl's freerun has no cartridge or tape (%s); "
+            "use debug" % (what, MEDIA_ISSUE)
+        )
 
 
 def entry(img):

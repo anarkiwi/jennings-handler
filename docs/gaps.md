@@ -13,7 +13,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 |---|---|---|---|
 | D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | done (cloudchaymber 0.16.0 native image, table resolution and index-range analysis; dejennings 0.3.3; p99 under 1 s on the HVSC sample, [hvsc.md](hvsc.md)) |
 | D2 | Containers: zip, gz, D64/D71/D81, T64, P00 | vagrant-moses `media`, app | done |
-| D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses | open (see P13) |
+| D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses `cartridge.read_crt`, app | done (vagrant-moses 0.45.0: a `.crt`, bare or in zip/gz, lists bank 0 as `c64` and each other bank as `romlN`/`romhN`, see P13) |
 | D3 | Run, then disassemble with the observed facts | awhbitahl `freerun`, app `--run` | done |
 | D4 | Unpacking: run until the program executes bytes it wrote | awhbitahl, dejennings | done (P1, P2: the end state as the image, `--stages`) |
 | D5 | Comments, data types, named extents and labels in a project file; label export (VICE `.vs`, ACME, KickAss) | dejennings | open |
@@ -22,7 +22,7 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | D8 | Data typing: text, sprites, charsets, bitmaps, word and lo/hi tables | darc-cyty, dejennings | open (see P19) |
 | D9 | Navigable output: HTML with linked labels and xrefs, CFG and call-graph `dot` | dejennings | open |
 | D10 | Identification of packers, crunchers and players | app, pysidtracker | open (see P15) |
-| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | done for drive code (dejennings 0.2.0 `--space`, a run's drives listed, see P9); REU and cartridge banks open |
+| D11 | Secondary address spaces (drive code, REU, cartridge banks) | dejennings | done for drive code (dejennings 0.2.0 `--space`, a run's drives listed, see P9); cartridge banks done statically (P13: each bank but 0 its own `romlN`/`romhN` listing, entries from the CBM80 or Ultimax vectors); REU open |
 | D13 | Unused primitives: `frontier.unreachable_static`, `vsa.resolve.replay`, KERNAL and BASIC routine names, `RAM_VECTORS`, offline ROMs | dejennings | done for ROM code (see P3); the rest open |
 | D14 | `dis --run --songlengths` runs each song for its documented length ([#33](https://github.com/anarkiwi/jennings-handler/issues/33)) | awhbitahl (`freerun.play` frames per song, [awhbitahl#53](https://github.com/anarkiwi/awhbitahl/issues/53)), app | [done](analysis.md) |
 
@@ -60,10 +60,10 @@ yet used by the app) · **open PR** · **branch** (work in progress, no PR) · *
 | P7 | 1541/1571/1581 emulation | vagrant-moses | done (vagrant-moses 0.42.0 runs all three on the serial bus; `--drive UNIT:1581`) |
 | P8 | Track-level media: G64, NIB/NBZ, P64, GCR decode, track statistics; a track map | vagrant-moses, app | done (vagrant-moses 0.44.0 `images.diskmap.disk_map`: `tracks IMAGE`, a command since dejennings' `info` has no section hook, one row per track that differs from clean DOS; flux and capture dumps, SCP, KryoFlux and IMD, picked from, run in drive 8 and mapped, IMD as a 1581 disk without a map) |
 | P9 | Drive address space in listings | dejennings, awhbitahl | done (dejennings 0.2.0 `--space`, `FrontEnd.spaces`; awhbitahl 0.8.5 `RunState.drives`: `--run` lists each drive that ran code outside its DOS ROM as `driveUNIT`, its RAM at the run's end with its `Facts.drives` as the oracle) |
-| P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | open |
+| P10 | Tape: TAP reader, datasette device, loader-family identification | vagrant-moses, app | partly done (vagrant-moses 0.45.0 `tape`, `insert_tape`: `debug game.tap` boots with the tape in the datasette, `tape play\|stop\|rewind`, `--keys` types `LOAD`); `--run` waits on awhbitahl ([#56](https://github.com/anarkiwi/awhbitahl/issues/56)), a TAP file listing on vagrant-moses ([#102](https://github.com/anarkiwi/vagrant-moses/issues/102)); loader-family identification open |
 | P11 | VSF chip state on resume | vagrant-moses, awhbitahl | done (awhbitahl 0.8.0 `chips=` on `freerun.resume`, `states`, `stages` and `who_writes`; vagrant-moses `vsf.machine` for `debug`): an x64sc snapshot resumes its CIAs, VIC-II, SIDs and REU, PAL or NTSC |
 | P12 | Inputs: joystick, RESTORE, timed key and joystick scripts (`--keys`, `--joy`) | vagrant-moses, awhbitahl, app | done (awhbitahl 0.8.2 `inputs=` on `freerun`'s runs, vagrant-moses `inputs` and `Machine.schedule_inputs`: `--keys`, `--joy` and `--restore` on `--run`, `--stages`, `where`, `who-writes` and `debug`) |
-| P13 | CRT cartridges and freezer behaviour | vagrant-moses | open |
+| P13 | CRT cartridges and freezer behaviour | vagrant-moses, app | partly done (vagrant-moses 0.45.0 `cartridge`, `attach_cartridge`, `Stop.bank`: static banks as address spaces, `info` type, mode and banks; `debug cart.crt` attached and reset, `cart`, `freeze`, stops with their bank, reverse steps across bank switches); `--run`, `--stages`, `where` and `who-writes` wait on awhbitahl ([#56](https://github.com/anarkiwi/awhbitahl/issues/56)) |
 | P14 | Value search and diff over time; who writes this | awhbitahl, vagrant-moses | done (awhbitahl 0.8.0 `freerun.where` over `states`, `freerun.who_writes`: `where`, `who-writes`) |
 | P15 | Packer, cruncher and loader identification; exomizer through pydexomizer | app | open |
 | P16 | Raster line and cycle of I/O accesses and interrupt entries | vagrant-moses `beam`, awhbitahl | done (awhbitahl 0.8.0 `Facts.entry_beams` and 0.8.2 `Facts.io_beams` as dejennings 0.3.5 `FrontEnd.notes`: a comment on the handler's row and its `info` entry line, and one per I/O register and access kind on the accessing instruction's row) |

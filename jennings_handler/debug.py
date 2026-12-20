@@ -13,6 +13,8 @@ from . import drives, inputs
 from .expr import ExprError
 from .load import load
 from .drivecpu import cpu_name, tag
+from .media import CRT, TAP
+from .expansion import TAPE_KEYS
 from .session import KINDS, VIEWS, Session, SessionError, known_old, names
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
@@ -121,7 +123,8 @@ class Debugger:
     def where(self, stop=None):
         """The stop, the instruction at the current CPU's pc and its registers."""
         if stop is not None:
-            self.say(("%s %s" % (stop.reason, stop.detail)).rstrip())
+            bank = "" if stop.bank is None else " (bank %d)" % stop.bank
+            self.say(("%s %s" % (stop.reason, stop.detail)).rstrip() + bank)
         img, pc = self.s.image(), self.s.pc
         n, text = dejennings.insn_text(img, pc, self.s.labels(), upper=True)
         raw = " ".join("%02X" % img[(pc + k) & 0xFFFF] for k in range(n))
@@ -352,6 +355,31 @@ def _beam(d, args):
     d.say("frame %d line %d cycle %d" % d.s.beam())
 
 
+def _cart(d, args):
+    del args
+    state = d.s.cart_state()
+    d.say("cart " + " ".join("%s=%s" % kv for kv in state.items()))
+
+
+def _freeze(d, args):
+    del args
+    d.s.freeze()
+    d.say("freeze pressed")
+    _cart(d, ())
+
+
+def _tape(d, args):
+    if len(args) > 1:
+        raise CommandError("tape [%s]" % "|".join(TAPE_KEYS))
+    if args:
+        d.s.tape_key(args[0].lower())
+    t = d.s.tape_state()
+    d.say(
+        "tape %s at pulse %d of %d, motor %s"
+        % (t["button"], t["position"], t["length"], "on" if t["motor"] else "off")
+    )
+
+
 def _help(d, args):
     del args
     for name, text in HELP.items():
@@ -379,6 +407,9 @@ COMMANDS = {
     "profile": _profile,
     "print": _print,
     "beam": _beam,
+    "cart": _cart,
+    "freeze": _freeze,
+    "tape": _tape,
     "help": _help,
 }
 ALIASES = {
@@ -416,8 +447,14 @@ HELP = {
     "dis [ADDR] [N]": "disassemble N instructions (default at pc)",
     "who ADDR": "the last writer of ADDR and its latest writes",
     "profile [N|Nf]": "run N cycles or frames: cycles per routine and raster line",
-    "print EXPR": "evaluate EXPR (a x y sp p pc cycle frame line lc port, cpu() ram() rom() io())",
+    "print EXPR": (
+        "evaluate EXPR (a x y sp p pc cycle frame line lc port bank, cpu() ram() rom() io())"
+    ),
     "beam": "frame, line and line cycle",
+    "cart": "the cartridge's state: bank, mode, EXROM/GAME, enabled, RAM, NMI",
+    "freeze": "press the cartridge's freeze button (history starts anew)",
+    "tape [play|stop|rewind]": "the datasette's button, position and motor; press a key "
+    "(history starts anew)",
     "help": "this list",
 }
 
@@ -454,6 +491,7 @@ def parser(prog):
         description="A debugger session on a booted C64 (vagrant-moses) and its disk drives' "
         "CPUs: run, step into, over and out, breakpoints with conditions, read and write "
         "watchpoints, reverse steps, who wrote a byte, banked memory views and a profile. "
+        "A .crt is attached and reset; a .tap is in the datasette of a C64 booted to READY. "
         "Commands: %s." % ", ".join(COMMANDS),
     )
     image_options(ap)
@@ -487,6 +525,8 @@ def open_session(args):
     base = None if args.base is None else _addr(args.base)
     img = load(args.image, base, args.kind, args.file)
     if args.entry is not None:
+        if img.kind in (CRT, TAP):
+            raise CommandError("--entry: a cartridge starts at its reset, a tape at READY")
         img.entry(_addr(args.entry), "entry")
     return Session.from_image(
         img,

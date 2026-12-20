@@ -34,6 +34,11 @@ of its own. Each capability it presents belongs to a library:
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |
 | Commands, descent, listing, source, round trip | dejennings `cli.main(loader=..., front=...)` |
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
+| CRT cartridges, static | vagrant-moses `cartridge.read_crt` (`Cartridge`, `Chip`, `HW_TYPES`); the app places each chip by window and bank (`media.windows`) as dejennings `Image`s, bank 0 the image and the others through `cli.FrontEnd.spaces`; entries from the CBM80 signature or the Ultimax vectors |
+| CRT and TAP inside zip and gzip | the app's own walk (`media.found`): vagrant-moses `media.iter_prgs` reads any `C64` signature as a T64 |
+| CRT in `debug` | vagrant-moses `Machine.attach_cartridge`, `reset`, `cart_state`, `cartridge_freeze`, `pages` (the cartridge's pages are `None`), `Stop.bank`, the `roml`/`romh`/`open` chips; the cartridge in `clone()` and `digest()` |
+| TAP in `debug` | vagrant-moses `tape.parse_tap`, `Machine.insert_tape`, `eject_tape` (rewind), `tape_play`, `tape_stop`, `tape_button`, `tape_position`, `tape_length`, `tape_motor`; the tape in `clone()` and `digest()`; a key or freeze starts new `Checkpoints` |
+| `--run` and the queries on a CRT or TAP | refused (`run.runnable`): awhbitahl `freerun` takes no cartridge or tape ([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)) |
 | Step into, over, out, run to | vagrant-moses `Machine.run(limit, boundary=True)`, `drop_hits`, native `breakpoint` on the return or target pc |
 | Breakpoints | vagrant-moses `Machine.breakpoint`, `clear_breakpoint`, `last_stop` (`"break"`); conditions in the app |
 | Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`, `pending_break`; conditions in the app |
@@ -72,3 +77,6 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | vagrant-moses | a native call-stack profile: cycles per `JSR` target or interrupt entry and per raster line | `profile` attributes cycles in a Python decode hook |
 | vagrant-moses | a drive step: run until drive UNIT starts its next instruction, as `run(cycle + 1, boundary=True)` does for the C64 | a drive step sets drive breakpoints on the 6502 successors the app works out (`drivecpu.next_pcs`) |
 | vagrant-moses | a drive instruction trace on a `Machine` (starts and cycles, as the standalone `Drive(trace=True)` gives) | a drive's `back` lists its instruction starts by stepping a clone one instruction at a time |
+| vagrant-moses | `media.iter_prgs` that yields a CRT or TAP image whole instead of reading it as a T64 | the app walks zip and gzip itself for them (`media.found`) and drops the T64 leaves read from them |
+| vagrant-moses | the freeze button and tape keys as scheduled input events (`schedule_inputs`) | they act on the live machine outside any replay, so the session's reverse history restarts after each |
+| vagrant-moses | `tape_rewind` (or a tape position setter) | `tape rewind` ejects and inserts the tape again |

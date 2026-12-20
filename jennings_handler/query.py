@@ -166,6 +166,7 @@ def _writes_parser(prog):
 def _image(args):
     base = None if args.base is None else addr(args.base)
     img = load(args.image, base, args.kind, args.file)
+    run.runnable(img)
     if args.entry is not None:
         img.entry(addr(args.entry), "entry")
     if args.frames < 1:

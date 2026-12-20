@@ -1,7 +1,8 @@
 """jennings-handler: disassemble, cross-reference, search, summarise and debug any C64 file.
 
 Every dejennings command (dis, xref, find, info, hex, trace) over a PRG, a VICE snapshot, a
-dump, PATH@ADDR, a .sid, or a file inside a disk image, tape image, zip, gzip or PC64 file,
+dump, PATH@ADDR, a .sid, a .crt (its banks each an address space), or a file inside a disk
+image, tape image, zip, gzip or PC64 file,
 ``debug``, a debugger session (:mod:`jennings_handler.debug`), ``where`` and
 ``who-writes``, queries over the run, and ``tracks``, a disk image's track map
 (:mod:`jennings_handler.query`).
@@ -18,12 +19,14 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import ask, reduce, debug, proof, sidtrace, snapshot, drives, inputs, query, run
+from . import ask, reduce, debug, proof, sidtrace, snapshot, drives, inputs, media, query, run
 from .load import load
 
 __all__ = ["Front", "main"]
 
 PROG = "jennings-handler"
+#: The issue logging that vagrant-moses lists no files on a TAP image.
+TAP_LISTING_ISSUE = "anarkiwi/vagrant-moses#102"
 #: Frames ``--run`` takes by default: per song for a .sid, else from the entry.
 FRAMES = run.FRAMES
 
@@ -81,7 +84,17 @@ class Front(FrontEnd):
         drives.options(group)
 
     def load(self, args, loader, path, base, kind):
-        return load(path, base, kind, args.file)
+        img = load(path, base, kind, args.file)
+        if args.run:
+            run.runnable(img)
+        if img.kind == media.TAP:
+            raise dejennings.LoadError(
+                "%s is a tape: no file listing yet (%s); debug it with %s debug %s"
+                % (path, TAP_LISTING_ISSUE, PROG, path)
+            )
+        if img.kind == media.CRT and args.command == "info" and not args.json:
+            print("\n".join(media.cart_lines(img)))
+        return img
 
     def facts(self, args, img):
         if not args.run:
@@ -156,7 +169,7 @@ class Front(FrontEnd):
         return run.copies(facts)
 
     def spaces(self, args, img):
-        return getattr(args, "run_spaces", {})
+        return getattr(args, "run_spaces", None) or media.cart_spaces(img)
 
     def notes(self, args, img):
         facts = getattr(args, "run_facts", None)

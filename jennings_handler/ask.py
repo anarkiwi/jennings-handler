@@ -139,7 +139,9 @@ def _ask(argv, cmd=None):
         return _external(cmd, argv)
     args = _parser("ask").parse_args(argv)
     try:
-        (count, description, *limit), scope = _answer(load(args.image), args)
+        img = load(args.image)
+        run.runnable(img)
+        (count, description, *limit), scope = _answer(img, args)
         yes = count >= (limit or [1])[0]
         cost = f"reduce-cost: {count}\n" if args.cost else ""
         return int(not yes), f"{cost}{description} {'yes' if yes else 'no'}; scope {scope}"

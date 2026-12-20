@@ -1,11 +1,8 @@
-"""A debugger session on vagrant-moses' C64 ``Machine``: stepping and runs by ``run`` at
-instruction boundaries, pc breakpoints and read and write watchpoints by its native
-``breakpoint`` and ``watchpoint``, who-wrote-this by its SMC ``Recorder``, reverse execution
-by jennings' ``Checkpoints`` (``clone()`` checkpoints replayed and checked by ``digest()``),
-and a profile. Disk drives on the serial bus are attached before the first checkpoint, so
-every replay has them; each drive's CPU is debugged as the C64's is, by vagrant-moses' drive
-breakpoints and watchpoints (``drive_breakpoint``, ``drive_watchpoint``), in the address space
-of its model (dejennings ``space``)."""
+"""A debugger session on vagrant-moses' C64 ``Machine``: runs and steps at instruction
+boundaries, native breakpoints and watchpoints, who-wrote-this by its SMC ``Recorder``, reverse
+execution by jennings' ``Checkpoints`` over ``clone()`` and ``digest()``, and a profile. Drives,
+a cartridge and a tape (:mod:`.expansion`) are attached before the first checkpoint; each
+drive's CPU is debugged as the C64's, in its model's dejennings ``space``."""
 
 from __future__ import annotations
 
@@ -24,8 +21,9 @@ from vagrant_moses.program import R, Program, peekable
 from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
-from . import run
+from . import media, run
 from .drivecpu import drive_names, drive_step, drop_all, next_pcs, tag
+from .expansion import CART_CHIPS, Expansion, SessionError
 from .expr import Expr
 
 __all__ = [
@@ -48,7 +46,7 @@ KEEP = 256
 #: Rows the ``who`` recorder keeps per take beyond one per cycle.
 MARGIN = 256
 #: Names a condition reads; ``value``, ``old``, ``addr`` and ``wpc`` are a watched access's.
-NAMES = ("a", "x", "y", "sp", "p", "pc", "cycle", "frame", "line", "lc", "port")
+NAMES = ("a", "x", "y", "sp", "p", "pc", "cycle", "frame", "line", "lc", "port", "bank")
 ACCESS_NAMES = ("value", "old", "addr", "wpc")
 #: The kinds of watchpoint: reads, writes or both.
 KINDS = ("r", "w", "rw")
@@ -60,20 +58,18 @@ NO_OLD = ("sid", "io1", "io2")
 _NO_OLD = np.isin(smc.TARGETS, NO_OLD)
 
 
-class SessionError(RuntimeError):
-    """A session that cannot be built or a request it cannot answer."""
-
-
 class Stop(NamedTuple):
     """Why a command stopped (``step``, ``break``, ``watch``, ``done``, ``limit``, ``jam``,
     ``back``, ``start``), the cycle and pc there of the CPU it reports on, and the detail;
-    ``unit`` that CPU's drive (None for the C64's), its cycle the drive's own clock."""
+    ``unit`` that CPU's drive (None for the C64's), its cycle the drive's own clock; ``bank``
+    the cartridge bank a watched access reached or the C64's pc lies in, else None."""
 
     reason: str
     cycle: int
     pc: int
     detail: str = ""
     unit: Optional[int] = None
+    bank: Optional[int] = None
 
 
 class Who(NamedTuple):
@@ -143,7 +139,7 @@ def condition(text, access=False):
     return Expr(text, NAMES + (ACCESS_NAMES if access else ()), FUNCTIONS)
 
 
-class Session:
+class Session(Expansion):
     """A machine under debug, its C64 and the drives on its serial bus (``drives``).
 
     Checkpoints are kept every ``interval`` cycles where no CPU owes a stop; ``cpu`` is the
@@ -162,6 +158,7 @@ class Session:
         self.breaks, self.watches = {}, []
         self.units = {unit: model for unit, model, _ in drives}
         self.cpu = None
+        self.cart, self.tape = machine.cart_state() is not None, None
         self._live, self.cps, self.refused = machine, None, None
         try:
             peripherals.attach(machine, drives)
@@ -173,12 +170,16 @@ class Session:
             except ValueError as e:
                 raise SessionError("inputs: %s" % e) from e
         try:
-            self.cps = Checkpoints(
-                machine, self.interval, keep, progress or None, run=_boundary, pin_first=True
-            )
+            self.cps = self._checkpoints(machine)
         except RuntimeError as e:
             self.refused = str(e)
         self._armed, self._wids, self._bids = None, None, {}
+
+    def _checkpoints(self, machine):
+        """Checkpoints of ``machine`` from where it stands, the first kept."""
+        return Checkpoints(
+            machine, self.interval, self.keep, self.progress or None, run=_boundary, pin_first=True
+        )
 
     @property
     def m(self):
@@ -191,8 +192,11 @@ class Session:
     def from_image(cls, img, stub=False, song=None, **kw):
         """A session on a dejennings ``Image``, booted with the real ROMs or ``stub``'s.
 
-        Entered as ``--run`` enters it; a VICE snapshot with chip state resumes with it.
+        Entered as ``--run`` enters it; a VICE snapshot with chip state resumes with it; a
+        cartridge or a tape as :meth:`from_media` starts it.
         """
+        if img.kind in (media.CRT, media.TAP):
+            return cls.from_media(img, stub, **kw)
         ntsc = img.header.get("clock") == "NTSC"
         try:
             roms = vroms.rom_less() if stub else freerun.real_roms()
@@ -297,6 +301,8 @@ class Session:
         kind = int(mm.region(addr, self.m.bits | 0x30))
         if addr < 2:
             return self.m.port_dir if addr == 0 else self.m.port_data
+        if self._cart_page(addr):
+            return self.m[addr]
         if kind == mm.RAM:
             return self.m.ram[addr]
         if kind == mm.IO:
@@ -330,6 +336,9 @@ class Session:
         for lo, hi in mm.rom_ranges(self.m.bits | 0x30):
             if lo in self.roms:
                 img[lo:hi] = np.frombuffer(bytes(self.roms[lo]), np.uint8)[: hi - lo]
+        for lo in range(0, 0x10000, 0x1000):
+            if self._cart_page(lo):
+                img[lo : lo + 0x1000] = [self.m[a] for a in range(lo, lo + 0x1000)]
         return img
 
     def labels(self):
@@ -351,6 +360,7 @@ class Session:
             pc, a, x, y, sp, p, cycle = self.m.drive_cpu(unit)
             v = {"a": a, "x": x, "y": y, "sp": sp, "p": p, "pc": pc, "cycle": cycle}
         v.update({"frame": frame, "line": line, "lc": lc, "port": self.m.port_data})
+        v["bank"] = self.m.cart_state()["bank"] if self.cart else -1
         v.update(extra or {})
         return v
 
@@ -439,10 +449,13 @@ class Session:
         if due and self._quiet():
             self.cps.checkpoint()
 
-    def _stop(self, reason, detail="", unit=...):
+    def _stop(self, reason, detail="", unit=..., bank=...):
         unit = self.cpu if unit is ... else unit
         self._mark()
-        return Stop(reason, self._clock(unit), self._pc(unit), detail, unit)
+        pc = self._pc(unit)
+        if bank is ...:
+            bank = self.bank() if unit is None and self._cart_page(pc) else None
+        return Stop(reason, self._clock(unit), pc, detail, unit, bank)
 
     def _drop(self):
         drop_all(self.m, self.units)
@@ -670,11 +683,11 @@ class Session:
         else:
             was = "$%02X" % hit.old if known else "--"
             what = "$%04X = $%02X (was %s)" % (hit.addr, hit.value, was)
-        if hit.unit is not None:
+        if hit.unit is not None or hit.chip in CART_CHIPS:
             what += " " + hit.chip
         dummy = " (dummy)" if hit.dummy else ""
         detail = "%s%s by $%04X%s" % (tag(hit.unit), what, hit.pc, dummy)
-        return self._stop("watch", detail, unit=hit.unit)
+        return self._stop("watch", detail, unit=hit.unit, bank=hit.bank)
 
     # Backward
 
