@@ -20,7 +20,7 @@ from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
-from . import run
+from . import run, workers
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -81,6 +81,7 @@ class Front(FrontEnd):
         )
         group.add_argument("--save", metavar="DIR", help="save a run snapshot")
         group.add_argument("--synth", action="store_true", help="include synthetic play facts")
+        workers.options(group)
         inputs.options(group)
         drives.options(group)
 
@@ -94,18 +95,7 @@ class Front(FrontEnd):
 
     def facts(self, args, img):
         if not args.run:
-            needs = (
-                ("save", "--save"),
-                ("synth", "--synth"),
-                ("songlengths", "--songlengths"),
-                ("staged", "--stages"),
-                ("inputs", "--keys, --joy or --restore"),
-                ("drives", "--drive"),
-                ("no_drive", "--no-drive"),
-            )
-            for dest, flag in needs:
-                if getattr(args, dest):
-                    raise run.RunError("%s needs --run" % flag)
+            _needs_run(args)
             return None, []
         if args.frames < 1:
             raise run.RunError("--frames must be at least 1")
@@ -150,7 +140,7 @@ class Front(FrontEnd):
         run.name_entries(img, facts)
         if args.synth or args.save:
             return _analysis(args, img, facts, observed, calls)
-        return observed, run.extents(img, args.song, calls)
+        return observed, run.extents(img, args.song, calls, args.workers)
 
     def stages(self, args, img):
         return getattr(args, "run_stages", [])
@@ -175,6 +165,24 @@ class Front(FrontEnd):
         return notes
 
 
+def _needs_run(args):
+    """Refuse each option given that only ``--run`` takes."""
+    needs = (
+        ("save", "--save"),
+        ("synth", "--synth"),
+        ("songlengths", "--songlengths"),
+        ("staged", "--stages"),
+        ("inputs", "--keys, --joy or --restore"),
+        ("drives", "--drive"),
+        ("no_drive", "--no-drive"),
+    )
+    for dest, flag in needs:
+        if getattr(args, dest):
+            raise run.RunError("%s needs --run" % flag)
+    if args.workers != workers.DEFAULT:
+        raise run.RunError("--workers needs --run")
+
+
 def _prepare(args, img):
     if args.synth and run.program(img):
         raise run.RunError("--synth needs a .sid")
@@ -190,7 +198,7 @@ def _analysis(args, img, facts, observed, calls):
         args.analysis.observed = facts
         return observed, []
     try:
-        args.analysis = proof.analyze(img, facts, args.song, calls)
+        args.analysis = proof.analyze(img, facts, args.song, calls, args.workers)
     except (RuntimeError, ValueError) as exc:
         raise run.RunError(str(exc)) from exc
     print("extents: play certified " + run.scope(args.analysis.counts), file=sys.stderr)

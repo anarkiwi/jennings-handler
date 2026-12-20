@@ -28,7 +28,7 @@ of its own. Each capability it presents belongs to a library:
 | The run's end state, a jammed CPU | awhbitahl `freerun.stages(..., end=True)`: the stages and the end `RunState` (registers, `$00`/`$01`, RAM, `jammed`, beam, drives) from one replay |
 | The end state's facts, each address by its last generation | dejennings `end_facts` over awhbitahl `freerun.stages` |
 | Stages and their listings (`--stages`) | awhbitahl `freerun.stages` (`Stage`: cut `pc`, `cycle`, `end`, `facts`, `state`) into dejennings `cli.FrontEnd.stages`, read by `sections.Stage.of` and listed by `sections.listings(stages=...)` |
-| Start states, certified facts | awhbitahl `provenance.starts`; `facts.certify(..., values=True, calls=[N or None per state])`, one call over every song (awhbitahl 0.8.0's planned pipeline) |
+| Start states, certified facts | awhbitahl `provenance.starts`; `runfacts.certify(..., calls=[N or None per state], workers=N)` with `facts.ASSUMED`, what `facts.certify(..., values=True)` gives, one call over every song (awhbitahl 0.8.0's planned pipeline) through `jennings_handler.workers.certify`; `--workers` its threads (awhbitahl 0.8.9) |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |

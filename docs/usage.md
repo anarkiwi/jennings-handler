@@ -94,8 +94,8 @@ entry     $08CE  nmi  ; line 1 cycle 43, line 7 cycle 10, ... line 40 cycle 1 an
 ```
  For a `.sid`
 with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`), all songs in one `facts.certify(..., calls=[...])` (awhbitahl 0.8.0's
-planned pipeline): a song certifies every call, or, where its play-call count
+`provenance.starts`), all songs in one `runfacts.certify(..., calls=[...], workers=N)` (awhbitahl
+0.8.0's planned pipeline; *Workers* below): a song certifies every call, or, where its play-call count
 `run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each
 song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
 of the certified facts gives its presentation extents (`Layout.extents`) to dejennings, so the
@@ -154,6 +154,24 @@ rate of its playroutine cadence, rounded up), so observation and certification c
 Unlisted songs use `--frames` for observation and unlimited certification. Every song runs in
 one awhbitahl `freerun.play` given each song's frame count (`frames={song: N}`).
 `run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
+
+### Workers
+
+`--workers N` (default 1) certifies play's distinct song start states in up to N threads at once
+(awhbitahl 0.8.9 `runfacts.certify(..., workers=N)`), each holding its own observation and proof
+state, so N bounds both the threads and the memory they take. `--workers auto` is the number of
+CPUs the process may run on (`os.sched_getaffinity`). The output is the same for every N: the
+states keep their order and songs with the same start state and call count share one task. It
+applies wherever play is certified: `--run` on a `.sid` (with or without `--songlengths`,
+`--synth` and `--save`), `why` on a `.sid` and `ask`. `why` on a saved run, `why ... repeat` and
+`reduce` certify nothing; `reduce` passes `--workers` on through its `--test` command. A value
+that is not a positive integer or `auto` is a usage error (exit status 2), and `--workers`
+other than 1 without `--run` is an error like `--songlengths` without it.
+
+```
+jennings-handler dis tune.sid --run --songlengths Songlengths.md5 --workers 4
+jennings-handler why tune.sid 1023 --workers auto
+```
 
 See [analysis](analysis.md) for `why`, `--synth`, `--save`, `diff` and `sidtrace`, and
 [ask and reduce](ask-reduce.md) for predicates and reduction.

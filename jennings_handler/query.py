@@ -13,6 +13,7 @@ import sys
 import dejennings
 
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links, media
+from . import workers as pool
 from .debug import CommandError, image_options
 from .debug import _addr as addr
 from .load import load_run
@@ -210,6 +211,7 @@ def _why_parser(prog):
     group.add_argument("--songlengths")
     ap.add_argument("--expect", choices=("song", "synthetic", "none"))
     ap.add_argument("--json", action="store_true")
+    pool.options(ap)
     return ap
 
 
@@ -233,6 +235,7 @@ def _why(args):
         args.inputs,
         drive_options.chosen(img, args.drives, args.no_drive),
         analysis,
+        args.workers,
     )
     if args.json:
         print(json.dumps(result))
@@ -241,8 +244,19 @@ def _why(args):
     return int(args.expect is not None and args.expect != result["origin"])
 
 
-def why(img, query, frames=run.FRAMES, want=(), calls=None, inputs=(), drives=(), analysis=None):
-    """Explain a query from a run or restored analysis."""
+def why(
+    img,
+    query,
+    frames=run.FRAMES,
+    want=(),
+    calls=None,
+    inputs=(),
+    drives=(),
+    analysis=None,
+    workers=pool.DEFAULT,
+):
+    """Explain a query from a run or restored analysis, a .sid's play certified in up to
+    ``workers`` threads."""
     if query == "repeat":
         if run.program(img):
             raise run.RunError("repeat needs a .sid")
@@ -273,7 +287,7 @@ def why(img, query, frames=run.FRAMES, want=(), calls=None, inputs=(), drives=()
             calls = dict.fromkeys(run.songs(img, want), calls)
         lengths = {s: (n or frames) for s, n in calls.items()} if calls else frames
         observed = run.observe(img, lengths, want, _tty(), inputs, drives)
-        analysis = proof.analyze(img, observed, want, calls)
+        analysis = proof.analyze(img, observed, want, calls, workers)
     return links.explain(analysis, query)
 
 

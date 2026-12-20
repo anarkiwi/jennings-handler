@@ -10,7 +10,7 @@ import time
 import dejennings
 from awhbitahl import facts
 
-from . import drives, inputs, proof, query, run
+from . import drives, inputs, proof, query, run, workers
 from .load import load_run
 
 
@@ -37,11 +37,11 @@ def _fact(got, q):
     return int(query.addr(rest[0]) in at) if rest else len(at)
 
 
-def _certificate(img, calls, key, value):
+def _certificate(img, calls, key, value, threads=workers.DEFAULT):
     states, play = proof.starts(img, calls)
     try:
-        got = facts.certify(
-            [s.memory for s in states], play, run.VOLATILE, values=True, calls=list(calls.values())
+        got = workers.certify(
+            [s.memory for s in states], play, run.VOLATILE, list(calls.values()), threads
         )
     except facts.Unproven as exc:
         if key != "refused":
@@ -78,7 +78,7 @@ def _answer(img, args):
         raise ValueError("needs a SID with play")
     if key == "fact" and value.endswith("@synthetic"):
         observed = run.observe(img, frames, args.song, **options)
-        analysis = proof.analyze(img, observed, args.song, calls)
+        analysis = proof.analyze(img, observed, args.song, calls, args.workers)
         return (_fact(analysis.synthetic.facts, value.removesuffix("@synthetic")), value), scope
     if key == "open":
         n = int(value) if value else calls
@@ -88,10 +88,16 @@ def _answer(img, args):
         name, expected = value.rsplit("=", 1)
         field = "outcome" if key == "side" else "origin"
         answer = query.why(
-            img, "side:" + name if key == "side" else name, args.frames, args.song, calls, **options
+            img,
+            "side:" + name if key == "side" else name,
+            args.frames,
+            args.song,
+            calls,
+            **options,
+            workers=args.workers,
         )
         return (int(answer[field] == expected), answer[field]), answer["scope"]
-    return _certificate(img, calls, key, value), scope
+    return _certificate(img, calls, key, value, args.workers), scope
 
 
 def _external(cmd, argv):
@@ -169,6 +175,7 @@ def _parser(prog):
     group.add_argument("--calls")
     group.add_argument("--songlengths")
     ap.add_argument("--cost", action="store_true")
+    workers.options(ap)
     drives.options(ap)
     inputs.options(ap)
     return ap

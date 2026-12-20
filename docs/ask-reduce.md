@@ -13,7 +13,7 @@
 | `side:BRANCH-TARGET=OUTCOME` | The side has the given outcome. |
 | `open[:CALLS]` | At least one song has no whole-state repeat within the call limit. |
 
-Fact queries use certified song facts by default. Append `@song`, `@synthetic` or `@observed` to select the source. Use `@observed` with `--frames` and the run's input and drive options for a PRG. Select SID songs with repeated `--song N`. Set the certification horizon with `--songlengths FILE` or `--calls N` (one number or a comma-separated number per selected song in ascending order). `--cost` prints the count for the reducer.
+Fact queries use certified song facts by default. Append `@song`, `@synthetic` or `@observed` to select the source. Use `@observed` with `--frames` and the run's input and drive options for a PRG. Select SID songs with repeated `--song N`. Set the certification horizon with `--songlengths FILE` or `--calls N` (one number or a comma-separated number per selected song in ascending order). `--cost` prints the count for the reducer. `--workers N` certifies the songs in up to N threads ([usage](usage.md#workers)).
 
 `--stack CMD` runs the question with CMD as the Python command prefix. `--unlike CMD` requires a yes on the primary stack and a no on CMD. `ask --set FILE` reads a JSON array of objects containing `name`, `image` (relative to FILE) and `question`. Repeat `--stack LABEL=CMD` for multiple installations. The result lists each entry and stack as present, absent or unasked, with elapsed seconds.
 
