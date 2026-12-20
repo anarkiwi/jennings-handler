@@ -1,4 +1,8 @@
 import json
+import os
+from pathlib import Path
+import pytest
+from pysidtracker.irqhost import InterruptHost
 import c64prot
 import zstandard
 
@@ -109,3 +113,55 @@ def test_cia_slow_timer():
     img = load_bytes(sid(speed=1, image=code, play=0x1009))
     frames = run.sid_writes(img, 8)
     assert [row[0][2] for row in frames] == list(range(1, 9))
+
+
+def interrupt_sid(source):
+    nmi = source == "nmi"
+    vector = 0x318 if nmi else 0x314
+    timer = "a9008d04dd a9208d05dd a9818d0ddd a9118d0edd" if nmi else ""
+    init = bytes.fromhex(f"a9308d{vector&255:02x}03 a9108d{(vector+1)&255:02x}03 {timer} 60")
+    ack = {"nmi": "ad0ddd 40", "video_irq": "0e19d0 4c81ea", "cia_irq": "ad0ddc 4c81ea"}
+    handler = bytes.fromhex("ad1503 ee0011 ad0011 8d00d4 " + ack[source])
+    return sid(
+        image=init.ljust(48, b"\xea") + handler,
+        play=0,
+        kind="RSID" if nmi else "PSID",
+        speed=int(source == "cia_irq"),
+        embed_load=True,
+    )
+
+
+def test_interrupts(write, capsys):
+    for source in ("video_irq", "cia_irq", "nmi"):
+        img = load_bytes(interrupt_sid(source))
+        rows = run.sid_writes(img, 5, detail=True)
+        assert [[r[1:] for r in frame] for frame in rows] == [
+            [(0, i, 0x1039, 0x1100, source, 0x1030)] for i in range(1, 6)
+        ]
+    path = write("irq.sid", interrupt_sid("nmi"))
+    status, out, _ = run_main(
+        capsys, "sidtrace", path, "--frames", "3", "--frame-pc", "1030", "--detail"
+    )
+    assert status == 0 and "nmi handler $1030" in out
+
+
+def test_soundmonitor():
+    """Gravity Inversion #46, using locally supplied HVSC data."""
+
+    if not os.getenv("HVSC_ROOT"):
+        pytest.skip("set HVSC_ROOT to C64Music for the Soundmonitor regression")
+    root = Path(os.environ["HVSC_ROOT"])
+    path = root / "DEMOS/0-9/3_Oversample.sid"
+    img = load_bytes(path.read_bytes())
+    calls = run.documented_calls(img, root / "DOCUMENTS/Songlengths.md5")[1]
+    rows = run.sid_writes(img, calls, detail=True, include_init=True)
+    assert rows[1][0][5:] == ("video_irq", 0x4F35)
+    host = InterruptHost(img.sid)
+    host.run((calls + 2) * host.frame_cycles)
+    writes = host.machine.sids[0xD400].drain_writes()
+    entries = [cycle for cycle, _, _, event in host.raw if event == "video_irq_entry"]
+    expected = [(reg, value) for cycle, reg, value in writes if cycle < entries[calls]]
+    assert [(r[1], r[2]) for frame in rows for r in frame] == expected
+    capture = path.with_suffix(".1.csv.zst")
+    if capture.exists():
+        assert psid.against(capture, img.sid, 1) is None

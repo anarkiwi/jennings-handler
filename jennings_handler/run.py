@@ -697,6 +697,21 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     return [dejennings.Extent(**e) for e in lay.extents()]
 
 
+def _record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_):
+    if not program(img) and play is None:
+        try:
+            from . import interrupt  # pylint: disable=import-outside-toplevel
+        except ImportError as exc:
+            raise ValueError("interrupt playback needs jennings-handler[sid]") from exc
+        try:
+            return interrupt.record(img, frames, song, frame_pc, inputs, drives, progress, detail)
+        except interrupt.SidError as exc:
+            raise ValueError(str(exc)) from exc
+    return sidlog.record(
+        img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_
+    )
+
+
 def sid_writes(
     img,
     frames,
@@ -717,10 +732,8 @@ def sid_writes(
     else:
         songs(img, [song])
         start, play = _at(img, "init"), _at(img, "play")
-        if play is None:
-            raise RunError("sidtrace needs a play entry")
     try:
-        rows = sidlog.record(
+        rows = _record(
             img,
             start,
             frames,

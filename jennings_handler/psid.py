@@ -8,11 +8,12 @@ from pysidtracker.emu import SidWriteLog, wire_mpu
 from pysidtracker.errors import SidError
 from pysidtracker.gridcmp import verdict_lead
 from pysidtracker.image import SidImage
+from pysidtracker.irqhost import InterruptHost
+from pysidtracker.oracle import sidtrace_cadence
 from pysidtracker.oracle import aligned_match, boot_flat
 from pysidtracker.poweron import place_tune, power_on_ram
 from pysidtracker.registers import sid_model_for_flags
 from pysidtracker.survey import (
-    file_oracle,
     oracle_frames,
     read_sidtrace,
     sidtrace_calls,
@@ -152,18 +153,18 @@ def song_calls(data, song, hvsc):
 
 
 def against(path, data, song, max_lead=4):
-    """None if the render of 1-based `song` of PSID `data` (pysidtracker's `file_oracle`)
+    """None if the render of 1-based `song` of SID `data`
     matches the sidtrace capture at `path` over its play calls within a silent lead-in, else
     (frame, register, capture, render) at their first difference."""
     try:
         rows = read_sidtrace(path)
     except zstandard.ZstdError as exc:
         raise ValueError(f"invalid compressed capture: {exc}") from exc
-    calls = sidtrace_calls(rows)
+    calls = sidtrace_calls(rows, cycles_per_frame=sidtrace_cadence(rows))
     if not calls:
         raise ValueError("capture contains no complete play calls")
     n, ref = oracle_frames(rows, nframes=calls)
-    got = np.asarray(file_oracle(data, song, n + max_lead)[1])
+    got = np.asarray(InterruptHost(data, song - 1).grid(n + max_lead))
     if np.array_equal(ref, got[:n]) or aligned_match(ref.tolist(), got.tolist(), max_lead=max_lead):
         return None
     v = verdict_lead(ref, got[:n], max_lead=0)
