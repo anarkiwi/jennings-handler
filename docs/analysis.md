@@ -91,6 +91,13 @@ jennings-handler sidtrace tune.sid edit.sid --songlengths Songlengths.md5 --time
 jennings-handler sidtrace tune.sid player.prg --frame-pc 0815 --frames 100
 ```
 
+With the `sid` extra, RSIDs and zero-play PSIDs run under the sidplayfp driver.
+The interrupt source responsible for the most distinct registers sets the frame
+boundary at handler entry. Use `--frame-pc` to select an explicit boundary.
+The initial group includes driver setup. For these tunes `--detail` also appends
+the active source and vector destination (null and -1 outside a handler).
+BASIC RSIDs use the program path and cannot be checked against a capture.
+
 Each play call or PRG frame starts a new group. PRGs use VIC interrupt entries by
 default. A cartridge runs from its reset and a tape from `READY` (as `--run` runs them), the
 first group from there. Supply a PC reached once a frame to select a different boundary. The input
@@ -110,7 +117,7 @@ frames by default. Use `include_init=True` to always include the initialization 
 
 ### Checking a player
 
-With the `sid` extra, `--capture` compares one PSID song (defaulting to the start
+With the `sid` extra, `--capture` compares one PSID or RSID song (defaulting to the start
 song) against a plain or zstd-compressed sidtrace CSV. It checks the first SID's
 register state for every complete call in the capture, allowing the renderer's
 silent lead-in. The first difference reports the zero-based capture frame,

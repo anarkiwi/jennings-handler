@@ -29,12 +29,16 @@ def devices(img):
     return tuple(zip(img.header.get("sids", ["$D400"]), img.header.get("models", [0])))
 
 
-def boot(ntsc, configuration, log_pc=False, media=None):
-    roms = freerun.real_roms()
-    chips = {
+def make_chips(configuration, log_pc):
+    return {
         int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, source=log_pc)
         for base, model in configuration
     }
+
+
+def boot(ntsc, configuration, log_pc=False, media=None):
+    roms = freerun.real_roms()
+    chips = make_chips(configuration, log_pc)
     media = media or {}
     machine = freerun.start(
         Machine(ntsc=ntsc, roms=roms, sids=chips),
@@ -75,11 +79,11 @@ def _framed(machine, chips, host, begin, frames, by_irq):
         marks = [c for c, event in machine.events if c >= begin and event == "video_irq_entry"]
     if len(marks) < frames:
         raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
-    writes = merge(*(_writes(base, chip) for base, chip in chips.items()))
-    return _group(writes, [host.init, *marks], frames)
+    writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
+    return group(writes, [host.init, *marks], frames)
 
 
-def _writes(base, chip):
+def writes_for_chip(base, chip):
     for cycle, reg, value, *pc in chip.drain_writes():
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
 
@@ -122,7 +126,7 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
     return _framed(machine, chips, host, begin, frames, play is None and frame_pc is None)
 
 
-def _group(writes, boundaries, frames):
+def group(writes, boundaries, frames):
     groups = [[] for _ in range(frames + 1)]
     index = 0
     for cycle, *fields in writes:

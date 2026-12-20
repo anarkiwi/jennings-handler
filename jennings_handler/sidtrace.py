@@ -34,6 +34,8 @@ def show(song, rows):
             pc = "" if len(row) < 4 else f" pc ${row[3]:04X}" if row[3] >= 0 else " pc host"
             if len(row) > 4:
                 pc += f" read ${row[4]:04X}" if row[4] >= 0 else " read none"
+            if len(row) > 5 and row[5]:
+                pc += f" {row[5]} handler ${row[6]:04X}"
             print(f"song {song} {label} cycle {row[0]} {_write(row)}{pc}")
 
 
@@ -45,8 +47,8 @@ def _capture(args):
     if len(args.images) != 1 or len(args.song) > 1 or args.times != 1:
         raise ValueError("--capture needs one .sid and one song")
     img = load_run(args.images[0])
-    if img.kind != "psid":
-        raise ValueError("--capture needs a PSID")
+    if img.kind not in ("psid", "rsid"):
+        raise ValueError("--capture needs a PSID or RSID")
     (song,) = run.songs(img, args.song or [img.header["start"]])
     try:
         diff = psid.against(args.capture, img.sid, song)
