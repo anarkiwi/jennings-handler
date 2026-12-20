@@ -721,3 +721,44 @@ $ python
 `serve [PORT]` in `debug` serves the session's machine the same way on 127.0.0.1 and returns to
 the prompt at QUIT. A client can change anything, so the session's reverse history, `who` and
 the drives' histories start anew where the client leaves the machine.
+
+## Disk directories and new images
+
+```sh
+jennings-handler disk list collection.d64 --json
+jennings-handler disk create demo.d71 intro.prg main.prg --label DEMO --disk-id A1
+jennings-handler disk create intro.p00 intro.prg
+```
+
+`disk list` reads directory slots and free blocks on D64, D71 and D81 images without
+following the file chains. The text listing marks unclosed files with a leading
+asterisk and locked files with a trailing angle bracket. JSON includes the first
+track and sector of each entry.
+
+`disk create` formats a new disk and writes PRGs in argument order. The file
+name on disk is the uppercase input stem, up to 16 PETSCII bytes. P00 takes
+one PRG. An existing destination is never overwritten.
+
+## Reading observed data types
+
+`dis --run` and `why` label indexed pointer pairs by the instruction that uses
+them. Two indexed loads through the same index must supply adjacent zero-page
+stores followed by an indirect access or jump, or two pushes followed by RTS.
+The observed control targets must match the table. Adjacent low and high bytes
+form words. Split pointers keep both addresses in their annotations.
+
+The VIC-II and CIA2 registers at the end of the run select the screen matrix,
+sprite pointers and enabled sprite data. Stage listings use the registers at
+each stage's cut. These labels describe the selected memory at that snapshot.
+They cannot establish which video configuration was active at each CPU access.
+Colour RAM annotations require an observed I/O access, so a write to underlying
+RAM alone does not qualify.
+
+## Cartridge aliases
+
+A run that fetches a chip in another window gets a separate listing keyed by
+chip, bank and window base. For example, `romh0_e000` holds an Action Replay
+freeze handler reached through Ultimax. Its NMI entry, instruction bytes,
+transfers, accesses and raster notes follow the observed mapping. The normal
+ROML view remains at `$8000`. Both `--run` and `--run --stages` list these
+additional windows once per run.
