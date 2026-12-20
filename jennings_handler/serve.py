@@ -7,6 +7,7 @@ import argparse
 import ipaddress
 import socket
 import sys
+from pathlib import Path
 
 import dejennings
 
@@ -63,6 +64,7 @@ def parser(prog):
         "authentication: bind only to trusted interfaces.",
     )
     debug.image_options(ap)
+    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
     ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
     ap.add_argument(
         "--stub", action="store_true", help="vagrant-moses' ROM-less KERNAL stub: no boot"

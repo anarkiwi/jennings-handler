@@ -89,7 +89,7 @@ def test_top_level_help_lists_debug_and_the_queries(capsys):
     commands = out.partition("{")[2].partition("}")[0].split(",")
     assert set(commands) == set(
         "dis xref find info hex trace debug where who-writes "
-        "tracks survey why ask reduce diff sidtrace serve disk".split()
+        "tracks survey why ask reduce diff sidtrace serve disk tape history-diff".split()
     )
     assert "\n    where  " in out and "\n    who-writes  " in out and "\n    tracks  " in out
 

@@ -890,3 +890,39 @@ freeze handler reached through Ultimax. Its NMI entry, instruction bytes,
 transfers, accesses and raster notes follow the observed mapping. The normal
 ROML view remains at `$8000`. Both `--run` and `--run --stages` list these
 additional windows once per run.
+
+## VICE and native monitor sessions
+
+Start with `debug --connect HOST:PORT` to attach to a trusted binary monitor.
+Use `debug --vice IMAGE` to autostart a read-only local image in vice-driver's
+Docker container. The container stops when the session ends. An attached server
+stays available. The monitor protocol has no authentication.
+
+Use `--do`, `--script` or interactive commands. Addresses are hexadecimal and
+counts decimal. `cpu main` and `cpu 8` through `cpu 11` select the space for
+`regs`, `mem START END [BANK]`, `until ADDR` and `history N [FILE.npy]`.
+`until` installs a temporary checkpoint and fails on another stop or timeout
+(default five seconds, set with `--timeout`). `step [N]` and `next [N]` are
+main-CPU commands. Use `keys 'RUN\r'` to feed text. `tap SHIFT A` and
+`screen [hex]` need asid-vice extensions. `display FILE.png` needs framebuffer
+and palette support. Snapshot paths in `save FILE.vsf` and `load FILE.vsf` are
+on the server. History and PNG paths are local.
+
+`history-diff A.npy B.npy` compares vice-driver instruction histories from
+the first row, including registers and opcode bytes. Align both runs at the
+same checkpoint and use the same history depth. Add `--clock` for absolute
+cycles. Exit codes are 0 for equal, 1 for different and 2 for invalid input.
+
+## Expansion memory and tape files
+
+Use `debug IMAGE --reu FILE` or `serve IMAGE --reu FILE` to attach a raw
+17xx image to a program. In the local debugger, `reu` reports capacity,
+`reu save PATH` creates a raw image, and `reu mem BANK LO HI` and
+`reu dis BANK LO HI` inspect an inclusive hexadecimal range within one
+64 KiB bank. Disassembly uses the offsets within that bank as CPU addresses.
+
+`tape list IMAGE` shows KERNAL files and unreadable sections in tape order.
+`tape analyse IMAGE` includes the ten most common full-wave lengths in cycles.
+`tape extract IMAGE --out NEWDIR` writes complete programs with load addresses
+using numeric filenames corresponding to the listing. Unknown pulses remain
+unclassified.
