@@ -1,15 +1,23 @@
-"""Synthetic C64 files for the tests: programs assembled by hand, and the containers vagrant-moses
-``media`` and dejennings read, built from their format descriptions."""
+"""Synthetic C64 files for the tests: programs assembled by hand, the containers vagrant-moses
+``media`` and dejennings read, built from their format descriptions, and flux and capture dumps
+of those disks, written by vagrant-moses ``images``."""
 
+import contextlib
 import gzip
 import hashlib
 import io
 import struct
 import zipfile
 
+import numpy as np
 import pytest
 from pypsid import write_psid
 from vagrant_moses import vsf as vice
+from vagrant_moses.images import d81 as d81_format
+from vagrant_moses.images import disks, gcr, imd, kryoflux, mfmcap, p64, scp
+from vagrant_moses.images import image as captures
+
+from jennings_handler.cli import main
 
 #: A player at $1000: JMP slots to init and play; init clears the index at $FB; play writes
 #: the table at $1020 indexed by it to $D400 and steps it through eight entries.
@@ -57,27 +65,81 @@ def songlengths(*entries):
     return ("\n".join(lines) + "\n").encode("latin-1")
 
 
-def d64(files):
-    """A 35-track disk image holding ``files`` ``[(name, bytes)]`` as closed PRGs, each in one
-    sector of track 17 from sector 0."""
-    sectors = [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
-    disk = bytearray(sum(sectors) * 256)
+#: Sectors per track of a 35-track 1541 disk, and of a 1581 disk.
+D64_SECTORS = (21,) * 17 + (19,) * 7 + (18,) * 6 + (17,) * 5
+D81_SECTORS = (40,) * 80
+
+
+def _disk(files, sectors, directory, fill):
+    """A disk image of ``sectors`` per track holding ``files`` ``[(name, bytes)]`` as closed
+    PRGs, each in one sector of the track before the directory track from sector 0, the
+    directory at ``directory`` (track, sector); every other sector holds random bytes of the
+    seed ``fill``, or zeros when it is None."""
+    size = sum(sectors) * 256
+    rng = np.random.default_rng(fill)
+    disk = bytearray(size if fill is None else rng.integers(0, 256, size, np.uint8).tobytes())
 
     def at(track, sector):
         return (sum(sectors[: track - 1]) + sector) * 256
 
-    disk[at(18, 0) : at(18, 0) + 2] = bytes([18, 1])
-    directory = at(18, 1)
-    disk[directory : directory + 2] = bytes([0, 0xFF])
+    track = directory[0]
+    disk[at(track, 0) : at(track + 1, 0)] = bytes(at(track + 1, 0) - at(track, 0))
+    disk[at(track, 0) : at(track, 0) + 2] = bytes(directory)
+    slots = at(*directory)
+    disk[slots : slots + 2] = bytes([0, 0xFF])
     for k, (name, data) in enumerate(files):
-        assert len(data) <= 254
-        slot = directory + 2 + 32 * k
-        disk[slot : slot + 3] = bytes([0x82, 17, k])
+        assert len(data) <= 254 and k < 8
+        slot = slots + 2 + 32 * k
+        disk[slot : slot + 3] = bytes([0x82, track - 1, k])
         disk[slot + 3 : slot + 19] = name.encode("latin-1").ljust(16, b"\xa0")
-        block = at(17, k)
+        block = at(track - 1, k)
         disk[block : block + 2] = bytes([0, len(data) + 1])
         disk[block + 2 : block + 2 + len(data)] = data
     return bytes(disk)
+
+
+def d64(files, fill=None):
+    """A 35-track disk image holding ``files`` ``[(name, bytes)]`` as closed PRGs, each in one
+    sector of track 17 from sector 0; the other sectors random of the seed ``fill`` (track 18
+    and None zeros)."""
+    return _disk(files, D64_SECTORS, (18, 1), fill)
+
+
+def d81(files):
+    """A D81 holding ``files`` as closed PRGs, each in one sector of track 39 from sector 0,
+    the directory at track 40 sector 3."""
+    return _disk(files, D81_SECTORS, (40, 3), None)
+
+
+def flux_tracks(disk):
+    """``{halftrack: scp.FluxTrack}`` of one revolution of each track of the GCR disk image
+    ``disk``, its cells as pulses at 16 MHz (vagrant-moses ``images.image.to_p64``)."""
+    pulses = captures.to_p64(captures.loads(disk))
+    out = {}
+    for key, track in pulses.tracks.items():
+        times, index = p64.track_times(track)
+        out[key] = scp.FluxTrack(np.diff(times, prepend=0), index.astype(float), gcr.CLOCK_HZ)
+    return out
+
+
+def scp_image(disk):
+    """An SCP flux image of the one-sided GCR disk image ``disk``, a revolution per track."""
+    tracks = {key - 2: t for key, t in flux_tracks(disk).items()}
+    return scp.write_scp(scp.SCP(tracks, heads=1))
+
+
+def kryoflux_streams(disk, prefix="track"):
+    """``{name: bytes}`` of a KryoFlux stream file per track of the one-sided disk ``disk``."""
+    return {
+        "%s%02d.0.raw" % (prefix, key // 2 - 1): kryoflux.write_stream(t)
+        for key, t in flux_tracks(disk).items()
+    }
+
+
+def imd_image(disk):
+    """An IMD of the D81 ``disk``: its MFM tracks decoded (vagrant-moses ``images.mfmcap``)."""
+    tracks = d81_format.to_tracks(disks.parse(disk, "d81")[1])
+    return imd.write_imd(imd.from_decodes(mfmcap.MfmDisk.from_media("d81", tracks).decodes()))
 
 
 def t64(name, data):
@@ -176,5 +238,28 @@ def write(tmp_path):
         path = tmp_path / name
         path.write_bytes(data)
         return str(path)
+
+    return make
+
+
+def run_cli(*argv):
+    """``(exit code, stdout, stderr)`` of the app's command line."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def streams(tmp_path):
+    """Write a disk's KryoFlux stream set (:func:`kryoflux_streams`) into the directory
+    ``dump``, returning its path."""
+
+    def make(disk, prefix="track"):
+        folder = tmp_path / "dump"
+        folder.mkdir(exist_ok=True)
+        for name, data in kryoflux_streams(disk, prefix).items():
+            (folder / name).write_bytes(data)
+        return folder
 
     return make

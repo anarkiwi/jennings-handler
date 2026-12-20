@@ -1,0 +1,218 @@
+"""``jennings-handler tracks``: the track map of a GCR disk image (D64, D71, G64, NIB, P64, or
+a flux dump: SCP, KryoFlux), one row per track from vagrant-moses ``images.diskmap.disk_map``:
+its kind against clean DOS, sectors and errors, density, syncs, and the regions that differ
+from a DOS-formatted track."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import numpy as np
+from vagrant_moses.images import disks, gcr
+from vagrant_moses.images import image as captures
+from vagrant_moses.images.diskmap import KIND_CLASS, Cls, Kind, Stability, disk_map
+from vagrant_moses.images.g64 import SIDE1
+from vagrant_moses.images.sector import SectorError
+
+from .debug import CommandError
+from .load import KRYOFLUX, disk_images
+
+__all__ = ["COMMAND", "STANDARD", "disk_image", "map_lines", "parser", "rows", "tracks"]
+
+#: The kind of a track that does not differ from clean DOS.
+STANDARD = "standard"
+#: The kind of a halftrack or track past DOS's that holds nothing.
+EMPTY = "empty"
+#: Whole tracks DOS formats on one side.
+DOS_TRACKS = 42
+#: The ``SectorError`` codes, OK left out.
+ERRORS = {e.value: e for e in SectorError if e != SectorError.OK}
+
+
+def disk_image(kind, source, name, progress=False):
+    """The vagrant-moses ``images.image.DiskImage`` (captures by track key) of a disk image of
+    ``kind`` (:func:`jennings_handler.load.disk_images`).
+
+    Raises:
+      CommandError: an MFM (1581) disk, or one the library cannot read.
+    """
+    if kind in disks.MFM_KINDS:
+        raise CommandError("%s is a 1581 (MFM) disk: the track map reads GCR disks" % name)
+    try:
+        if kind == KRYOFLUX:
+            return captures.from_kryoflux(disks.parse(source, kind)[1], progress=progress)
+        return captures.loads(source, name, progress=progress)
+    except ValueError as e:
+        raise CommandError("%s: %s" % (name, e)) from e
+
+
+def _expected(key):
+    """DOS's sector count of the whole track ``key`` on side 0 or 1, else None."""
+    half = key & ~SIDE1
+    track = half // 2
+    if half % 2 or not 1 <= track <= DOS_TRACKS:
+        return None
+    return gcr.sectors_per_track(track)
+
+
+def _errors(counts):
+    """``{DOS error: count}`` of a survey row's per-``SectorError`` counts, OK left out."""
+    return {ERRORS[c].dos_code: int(n) for c, n in enumerate(counts) if n and c in ERRORS}
+
+
+def _kind(regs, errors):
+    """The kind of a track from its regions and sector errors."""
+    kinds = set(regs["kind"].tolist())
+    cls = KIND_CLASS[regs["kind"]]
+    if Kind.EMPTY in kinds:
+        return EMPTY
+    if Kind.KILLER in kinds:
+        return "killer"
+    if kinds & {Kind.UNFORMATTED, Kind.NO_SYNC}:
+        return "unformatted"
+    if (cls >= Cls.WEAK).any() or (regs["stability"] == Stability.UNSTABLE).any():
+        return "weak"
+    if (cls > Cls.STANDARD).any() or errors:
+        return "non-standard"
+    return STANDARD
+
+
+def _region(r):
+    return {
+        "kind": Kind(r["kind"]).name,
+        "class": Cls(r["cls"]).name.lower(),
+        "rev": int(r["rev"]),
+        "start": int(r["start_bit"]),
+        "end": int(r["end_bit"]),
+        "detail": int(r["detail"]),
+        "stability": Stability(r["stability"]).name.lower(),
+    }
+
+
+def rows(dmap):
+    """One dict per track of the ``DiskMap`` ``dmap``: its name (``.5`` a halftrack), side,
+    kind (:data:`STANDARD`, killer, unformatted, weak, non-standard or :data:`EMPTY`), bits,
+    zones, sectors, ``{DOS error: count}``, syncs, ``{class: count}`` of its anomalies and
+    the regions that differ from clean DOS."""
+    out = []
+    for key, t in zip(dmap.keys.tolist(), dmap.tracks):
+        regs = dmap.regions[dmap.regions["track"] == key]
+        odd = regs[KIND_CLASS[regs["kind"]] > Cls.STANDARD]
+        errors = _errors(t["errors"])
+        counts = np.bincount(odd["cls"], minlength=len(Cls))
+        out.append(
+            {
+                "track": captures.track_name(key),
+                "side": int(bool(key & SIDE1)),
+                "kind": _kind(regs, errors),
+                "bits": int(t["rev_len"]),
+                "zone": int(t["zone"]),
+                "std_zone": int(t["std_zone"]),
+                "sectors": int(t["n_sect"]),
+                "expected": _expected(key),
+                "errors": errors,
+                "syncs": int(t["n_sync"]),
+                "sync_max": int(t["sync_max"]),
+                "anomalies": {Cls(c).name.lower(): int(n) for c, n in enumerate(counts) if n},
+                "regions": [_region(r) for r in odd],
+            }
+        )
+    return out
+
+
+def _name(row):
+    return ("%s/%d" % (row["track"], row["side"])) if row["side"] else row["track"]
+
+
+def _spans(got, kind):
+    """``FIRST-LAST`` names of each run of consecutive rows of ``kind``, comma-separated; empty
+    rows do not break a run of another kind."""
+    got = [r for r in got if kind == EMPTY or r["kind"] != EMPTY]
+    out = []
+    for k, row in enumerate(got):
+        if row["kind"] != kind:
+            continue
+        if out and got[k - 1]["kind"] == kind:
+            out[-1] = (out[-1][0], _name(row))
+        else:
+            out.append((_name(row), _name(row)))
+    return ", ".join(a if a == b else "%s-%s" % (a, b) for a, b in out)
+
+
+def _regions(row):
+    """One line per region kind of a track: its first span, count and stabilities."""
+    seen = {}
+    for r in row["regions"]:
+        seen.setdefault(r["kind"], []).append(r)
+    out = []
+    for kind, regs in seen.items():
+        first = regs[0]
+        whole = first["start"] == 0 and first["end"] >= row["bits"]
+        where = "whole track" if whole else "bits %d-%d" % (first["start"], first["end"])
+        more = " (%d regions)" % len(regs) if len(regs) > 1 else ""
+        how = "/".join(sorted({r["stability"] for r in regs}))
+        out.append("       %-14s %s%s, %s" % (kind, where, more, how))
+    return out
+
+
+ROW = "%-6s %-12s %-5s %-8s %-5s %-14s %s"
+
+
+def map_lines(name, got, every=False):
+    """Text lines of the track map ``got`` (:func:`rows`) of the disk image ``name``: the
+    standard and empty tracks summarised, then a row and its regions per other track (per
+    track with ``every``)."""
+    head = "%s: %d tracks" % (name, len(got))
+    for kind in (STANDARD, EMPTY):
+        count = sum(r["kind"] == kind for r in got)
+        if count or kind == STANDARD:
+            head += ", %d %s" % (count, kind) + (" (%s)" % _spans(got, kind) if count else "")
+    shown = [r for r in got if every or r["kind"] not in (STANDARD, EMPTY)]
+    if not shown:
+        return [head]
+    out = [head, ROW % ("TRACK", "KIND", "ZONE", "SECTORS", "SYNCS", "ERRORS", "ANOMALIES")]
+    for r in shown:
+        zone = str(r["zone"]) + ("" if r["zone"] == r["std_zone"] else "!")
+        sectors = "%d/%s" % (r["sectors"], "-" if r["expected"] is None else r["expected"])
+        errors = " ".join("%d:%d" % e for e in sorted(r["errors"].items())) or "-"
+        odd = ", ".join("%s %d" % a for a in r["anomalies"].items()) or "-"
+        out.append(ROW % (_name(r), r["kind"], zone, sectors, r["syncs"], errors, odd))
+        out += _regions(r)
+    return out
+
+
+def parser(prog):
+    ap = argparse.ArgumentParser(
+        prog=prog,
+        description="The track map of a GCR disk image (D64, D71, G64, NIB, NBZ, P64, SCP, a "
+        "KryoFlux stream set): each track's kind against clean DOS, sectors, errors, density, "
+        "syncs and the regions that differ; standard tracks summarised.",
+    )
+    ap.add_argument(
+        "image",
+        metavar="IMAGE",
+        help="a disk image, a KryoFlux stream directory or stream file, or a container "
+        "holding one",
+    )
+    ap.add_argument(
+        "--file", metavar="NAME", help="the disk image in a container (name or pattern)"
+    )
+    ap.add_argument("--all", action="store_true", help="a row for every track")
+    ap.add_argument("--json", action="store_true", help="every track as JSON")
+    return ap
+
+
+def tracks(args):
+    """The lines ``tracks`` prints for ``args``."""
+    name, kind, source = disk_images(args.image, args.file)
+    progress = sys.stderr.isatty()
+    got = rows(disk_map(disk_image(kind, source, name, progress), progress=progress))
+    if args.json:
+        return [json.dumps({"image": name, "format": kind, "tracks": got}, indent=1)]
+    return map_lines(name, got, args.all)
+
+
+#: ``tracks`` as a query command (:data:`jennings_handler.query.COMMANDS`).
+COMMAND = ("the track map of a GCR disk image: tracks that differ from clean DOS", parser, tracks)

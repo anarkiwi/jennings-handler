@@ -17,13 +17,6 @@ marked expected to fail, naming the gap.
 - **Identification (P15, D10):** packer and cruncher signatures, and exomizer streams
   unpacked statically by pydexomizer.
 
-## With vagrant-moses track media
-
-- **Track map (P8):** a track map in `info` from vagrant-moses track statistics. Disks are
-  done: a disk image's own drive 8, `--drive` for 1541, 1571 and 1581 units (P6a, P7), what
-  each drive ran (P6b), uploaded drive code listed in the drive's space (P6, P9), and each
-  drive's CPU debugged in `debug` (G11).
-
 ## Later
 
 - **Output (D5, D6, D9, G8):** a project file with comments and labels, label export, KickAss,

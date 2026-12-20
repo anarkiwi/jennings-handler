@@ -9,7 +9,7 @@ import json
 import c64prot
 import dejennings
 import pytest
-from conftest import d64
+from conftest import d64, d81, imd_image, kryoflux_streams, run_cli, scp_image
 from vagrant_moses import roms
 
 import jennings_handler as jh
@@ -26,6 +26,8 @@ needs_exomizer = pytest.mark.skipif(
 #: Frames the exomizer SFX needs to decrunch, RUN its BASIC line and reach the payload's IRQ.
 EXO_FRAMES = 100
 FRAMES = 20
+#: Frames the t2 program needs to reach its status store with a 1581 in drive 8.
+FRAMES_1581 = 40
 #: Frames the inputs program runs, and the frame its inputs arrive at.
 INPUT_FRAMES, AT = 30, 5
 ROM_RANGES = ((0xA000, 0xBFFF), (0xE000, 0xFFFF))
@@ -56,16 +58,19 @@ def fixture_progs(tmp_path_factory):
     for name, data in built.items():
         paths[name] = tmp / (name + (".d64" if name.endswith("disk") else ".prg"))
         paths[name].write_bytes(data)
+    paths["t2_scp"] = tmp / "t2.scp"
+    paths["t2_scp"].write_bytes(scp_image(built["t2_disk"]))
+    paths["t2_imd"] = tmp / "t2.imd"
+    paths["t2_imd"].write_bytes(imd_image(d81([("T2", built["t2_iec"])])))
+    paths["t2_kryoflux"] = tmp / "t2_kryoflux"
+    paths["t2_kryoflux"].mkdir()
+    for name, data in kryoflux_streams(built["t2_disk"]).items():
+        (paths["t2_kryoflux"] / name).write_bytes(data)
     return {k: str(v) for k, v in paths.items()}
 
 
-@functools.cache
-def cli(*argv):
-    """``(exit code, stdout, stderr)`` of the app's command line."""
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = main(list(argv))
-    return code, out.getvalue(), err.getvalue()
+#: :func:`conftest.run_cli`, each command line run once.
+cli = functools.cache(run_cli)
 
 
 @functools.cache
@@ -172,9 +177,9 @@ def test_t2_open_from_a_disk_image_finds_its_drive(progs):
     assert facts.writes[0xC100] == [0x00]
 
 
-def st_writes(path, *opts):
+def st_writes(path, *opts, frames=FRAMES):
     """The ``who-writes`` log lines of the ``ST`` the t2 program stores at ``$C100``."""
-    code, out, err = cli("who-writes", path, "C100", "--log", "--frames", str(FRAMES), *opts)
+    code, out, err = cli("who-writes", path, "C100", "--log", "--frames", str(frames), *opts)
     assert code == 0, err
     return [line.split("  ")[2] for line in out.splitlines() if line.startswith("cycle")]
 
@@ -188,10 +193,24 @@ def st_writes(path, *opts):
         pytest.param("t2_iec", ("--drive", "8:1541"), "$FF -> $00", id="prg-empty-drive"),
         pytest.param("t2_disk", ("--drive", "9:1571"), "$FF -> $00", id="disk-and-unit-9"),
         pytest.param("t2_disk", ("--drive", "8:1571"), "$FF -> $00", id="disk-overridden"),
+        pytest.param("t2_scp", (), "$FF -> $00", id="scp"),
+        pytest.param("t2_kryoflux", (), "$FF -> $00", id="kryoflux"),
+        pytest.param("t2_scp", ("--no-drive",), "$FF -> $80", id="scp-no-drive"),
     ],
 )
 def test_t2_status_follows_the_drives_on_the_bus(progs, name, opts, st):
     assert st_writes(progs[name], *opts) == [st]
+
+
+@needs_drive_roms
+def test_t2_status_from_an_imd_in_its_1581(progs):
+    assert st_writes(progs["t2_imd"], frames=FRAMES_1581) == ["$FF -> $00"]
+
+
+@needs_drive_roms
+def test_t2_a_dump_in_a_drive_spec_answers(progs):
+    spec = "8:1541:" + progs["t2_scp"]
+    assert st_writes(progs["t2_iec"], "--drive", spec) == ["$FF -> $00"]
 
 
 @needs_drive_roms
@@ -211,9 +230,10 @@ def test_t2_where_finds_the_status_a_disk_image_drive_gives(progs):
     ],
 )
 def test_t2_run_from_a_disk_image_ends_with_its_drive(progs, opts, state):
-    for more in ((), ("--stages",)):
-        code, _, err = cli("dis", progs["t2_disk"], "--run", "--frames", str(FRAMES), *opts, *more)
-        assert code == 0 and state in err.splitlines()[-1]
+    for name in ("t2_disk", "t2_scp"):
+        for more in ((), ("--stages",)):
+            code, _, err = cli("dis", progs[name], "--run", "--frames", str(FRAMES), *opts, *more)
+            assert code == 0 and state in err.splitlines()[-1]
 
 
 @needs_drive_roms
@@ -238,14 +258,15 @@ def debug_lines(path, *opts):
 
 @needs_drive_roms
 @pytest.mark.parametrize(
-    "opts,st",
+    "name,opts,st",
     [
-        pytest.param((), "00", id="drive"),
-        pytest.param(("--no-drive",), "80", id="no-drive"),
+        pytest.param("t2_disk", (), "00", id="drive"),
+        pytest.param("t2_disk", ("--no-drive",), "80", id="no-drive"),
+        pytest.param("t2_kryoflux", (), "00", id="kryoflux"),
     ],
 )
-def test_t2_debug_session_has_the_disk_image_drive_and_steps_back(progs, opts, st):
-    out = debug_lines(progs["t2_disk"], *opts)
+def test_t2_debug_session_has_the_disk_image_drive_and_steps_back(progs, name, opts, st):
+    out = debug_lines(progs[name], *opts)
     assert "cpu C100  %s" % st in out
     assert "\n  082A  8D 00 C1" in out.split("> back 2")[1]
 

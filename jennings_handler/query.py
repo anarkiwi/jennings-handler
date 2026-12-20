@@ -1,6 +1,7 @@
 """``jennings-handler where`` and ``who-writes``: queries over the run ``--run`` makes of any
 input the app loads that is not a ``.sid``: where a value lives in RAM at the run's cuts, and
-who last wrote each byte of a range up to a cut (:mod:`jennings_handler.run`)."""
+who last wrote each byte of a range up to a cut (:mod:`jennings_handler.run`); and ``tracks``,
+a disk image's track map (:mod:`jennings_handler.tracks`)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import sys
 
 import dejennings
 
-from . import drives, inputs, run
+from . import drives, inputs, run, tracks
 from .debug import CommandError, image_options
 from .debug import _addr as addr
 from .load import load
@@ -201,6 +202,7 @@ def _tty():
 COMMANDS = {
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
+    "tracks": tracks.COMMAND,
 }
 
 

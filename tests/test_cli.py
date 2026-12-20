@@ -86,8 +86,8 @@ def test_errors(capsys, write):
 def test_top_level_help_lists_debug_and_the_queries(capsys):
     assert main(["--help"]) == 0
     out = capsys.readouterr().out
-    assert "trace,debug,where,who-writes}" in out
-    assert "\n    where  " in out and "\n    who-writes  " in out
+    assert "trace,debug,where,who-writes,tracks}" in out
+    assert "\n    where  " in out and "\n    who-writes  " in out and "\n    tracks  " in out
 
 
 def test_help_lists_both_option_sets(capsys):

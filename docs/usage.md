@@ -3,8 +3,8 @@
 `jennings-handler COMMAND IMAGE [options]` runs a dejennings command on any input. The commands
 are `dis`, `xref`, `find`, `info`, `hex` and `trace`, with every dejennings option (dejennings
 docs/api.md, *CLI*). `jennings-handler COMMAND --help` lists both option sets. `debug`
-([below](#debug)), `where` and `who-writes` ([queries](#queries-over-the-run)) are the app's own
-commands.
+([below](#debug)), `where` and `who-writes` ([queries](#queries-over-the-run)) and `tracks`
+([track map](#track-map)) are the app's own commands.
 
 ## Inputs
 
@@ -14,9 +14,11 @@ commands.
 | PRG, VICE snapshot (`.vsf`), 64 KiB dump, `PATH@ADDR` | dejennings `load` | the BASIC `SYS` target, or the snapshot's PC |
 | zip, gzip, D64/D71/D81, T64, PC64 `.p00`, nested in any order | vagrant-moses `media.iter_prgs` | those of the file inside |
 | G64, G71, NIB, NBZ, P64 | vagrant-moses `media` (`gcr_sectors`: decoded to a D64, a D71 for a two-sided image) | those of the file inside |
+| Flux: SCP; a KryoFlux stream set as a directory, one of its `trackNN.S.raw` files (the set sharing its name prefix) or a zip | vagrant-moses `media` (`gcr_sectors`: each track's best revolution decoded) | those of the file inside, as `SET/FILE` (`dump/track/GAME`) |
+| IMD (ImageDisk, 250 kbps MFM) | vagrant-moses `media` (`mfm_sectors`: decoded to a D81) | those of the file inside |
 
 A file from a disk image keeps the disk (vagrant-moses `images.disks.load`) for the drive its
-runs put it in (*Drives on the serial bus*).
+runs put it in (*Drives on the serial bus*). A malformed or truncated dump is a load error.
 
 The header fields of a `.sid` go to `info`. They are the name, author, released, load, init,
 play, songs, start song, version, clock, SID addresses and SID models.
@@ -145,13 +147,14 @@ refuse them.
 ### Drives on the serial bus
 
 `--run`, `--stages`, `where`, `who-writes` and `debug` run with disk drives on the serial bus. A
-program from a disk image has that disk in drive 8, of the model the image is made for: a 1571
-for a D71 or G71, a 1581 for a D81, else a 1541. Without a drive on a unit, the KERNAL's serial
+program from a disk image has that disk in drive 8, of the model the image is made for
+(`images.disks.DRIVE_MODELS`): a 1571 for a D71 or G71, a 1581 for a D81 or IMD, else a 1541
+(SCP and KryoFlux dumps included). Without a drive on a unit, the KERNAL's serial
 routines find no device there (ST `$80`).
 
 | Option | Drive |
 |---|---|
-| `--drive UNIT:MODEL[:IMAGE]` | a MODEL (`1541`, `1571` or `1581`) drive as UNIT (8 to 11), the disk image IMAGE in it (a D81 for a 1581), else empty; a drive 8 replaces the disk image's own (repeatable) |
+| `--drive UNIT:MODEL[:IMAGE]` | a MODEL (`1541`, `1571` or `1581`) drive as UNIT (8 to 11), the disk image IMAGE in it (any input table disk image or dump, a KryoFlux directory or stream file too; a D81 or IMD for a 1581), else empty; a drive 8 replaces the disk image's own (repeatable) |
 | `--no-drive` | no drive 8 with the disk image the program was loaded from |
 
 ```
@@ -227,6 +230,44 @@ cycle 136  $0400  $20 -> $EE  by $0816 (cpu, op $9D)
 
 `run.where(img, frames, value, at)` and `run.who_writes(img, frames, lo, hi, at, limit)` give
 the same from Python.
+
+## Track map
+
+`jennings-handler tracks IMAGE [--file NAME] [--all] [--json]` maps the tracks of a GCR disk
+image: D64, D71, G64, G71, NIB, NBZ, P64, SCP or a KryoFlux stream set (a directory, a stream
+file or a zip), or the one inside a container (`--file` picks among several). It is vagrant-moses
+`images.diskmap.disk_map` over the image's captures (`images.image`), judged against the
+clean-DOS bounds the library ships. Each track gets a kind:
+
+| Kind | Track |
+|---|---|
+| `standard` | nothing differs from a DOS-formatted track |
+| `killer` | one sync covers the whole revolution |
+| `unformatted` | no header, or no sync |
+| `weak` | weak or no-flux regions, revolutions that disagree, capture faults, unstable regions |
+| `non-standard` | any other region off clean DOS (syncs, gaps, headers, data, density), or sector errors |
+| `empty` | a halftrack or a track past DOS's that holds nothing |
+
+The text map summarises the standard and empty tracks on its first line, then gives a row per
+other track (every track with `--all`): its density zone (`!` when not DOS's), the sectors found
+of DOS's count, the DOS errors (`23:1`, error 23 once), its syncs and its anomalies per class,
+then one line per region kind with its first bit span, count and stability across revolutions:
+
+```
+jennings-handler tracks game.scp
+game.scp: 35 tracks, 33 standard (1-19, 21-34)
+TRACK  KIND         ZONE  SECTORS  SYNCS ERRORS         ANOMALIES
+20     non-standard 2     19/19    38    23:1           data 1
+       DATA_CHECKSUM  bits 15231-17831, unconfirmed
+35     killer       0     0/17     1     -              sync 1
+       KILLER         whole track, unconfirmed
+```
+
+`--json` gives every track: `track` (`17.5` a halftrack), `side`, `kind`, `bits`, `zone`,
+`std_zone`, `sectors`, `expected`, `errors` (`{DOS error: count}`), `syncs`, `sync_max`,
+`anomalies` (`{class: regions}`) and `regions` (`kind`, `class`, `rev`, `start`, `end` bits,
+`detail`, `stability`). A 1581 disk (D81, IMD) has no track map: the library maps GCR tracks
+only. A progress bar goes to stderr when it is a terminal.
 
 ## Coverage listings
 

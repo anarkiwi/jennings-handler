@@ -2,8 +2,9 @@
 
 Every dejennings command (dis, xref, find, info, hex, trace) over a PRG, a VICE snapshot, a
 dump, PATH@ADDR, a .sid, or a file inside a disk image, tape image, zip, gzip or PC64 file,
-``debug``, a debugger session (:mod:`jennings_handler.debug`), and ``where`` and
-``who-writes``, queries over the run (:mod:`jennings_handler.query`).
+``debug``, a debugger session (:mod:`jennings_handler.debug`), ``where`` and
+``who-writes``, queries over the run, and ``tracks``, a disk image's track map
+(:mod:`jennings_handler.query`).
 """
 
 from __future__ import annotations

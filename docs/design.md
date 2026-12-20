@@ -5,8 +5,10 @@ of its own. Each capability it presents belongs to a library:
 
 | Step | Library call |
 |---|---|
-| Open containers | vagrant-moses `media.iter_prgs`, GCR disk images (G64, G71, NIB, NBZ, P64) included; `images.disks.sniff` names a disk image's kind |
-| A disk image's disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81), kept as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
+| Open containers | vagrant-moses `media.iter_prgs`, GCR disk images (G64, G71, NIB, NBZ, P64), SCP and IMD included; `images.disks.sniff` names a disk image's kind |
+| KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files; `media.gcr_sectors` of the set's `{name: bytes}` gives its D64 for `media.iter_prgs` |
+| A disk image's disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81 or IMD; a KryoFlux set's `{name: bytes}`), kept as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
+| Track map (`tracks`) | vagrant-moses `images.image.loads` (`from_kryoflux` over `images.disks.parse` for a stream set) into a `DiskImage`, `images.diskmap.disk_map` (`DiskMap.tracks` survey rows, `regions` with `Kind`, `KIND_CLASS`, `Stability`), `image.track_name`, `gcr.sectors_per_track`, `sector.SectorError.dos_code` |
 | Read a `.sid` | pypsid `SidFile.parse` |
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
