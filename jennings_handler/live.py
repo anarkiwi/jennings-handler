@@ -2,16 +2,22 @@
 
 import json
 import re
+from bisect import bisect_right
+from dataclasses import asdict, replace
+from operator import attrgetter
 from pathlib import Path
 
 import dejennings
 import numpy as np
 from cloudchaymber.flow.graph import LEN
+from dejennings.space import space as address_space
 from jennings.image import read_labels
 
 from .drives import UNITS
 from .expansion import SessionError
 
+KINDS = ("bytes", "words", "code", "rts", "vector")
+_START = attrgetter("start")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 _MAPPING = re.compile(r"ram|rom|port|io|cart:\d+")
 
@@ -23,6 +29,7 @@ class Notes:
         self.session = session
         self.symbols = {}
         self.comments = {}
+        self.regions = {}
         self._labels = None
 
     def key(self, addr):
@@ -43,6 +50,47 @@ class Notes:
             self.comments[key] = text
         else:
             self.comments.pop(key, None)
+
+    def region(self, lo, hi, kind, name=None):
+        """Mark an inclusive range of the selected CPU in the current mapping."""
+        if name:
+            _valid(name)
+        key = self.key(lo)
+        if not self._mapped(lo, hi + 1, key[1]):
+            raise SessionError("region crosses memory mappings")
+        _add(self.regions, key, hi + 1, kind)
+        if name:
+            self.label(lo, name)
+
+    def _mapped(self, start, end, mapping):
+        if self.session.cpu is None:
+            boundaries = (2, *range(4096, 65536, 4096))
+        else:
+            space = address_space(self.session.units[self.session.cpu])
+            boundaries = (a for pair in (*space.rom, *space.volatile) for a in pair)
+        return all(self.session.mapping(a) == mapping for a in boundaries if start < a < end)
+
+    def at(self, key):
+        spans = self.regions.get(key[:2], ())
+        i = bisect_right(spans, key[2], key=_START)
+        return spans[i - 1] if i and key[2] < spans[i - 1].end else None
+
+    def unregion(self, addr):
+        key = self.key(addr)
+        span = self.at(key)
+        if span is None:
+            raise SessionError("no region at $%04X" % addr)
+        self.regions[key[:2]].remove(span)
+
+    def extents(self):
+        """Visible typed regions as dejennings extents."""
+        for (unit, mapping), spans in self.regions.items():
+            if unit != self.session.cpu:
+                continue
+            for span in spans:
+                key = self.key(span.start)
+                if key[1] == mapping and self._mapped(span.start, span.end, mapping):
+                    yield replace(span, name=self.name(key))
 
     def lookup(self, name):
         return self.symbols.get((self.session.cpu, name))
@@ -82,6 +130,9 @@ class Notes:
             self.label(addr, name)
 
     def export(self, path, fmt):
+        if fmt == "extents":
+            _write(path, [asdict(span) for span in self.extents()])
+            return
         line = "al C:{addr:04X} .{name}\n" if fmt == "vice" else "{name} = ${addr:04x}\n"
         text = "".join(line.format(addr=a, name=n) for n, a in sorted(self.visible()))
         Path(path).write_text(text, encoding="latin-1")
@@ -89,8 +140,10 @@ class Notes:
     def save(self, path):
         rows = [[*key, name] for (_, name), key in self.symbols.items()]
         comments = [[*key, text] for key, text in self.comments.items()]
-        data = {"schema": 1, "labels": rows, "comments": comments}
-        Path(path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        regions = [
+            [*key, e.start, e.end, e.kind] for key, spans in self.regions.items() for e in spans
+        ]
+        _write(path, {"schema": 1, "labels": rows, "comments": comments, "regions": regions})
 
     def load(self, path):
         """Replace annotations only after validating the entire file."""
@@ -107,10 +160,34 @@ class Notes:
                 if not isinstance(text, str) or not text.isprintable():
                     raise ValueError("invalid comment")
                 comments[_checked(unit, mapping, addr)] = text
+            regions = {}
+            for unit, mapping, start, end, kind in data.get("regions", ()):
+                _add(regions, _checked(unit, mapping, start), end, kind)
         except (KeyError, TypeError, ValueError) as e:
             raise SessionError("%s: invalid annotations (%s)" % (path, e)) from e
-        self.symbols, self.comments = symbols, comments
+        self.symbols, self.comments, self.regions = symbols, comments, regions
         self._labels = None
+
+
+def _write(path, data):
+    Path(path).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _add(regions, key, end, kind):
+    start = key[2]
+    stride = 1 if kind == "bytes" else 2
+    if (
+        kind not in KINDS
+        or not isinstance(end, int)
+        or not start < end <= 65536
+        or (end - start) % stride
+    ):
+        raise SessionError("invalid region: use bytes or whole little-endian words")
+    spans = regions.setdefault(key[:2], [])
+    i = bisect_right(spans, start, key=_START)
+    if (i and spans[i - 1].end > start) or (i < len(spans) and spans[i].start < end):
+        raise SessionError("overlapping region")
+    spans.insert(i, dejennings.Extent(start, end, stride, kind=kind))
 
 
 def _valid(name):
@@ -134,12 +211,9 @@ def listing(notes, at, count, *, live=False, mark=True):
         for row in s.recent(s.cpu)[-count:]:
             yield _instruction(win, row.pc, row.bytes, {}, "<") + "  ; cycle %d" % row.cycle
     for _ in range(count):
-        op = s.peek(at)
-        size = 1 if op is None else int(LEN[op])
-        raw = [op, *s.mem(at + 1, size - 1)]
-        marker = ">" if mark and at == s.pc else " "
-        line = _instruction(win, at, raw, notes, marker)
         key = notes.key(at)
+        marker = ">" if mark and at == s.pc else " "
+        size, line = _row(win, notes, key, marker)
         label = notes.name(key)
         comment = notes.comments.get(key)
         if label:
@@ -155,6 +229,32 @@ def listing(notes, at, count, *, live=False, mark=True):
         at = (at + size) & 65535
 
 
+def _row(win, notes, key, marker):
+    s, at = notes.session, key[2]
+    if at != s.pc and (span := notes.at(key)):
+        size = span.stride
+        if size == 2 and ((at - span.start) % 2 or at + 1 == s.pc or s.mapping(at + 1) != key[1]):
+            size = 1
+        raw = s.mem(at, size)
+        body = "<unreadable>"
+        if None not in raw:
+            value = int.from_bytes(raw, "little")
+            body = ".byte $%02X" % value if size == 1 else ".word $%04X" % value
+            if size == 2 and span.kind != "words":
+                target = (value + (span.kind == "rts")) & 65535
+                body += "  ; %s -> %s" % (span.kind, notes.get(target) or "$%04X" % target)
+        return size, _line(marker, at, raw, body)
+    op = s.peek(at)
+    size = 1 if op is None else int(LEN[op])
+    if at != s.pc:
+        for k in range(1, size):
+            operand = (at + k) & 0xFFFF
+            if operand == s.pc or (notes.regions and notes.at(notes.key(operand))):
+                return 1, _line(marker, at, [op], ".byte $%02X" % op)
+    raw = [op, *s.mem(at + 1, size - 1)]
+    return size, _instruction(win, at, raw, notes, marker)
+
+
 def _instruction(win, pc, raw, names, marker):
     if any(x is None for x in raw):
         text = "<unreadable>"
@@ -163,5 +263,9 @@ def _instruction(win, pc, raw, names, marker):
             win[(pc + offset) & 65535] = value
         size, text = dejennings.insn_text(win, pc, names, upper=True)
         raw = raw[:size]
+    return _line(marker, pc, raw, text)
+
+
+def _line(marker, pc, raw, text):
     data = " ".join("--" if x is None else "%02X" % x for x in raw)
     return "%s %04X  %-8s  %s" % (marker, pc, data, text)

@@ -524,8 +524,10 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `live [N\|off]` | show the last N instructions and N starting at pc at each stop, default 8 |
 | `label ADDR [NAME]`, `comment ADDR [TEXT]` | name or annotate this mapped address, omitting the name or text to clear it |
 | `symbols [FILE]` | list visible user symbols or import ACME, VICE or ld65 `-Ln` labels for this CPU |
-| `export FILE [vice\|acme]` | export visible labels for `dis --labels FILE` or another debugger, default VICE |
-| `save FILE`, `load FILE` | save or replace all labels and comments, across CPUs and mappings, as JSON |
+| `region [LO-HI TYPE [NAME]]` | list the visible typed regions or declare one, optionally naming its first byte |
+| `unregion ADDR` | remove the region containing ADDR and keep its labels |
+| `export FILE [vice\|acme\|extents]` | export visible labels for `dis --labels FILE` (default VICE) or typed regions for `dis --extents FILE` |
+| `save FILE`, `load FILE` | save or replace all labels, comments and typed regions, across CPUs and mappings, as JSON |
 | `who ADDR` | the byte's last writer since the start and its latest writes, each with its target (`ram`, `vic`, `sid`, ...) |
 | `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
 | `serve [PORT]` | serve the machine to a VICE binary-monitor client on 127.0.0.1 (port 6502 by default) until it sends QUIT, then return to the prompt (*Serving the machine*) |
@@ -652,6 +654,22 @@ at the address. Each CPU has one breakpoint per address, and watchpoints
 observe address ranges across mappings. Switch CPU or bank before importing
 its labels. Use `save` to keep edits between sessions. The annotation file
 contains no machine state or breakpoints.
+
+#### Typed regions
+
+```sh
+jennings-handler debug game.prg --do "region 3000-301f words scores; dis scores 4; save game.json; export game.extents extents"
+jennings-handler dis game.prg --extents game.extents
+```
+
+`region` uses inclusive hex addresses in one mapping. Regions cannot overlap
+in that mapping. Choose `bytes` for individual bytes, `words` for little-endian
+words, `code` or `vector` for code pointers, and `rts` for return addresses that
+the CPU increments on return. Word and pointer tables require an even byte
+count. The live and `dis` windows show the data at its current value. Pointer
+rows name their target when a symbol is available. The current instruction
+and recorded execution always decode as instructions. Export uses dejennings'
+exclusive end addresses.
 
 ### Conditions and execution
 

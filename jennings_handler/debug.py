@@ -314,6 +314,23 @@ def _comment(d, args):
     d.notes.comment(d.addr(args[0]), " ".join(args[1:]))
 
 
+def _region(d, args):
+    if not args:
+        for span in sorted(d.notes.extents(), key=lambda e: e.start):
+            d.say("$%04X-$%04X %s %s" % (span.start, span.end - 1, span.kind, span.name or ""))
+        return
+    lo, _, hi = args[0].partition("-")
+    if len(args) not in (2, 3) or not hi or args[1] not in live.KINDS:
+        raise CommandError("region LO-HI %s [NAME]" % "|".join(live.KINDS))
+    d.notes.region(d.addr(lo), d.addr(hi), *args[1:])
+
+
+def _unregion(d, args):
+    if len(args) != 1:
+        raise CommandError("unregion ADDR")
+    d.notes.unregion(d.addr(args[0]))
+
+
 def _symbols(d, args):
     if args:
         d.notes.read(" ".join(args))
@@ -323,8 +340,8 @@ def _symbols(d, args):
 
 
 def _export(d, args):
-    if len(args) not in (1, 2) or len(args) == 2 and args[1] not in ("vice", "acme"):
-        raise CommandError("export FILE [vice|acme]")
+    if len(args) not in (1, 2) or len(args) == 2 and args[1] not in ("vice", "acme", "extents"):
+        raise CommandError("export FILE [vice|acme|extents]")
     d.notes.export(args[0], args[1] if len(args) == 2 else "vice")
 
 
@@ -496,6 +513,8 @@ COMMANDS = {
     "live": _live,
     "label": _label,
     "comment": _comment,
+    "region": _region,
+    "unregion": _unregion,
     "symbols": _symbols,
     "export": _export,
     "save": _save,
@@ -546,10 +565,12 @@ HELP = {
     "live [N|off]": "at each stop show N recent instructions and N from pc (default 8)",
     "label ADDR [NAME]": "name ADDR in this mapping, or remove its labels",
     "comment ADDR [TEXT]": "annotate ADDR in this mapping, or clear its comment",
+    "region [LO-HI TYPE [NAME]]": "list visible regions or mark %s" % "|".join(live.KINDS),
+    "unregion ADDR": "remove the region containing ADDR, keeping its label",
     "symbols [FILE]": "list visible labels or import ACME, VICE or ld65 -Ln labels",
-    "export FILE [vice|acme]": "write visible labels (default vice)",
-    "save FILE": "write all labels and comments to JSON",
-    "load FILE": "replace all labels and comments from JSON",
+    "export FILE [vice|acme|extents]": "write visible labels or typed extents (default vice)",
+    "save FILE": "write labels, regions and comments to JSON",
+    "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",
     "profile [N|Nf]": "run N cycles or frames: cycles per routine and raster line",
     "print EXPR": (
@@ -630,7 +651,9 @@ def parser(prog):
         help="import ACME, VICE or ld65 -Ln labels (repeatable)",
     )
     ap.add_argument(
-        "--annotations", metavar="FILE", help="load labels and comments saved by the debugger"
+        "--annotations",
+        metavar="FILE",
+        help="load labels, regions and comments saved by the debugger",
     )
     ap.add_argument(
         "--live",

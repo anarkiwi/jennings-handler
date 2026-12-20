@@ -334,10 +334,11 @@ def test_drive_live_history_symbols_and_rewind(capsys, mw):
         capsys,
         mw,
         "label 0500 host; cpu 8; label 0500 uploaded; label 0510 mark",
-        "break uploaded; run; live 2; step; back; cpu c64; symbols",
+        "break uploaded; run; live 2; step; back; region 0510-0511 words; region; cpu c64; symbols",
     )
     assert code == 0, err
     assert "LDA #$5A  uploaded:  [ram break]" in out
     assert "< 0500  A9 5A     LDA #$5A  ; cycle" in out
     assert "> 0502  8D 10 05  STA mark" in out
+    assert "$0510-$0511 words mark" in out
     assert out.rsplit("> symbols\n", 1)[1] == "host = $0500\n"
