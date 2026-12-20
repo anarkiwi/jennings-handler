@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey
+from . import survey, scanout
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links, media
 from . import workers as pool
 from .debug import CommandError, image_options
@@ -205,7 +205,7 @@ def _writes(args):
 def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
-    ap.description = "Explain a byte, instruction, side, cell or repeat."
+    ap.description = "Explain a byte, instruction, pixel:X,Y, side, cell or repeat."
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
     group = ap.add_mutually_exclusive_group()
@@ -246,19 +246,35 @@ def _why(args):
     return int(args.expect is not None and args.expect != result["origin"])
 
 
-def _program_why(img, query, frames, want, inputs, drives, analysis):
+def _program_why(img, query, frames, inputs, drives, analysis):
     pc = query.startswith("pc:")
-    a = addr(query.removeprefix("pc:"))
+    point = query.startswith("pixel:")
+    a = None if point else addr(query.removeprefix("pc:"))
     if analysis:
+        evidence = getattr(analysis, "raster", None)
         frames = analysis.frames
         observed = analysis.observed
         rows = getattr(analysis, "rows", ())
-    elif pc:
-        observed = run.observe(img, frames, want, False, inputs, drives)
-        rows = ()
     else:
-        observed, rows = run.program_rows(img, frames, inputs, drives)
+        bus = scanout.Scanout()
+        observed, rows = run.program_rows(img, frames, inputs, drives, bus=bus)
+        evidence = bus.finish()
+    if point:
+        if evidence is None:
+            raise run.RunError("saved run lacks raster evidence")
+        x, y = map(int, query[6:].split(","))
+        pixel = evidence.pixel(x, y)
+        return links.answer(
+            query,
+            list(scanout.pixel_lines(pixel)),
+            f"observed {frames} frames",
+            origin="observed",
+            what="pixel",
+            pixel=pixel,
+        )
     chain = links.observed_links(observed, a, pc)
+    if evidence:
+        chain.extend(evidence.lines(a, pc))
     for site, cell, kind in sorted(observed.io_beams):
         if memmap.COLOUR_RAM <= cell <= memmap.COLOUR_LAST and (site if pc else cell) == a:
             chain.append(f"colour RAM ${cell:04X} {kind} at ${site:04X}")
@@ -307,7 +323,7 @@ def why(
         limit = frames if calls is None else calls
         return links.recurrence(states, play, limit)
     if run.program(img):
-        return _program_why(img, query, frames, want, inputs, drives, analysis)
+        return _program_why(img, query, frames, inputs, drives, analysis)
     if analysis is None:
         if isinstance(calls, int):
             calls = dict.fromkeys(run.songs(img, want), calls)

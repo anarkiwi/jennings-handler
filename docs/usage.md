@@ -926,6 +926,38 @@ They cannot establish which video configuration was active at each CPU access.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
 
+## Raster evidence in program listings
+
+```sh
+jennings-handler dis demo.prg --run --frames 60 --pixel 80 40
+jennings-handler info demo.prg --run --frames 60 --pixel 80 40 --json
+jennings-handler why demo.prg pixel:80,40 --frames 60
+```
+
+The program replay streams bus writes across all stage cuts. `VIC` notes
+at a store identify the physical bytes that supplied a displayed pixel.
+The final listing also labels observed data rows with each role seen in
+the active window. A bitmap byte may also serve as a character glyph.
+Screen text and bitmap colours can share a latched matrix address.
+These observations cover the run. The separate snapshot annotations
+above describe the layout selected at the cut, including unused glyphs.
+
+`info --run` groups the selected regions by frame and raster interval.
+In JSON, `header.raster.regions` lists the layouts and
+`header.raster.pixels` lists the requested points. Repeat `--pixel X Y`
+to inspect several points in the last complete active window. If the run
+has only partial frames, a point must lie within the observed portion.
+A program frame number is the machine's absolute beam frame.
+`dis --run` attaches the selected points to the instructions supplying
+them and prints their fetch details on standard error. SID call analysis
+has no continuous program raster.
+
+Use `why IMAGE pixel:X,Y` for the fetched addresses, values, CPU stores
+and cycles, including final palette and sprite selection. `why IMAGE ADDR`
+includes an example pixel per role and writer. `why IMAGE pc:ADDR`
+identifies the displayed bytes supplied by the instruction. A program
+snapshot saved by `--save` retains this evidence for offline queries.
+
 ## Display a VIC-II frame
 
 ```sh
@@ -940,8 +972,7 @@ frame one. `--frames N` selects the last of N complete frames. The PNG shows
 the 320 by 200 active window using the default x64sc PAL palette.
 
 The report groups screen, character, bitmap and sprite regions by their
-raster lines and visible horizontal intervals. This is a separate timeline
-from the snapshot labels in `dis --run` and `why`. Screen bytes latch on
+raster lines and visible horizontal intervals. Screen bytes latch on
 bad lines and can remain on display after the program switches VIC banks.
 The region size is the size of the selected layout. `--pixel X Y` identifies
 the specific bytes used at that point, including a sprite's pointer and the
