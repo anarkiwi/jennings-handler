@@ -194,10 +194,6 @@ def _stage(directory):
     }
 
 
-def _changes(a, b):
-    return {k: [a.get(k), b.get(k)] for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k)}
-
-
 def _ranges(values):
     for _, pairs in groupby(enumerate(sorted(values)), lambda p: p[1] - p[0]):
         seq = [v for _, v in pairs]
@@ -230,9 +226,9 @@ def _layout(a, b):
         return f"${start:04X}-${item[0]-1:04X} ({item[1]})" if item else "absent"
 
     out = []
-    for start, (old, new) in _changes(a["objects"], b["objects"]).items():
+    for start, old, new in triage.deltas(a["objects"], b["objects"]):
         out.append(f"object {span(start,old)} now {span(start,new)}")
-    for addr, (old, new) in _changes(a["bytes"], b["bytes"]).items():
+    for addr, old, new in triage.deltas(a["bytes"], b["bytes"]):
         out.append(f"${addr:04X} {old} -> {new}")
     for kind in ("overruns", "mirrors"):
         if a[kind] != b[kind]:
@@ -249,7 +245,7 @@ def compare(left, right):
     a, b = _stage(left), _stage(right)
     changes = {
         "facts": _facts(a["facts"], b["facts"]),
-        "sides": [f"{key} {x} -> {y}" for key, (x, y) in _changes(a["sides"], b["sides"]).items()],
+        "sides": [f"{key} {x} -> {y}" for key, x, y in triage.deltas(a["sides"], b["sides"])],
         "layout": _layout(a["layout"], b["layout"]),
         "listing": list(difflib.unified_diff(a["listing"], b["listing"], left, right, lineterm="")),
     }

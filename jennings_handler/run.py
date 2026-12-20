@@ -708,7 +708,7 @@ def sid_writes(
     progress=False,
     include_init=False,
 ):
-    """Per-frame (cycle, SID register offset, value) writes, optionally with PC, last read and init."""
+    """Per-frame cycle, register and value writes, optionally with PC, last read and init."""
     if frames < 1:
         raise RunError("--frames must be at least 1")
     play = None

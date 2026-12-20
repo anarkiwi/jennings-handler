@@ -60,12 +60,18 @@ def elements_diff(a, b):
     return out
 
 
+def deltas(a, b):
+    for key in sorted(a.keys() | b.keys()):
+        old, new = a.get(key), b.get(key)
+        if old != new:
+            yield key, old, new
+
+
 def changes(a, b, name):
     """Changes to keyed records, sorted by key."""
     return [
-        {name: list(k) if isinstance(k, tuple) else k, "from": a.get(k), "to": b.get(k)}
-        for k in sorted(a.keys() | b.keys())
-        if a.get(k) != b.get(k)
+        {name: list(k) if isinstance(k, tuple) else k, "from": old, "to": new}
+        for k, old, new in deltas(a, b)
     ]
 
 
