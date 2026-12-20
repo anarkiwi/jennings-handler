@@ -50,6 +50,8 @@ __all__ = [
     "end_state",
     "entry",
     "extents",
+    "interrupt_analysis",
+    "interrupt_driven",
     "name_entries",
     "observe",
     "joined",
@@ -193,6 +195,28 @@ def joined(stages_):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def interrupt_driven(img):
+    return _sid(img) and _at(img, "play") is None
+
+
+def _interrupt(fn, *args):
+    try:
+        from . import interrupt  # pylint: disable=import-outside-toplevel
+    except ImportError as exc:
+        raise RunError("interrupt playback needs jennings-handler[sid]") from exc
+    try:
+        return getattr(interrupt, fn)(*args)
+    except (interrupt.SidError, RomFetchError, RuntimeError, ValueError) as exc:
+        raise RunError(str(exc)) from exc
+
+
+def interrupt_analysis(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
+    counts = {s: frames[s] if isinstance(frames, Mapping) else frames for s in songs(img, want)}
+    events = timed.scheduled(run_inputs(img, inputs), img.header["clock"] == "NTSC")
+    data, ends = _interrupt("analyze", img, counts, events, drives, progress)
+    return (data, ends) if end else data
+
+
 def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     """awhbitahl's observed facts (``trace.Facts``) of ``img`` running free for ``frames``
     frames (an integer or a song-to-count mapping): a ``.sid``'s init per song then play
@@ -211,6 +235,9 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
         missing = [s for s in wanted if s not in frames]
         if missing:
             raise RunError("missing frame count for song %s" % ", ".join(map(str, missing)))
+    if interrupt_driven(img):
+        data, ends = interrupt_analysis(img, frames, wanted, progress, inputs, drives, end=True)
+        return (data.observed, ends) if end else data.observed
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
     ntsc = img.header.get("clock") == "NTSC"
@@ -640,6 +667,8 @@ def documented(img, path, want=(), fallback=FRAMES):
         ticks = round(listed[song - 1] * 1000) * video.clock_hz
         frames[song] = (ticks + period - 1) // period
         calls[song] = song_calls(img.sid, song, lengths)
+        if interrupt_driven(img):
+            frames[song] = calls[song]
     return frames, calls
 
 
@@ -698,15 +727,8 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
 
 
 def _record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_):
-    if not program(img) and play is None:
-        try:
-            from . import interrupt  # pylint: disable=import-outside-toplevel
-        except ImportError as exc:
-            raise ValueError("interrupt playback needs jennings-handler[sid]") from exc
-        try:
-            return interrupt.record(img, frames, song, frame_pc, inputs, drives, progress, detail)
-        except interrupt.SidError as exc:
-            raise ValueError(str(exc)) from exc
+    if interrupt_driven(img):
+        return _interrupt("record", img, frames, song, frame_pc, inputs, drives, progress, detail)
     return sidlog.record(
         img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_
     )

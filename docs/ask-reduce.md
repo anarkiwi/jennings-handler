@@ -9,9 +9,12 @@
 | `count:KEY>=N` | A certificate's numeric field reaches N. |
 | `fact:executed:PC` | PC executed. |
 | `fact:load:PC[:ADDR]`, `fact:store:PC[:ADDR]` | PC accesses the address, or any address if omitted. |
+| `fact:handler:PC@observed` | The run entered an interrupt handler at PC. |
 | `origin:QUERY=KIND` | The explanation from `why` ends in KIND. |
 | `side:BRANCH-TARGET=OUTCOME` | The side has the given outcome. |
 | `open[:CALLS]` | At least one song has no whole-state repeat within the call limit. |
+
+For interrupt-driven SIDs, `@startup` restricts execution, load and store questions to the time before the first frame. See [interrupt analysis](analysis.md#interrupt-driven-sid-analysis).
 
 Fact queries use certified song facts by default. Append `@song`, `@synthetic` or `@observed` to select the source. Use `@observed` with `--frames` and the run's input and drive options for a PRG. Select SID songs with repeated `--song N`. Set the certification horizon with `--songlengths FILE` or `--calls N` (one number or a comma-separated number per selected song in ascending order). `--cost` prints the count for the reducer. `--workers N` certifies the songs in up to N threads ([usage](usage.md#workers)).
 

@@ -140,9 +140,7 @@ class Front(FrontEnd):
                 args.analysis.rows = rows
             run.name_entries(img, facts, observed)
             return observed, rows
-        facts, ends = run.observe(
-            img, frames, args.song, progress, args.inputs, args.run_drives, end=True
-        )
+        facts, ends = _sid_facts(args, img, frames, progress)
         if calls:
             print(
                 ", ".join(f"song {s} ran {n} frames" for s, n in frames.items()),
@@ -152,6 +150,8 @@ class Front(FrontEnd):
         args.run_facts = facts
         _spaces(args, img, ends)
         run.name_entries(img, facts)
+        if run.interrupt_driven(img):
+            return observed, []
         if args.synth or args.save:
             return _analysis(args, img, facts, observed, calls)
         return observed, run.extents(img, args.song, calls, args.workers)
@@ -213,6 +213,16 @@ def _prepare(args, img):
             img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=args.run_drives
         )
         args.analysis = SimpleNamespace(writers=writers, frames=args.frames)
+
+
+def _sid_facts(args, img, frames, progress):
+    options = (img, frames, args.song, progress, args.inputs, args.run_drives)
+    if not run.interrupt_driven(img):
+        return run.observe(*options, end=True)
+    if args.synth:
+        raise run.RunError("--synth needs a SID with play")
+    args.analysis, ends = run.interrupt_analysis(*options, end=True)
+    return args.analysis.observed, ends
 
 
 def _analysis(args, img, facts, observed, calls):
