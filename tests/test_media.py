@@ -2,15 +2,19 @@
 listings that cannot take them, and debugger sessions with them attached. Every CRT and TAP
 is built here from original code (vagrant-moses ``write_crt``, ``kernal_tape``)."""
 
+import json
+
 import dejennings
 import pytest
 from asm import assemble
+from awhbitahl.trace import Facts
 from conftest import BASIC, gz, prg, run_cli, zipped
 from vagrant_moses import cartridge as C
 from vagrant_moses import roms, tape
 
 import jennings_handler as jh
-from jennings_handler import media, run
+from jennings_handler import inputs, media, run
+from jennings_handler.load import load_run
 from jennings_handler.session import Session, SessionError
 
 needs_roms = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
@@ -174,25 +178,161 @@ def test_a_zip_lists_its_crt_whole_and_its_tapes_files(write):
     assert jh.load(path, file="b.tap", tapes=False).kind == media.TAP
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ("dis", "--run", "{crt}"),
-        ("dis", "--run", "--stages", "{crt}"),
-        ("where", "{crt}", "00"),
-        ("who-writes", "{crt}", "d020"),
-    ],
-)
-def test_runs_refuse_a_cartridge(write, argv):
-    paths = {"crt": write("md.crt", magic_desk())}
-    code, out, err = run_cli(*(a.format(**paths) for a in argv))
-    assert code == 1 and not out
-    assert "awhbitahl#56" in err and "Traceback" not in err
+# Runs
 
 
-def test_a_run_refuses_a_whole_tape():
-    with pytest.raises(run.RunError, match="a run cannot take a tape yet"):
-        run.runnable(jh.load_bytes(border_tap(), name="b.tap", tapes=False))
+def mapped(port, bank, exrom=True, game=False, ram=False):
+    """A packed trace mapping (awhbitahl ``Facts.banks``, vagrant-moses ``cartridge.mapping``)."""
+    return port | exrom << 3 | game << 4 | ram << 5 | 64 | bank << 7
+
+
+def test_each_start_goes_to_the_bank_and_chip_it_ran_from():
+    chips = tuple(C.Chip(C.ROM, n, 0x8000, signed("NOP").ljust(0x4000, b"\0")) for n in range(2))
+    img = jh.load_bytes(normal(game=0, chips=chips, hw=C.EASYFLASH), name="b.crt")
+    banks = {
+        0x8009: [mapped(7, 1, game=True)],
+        0xA000: [mapped(6, 1, game=True)],
+        0x8100: [mapped(6, 1, game=True)],
+        0x8200: [mapped(7, 0, game=True)],
+        0x8300: [mapped(7, 1, game=True, ram=True)],
+        0x8400: [mapped(7, 5, game=True)],
+        0x9000: [mapped(7, 1), mapped(7, 0)],
+        0xA100: [mapped(7, 1)],
+    }
+    facts = Facts(starts=sorted(banks) + [0x1000], banks=banks, edges=[(0x8009, 0xA000)])
+    pcs, spaces = run.banked(img, facts)
+    assert list(spaces) == ["roml1", "romh1"]
+    assert pcs == {0x1000, 0x8100, 0x8200, 0x8300, 0x8400, 0x9000, 0xA100}
+    roml, romh = spaces["roml1"][1], spaces["romh1"][1]
+    assert roml.executed == {0x8009, 0x9000} and roml.edges == {(0x8009, 0xA000)}
+    assert romh.executed == {0xA000} and not romh.edges
+    assert spaces["roml1"][0].mem[0x8009] == 0xEA
+
+
+def test_ultimax_runs_romh_at_e000_whatever_the_port():
+    chips = (C.Chip(C.ROM, 0, 0xA000, ultimax_bank()), C.Chip(C.ROM, 1, 0xA000, ultimax_bank()))
+    img = jh.load_bytes(normal(exrom=1, game=0, chips=chips, hw=C.EASYFLASH), name="e.crt")
+    ultimax = {"exrom": False, "game": True}
+    banks = {0xE000: [mapped(0, 1, **ultimax)], 0xE010: [mapped(7, 0, **ultimax)]}
+    pcs, spaces = run.banked(img, Facts(starts=sorted(banks), banks=banks))
+    assert pcs == {0xE010} and spaces["romh1"][1].executed == {0xE000}
+
+
+@needs_roms
+def test_a_cartridge_run_lists_each_bank_with_its_own_facts(write):
+    path = write("md.crt", magic_desk())
+    code, out, err = run_cli("dis", "--run", "--frames", "20", path, "8009-8014")
+    assert code == 0, err
+    assert err.startswith("run ended at $80")
+    first, second = out.split("; ==== roml1 (c64) ====\n")
+    assert "8009  A9 01     RESET: LDA #$01" in first
+    assert "8009  A9 00     RESET: LDA #$00" in second
+    for listing in (first, second):
+        assert "STA $DE00  ; write $DE00 at line" in listing
+    img = jh.load(path)
+    got = run.stages(img, 20, end=True)
+    staged, state = got[0], got[1]
+    pcs, spaces = run.banked(img, run.joined(staged))
+    loop = {0x8009, 0x800B, 0x800E, 0x8011}
+    assert spaces["roml1"][1].executed == loop and loop < pcs
+    assert 0xFCE2 in pcs and state.cart_state["hw_type"] == C.MAGIC_DESK
+    assert run.settle(img, state).mem[0x800A] == 1
+
+
+@needs_roms
+def test_a_cartridges_stages_list_bank_0_over_their_memory(write):
+    code, out, err = run_cli(
+        "dis", "--run", "--stages", "--frames", "20", write("md.crt", magic_desk())
+    )
+    assert code == 0, err
+    stage, bank = out.split("; ==== roml1 (c64) ====\n")
+    assert stage.startswith("; ==== stage0 (c64) ====\n")
+    assert "8009  A9 01     RESET: LDA #$01" in stage and "8009  A9 00     RESET: LDA #$00" in bank
+
+
+@needs_roms
+def test_who_writes_sees_an_8k_cartridges_store(write):
+    path = write("n.crt", normal())
+    code, out, err = run_cli("who-writes", path, "d020", "--frames", "5", "--log", "--limit", "2")
+    assert code == 0, err
+    assert (
+        out.splitlines()[-1].endswith("$D020  by $8009 (cpu, op $EE)")
+        or "by $8009 (cpu, op $EE)" in out
+    )
+    code, out, err = run_cli("ask", path, "fact:executed:8009@observed", "--frames", "5")
+    assert code == 0 and out.startswith("executed:8009@observed yes"), err
+
+
+def test_a_run_refuses_a_cartridge_type_vagrant_moses_does_not_run(write):
+    code, out, err = run_cli("dis", "--run", write("x.crt", normal(hw=99)))
+    assert code == 1 and not out and "cartridge type 99" in err and "Traceback" not in err
+
+
+def test_a_cartridge_or_tape_run_takes_no_entry(write):
+    code, _, err = run_cli("where", write("md.crt", magic_desk()), "00", "--entry", "8009")
+    assert code == 1 and "a cartridge runs from its reset" in err
+
+
+@needs_roms
+def test_sidtrace_runs_a_cartridge_from_its_reset_and_a_tape_from_ready(write):
+    path = write("md.crt", magic_desk())
+    code, out, err = run_cli("sidtrace", path, "--frames", "3", "--frame-pc", "8009", "--json")
+    assert code == 0, err
+    assert json.loads(out) == [[], [], []]
+    code, _, err = run_cli("sidtrace", path, "--frames", "3")
+    assert code == 2 and "reached 0 of 3 frames" in err
+    tap = write("b.tap", border_tap())
+    code, out, err = run_cli("sidtrace", tap, "--frames", "2", "--frame-pc", "e5cd", "--json")
+    assert code == 0 and json.loads(out) == [[], []], err
+
+
+def test_a_tapes_run_types_load_and_run_unless_given_keys():
+    img = jh.load_bytes(border_tap(), name="b.tap", tapes=False)
+    typed = run.run_inputs(img, [])
+    assert typed == inputs.keys(run.TAPE_KEYS)
+    joy = inputs.joy("5:2:fire")
+    assert run.run_inputs(img, joy) == sorted(typed + joy, key=lambda e: e[0])
+    assert run.run_inputs(img, inputs.keys("9:LOAD")) == inputs.keys("9:LOAD")
+    assert run.run_inputs(jh.load_bytes(prg(0x0801, BASIC), name="b.prg"), []) == []
+
+
+@needs_roms
+def test_a_kernal_tapes_loaded_program_is_in_its_run(write):
+    path = write("b.tap", border_tap())
+    code, out, err = run_cli("dis", "--run", "--frames", "1000", path, "0801-0811")
+    assert code == 0, err
+    assert out.startswith("080D  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line")
+    assert "loaded at" not in out
+    code, out, err = run_cli("where", path, "ee", "20", "d0", "--frames", "1000")
+    assert code == 0, err
+    assert out.splitlines()[:2] == [
+        "cycle=0      cycle 2 pc $E5CF: none",
+        "end          cycle 19656000 pc $E5CF: 1 at $080D",
+    ]
+
+
+@needs_roms
+def test_a_tape_run_given_keys_types_only_those(write):
+    path = write("b.tap", border_tap())
+    code, out, err = run_cli(
+        "where", path, "ee", "20", "d0", "--frames", "1000", "--keys", "0:LOAD\\r"
+    )
+    assert code == 0, err
+    assert out.splitlines()[1].endswith(": 1 at $080D")
+    code, out, err = run_cli(
+        "who-writes", path, "d020", "--frames", "1000", "--log", "--keys", "0:LOAD\\r"
+    )
+    assert code == 0 and "by $080D" not in out, err
+
+
+@needs_roms
+def test_a_file_picked_from_a_tape_runs_as_a_prg(write):
+    path = write("b.tap", border_tap())
+    img = load_run(path, file="BORDER")
+    assert img.kind == "prg" and run.entry(img) == 0x080D
+    assert load_run(path).kind == media.TAP
+    with pytest.raises(dejennings.LoadError):
+        load_run(path, file="NONE")
 
 
 def two_files_tap():

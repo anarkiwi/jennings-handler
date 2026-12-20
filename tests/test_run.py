@@ -418,6 +418,17 @@ def test_the_observing_pass_gives_its_end_state():
     assert sorted(ends) == [1, 2] and PLAY_STARTS <= set(facts.starts)
 
 
+def test_per_song_frames_go_to_one_play(monkeypatch):
+    seen = []
+    monkeypatch.setattr(freerun, "play", lambda *a, **kw: seen.append(a[4]) or Facts())
+    img = jh.load_bytes(sid(songs=3))
+    run.observe(img, {1: 6, 2: 9, 3: 9})
+    run.observe(img, {2: 9}, [2])
+    assert seen == [{1: 6, 2: 9, 3: 9}, {2: 9}]
+    with pytest.raises(run.RunError, match="missing frame count for song 1, 3"):
+        run.observe(img, {2: 9})
+
+
 @needs_roms
 def test_documented_oracle_by_song():
     img = jh.load_bytes(sid(songs=2))

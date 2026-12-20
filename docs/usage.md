@@ -18,7 +18,7 @@ app's own commands.
 | Flux: SCP; a KryoFlux stream set as a directory, one of its `trackNN.S.raw` files (the set sharing its name prefix) or a zip | vagrant-moses `images.disks.load` (each track's best revolution), its files by `media.iter_prgs` of that `Disk` | those of the file inside, as `SET/FILE` (`dump/track/GAME`) |
 | IMD (ImageDisk, 250 kbps MFM) | vagrant-moses `images.disks.load` (an `MfmDisk`), its files by `media.iter_prgs` | those of the file inside |
 | `.crt` (bare, or in zip/gzip) | vagrant-moses `cartridge.read_crt` | bank 0's ROML/ROMH as the `c64` image; each other bank its own listing, `romlN`/`romhN`, at the chip's load address (ROMH at `$E000` when the header sets Ultimax). Entries: the CBM80 cold (`reset`) and warm (`nmi`) starts at `$8000`, or in Ultimax the `$FFFA`-`$FFFF` vectors |
-| `.tap` (v0-v2, bare, or in zip/gzip) | vagrant-moses `media.iter_prgs` (its standard KERNAL files, `TAPE/NAME`); `debug` and `serve` take the tape whole (`tape.parse_tap`) | those of the file inside |
+| `.tap` (v0-v2, bare, or in zip/gzip) | vagrant-moses `media.iter_prgs` (its standard KERNAL files, `TAPE/NAME`); `debug`, `serve` and every run (`--run`, the queries, `ask`, `sidtrace`) take the tape whole (`tape.parse_tap`) | those of the file inside |
 
 A disk image is decoded once (vagrant-moses `images.disks.load`): its files are listed from that
 `Disk` and a file from it keeps the `Disk` for the drive its runs put it in (*Drives on the
@@ -39,9 +39,10 @@ file      crt SWITCH
 
 `dis`, `xref` and `info` list each bank under its own heading (`; ==== roml1 (c64) ====`); `hex`
 and `find` read bank 0. `--run`, `--stages`, `where`, `who-writes`, `why`, `ask` and `sidtrace`
-on a `.crt` are errors: awhbitahl's run takes no cartridge or tape yet
-([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)). A file picked from a `.tap`
-is a PRG and runs as one, without its tape.
+run a `.crt` attached from its reset and a `.tap` whole in the datasette (*Cartridges and tapes*
+under `--run`). A run picks a file from a `.tap` only with `--file NAME`: the file is a PRG and
+runs as one, without its tape. A cartridge of a hardware type vagrant-moses does not run
+(`info` says `not run by vagrant-moses`) is an error for a run.
 
 The header fields of a `.sid` go to `info`. They are the name, author, released, load, init,
 play, songs, start song, version, clock, SID addresses and SID models.
@@ -66,6 +67,14 @@ interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
   `states` and `stages` with `chips=`, vagrant-moses `vsf.machine`). Any other snapshot resumes
   on a booted C64 with its RAM and registers, and stderr says so:
   `the snapshot has no x64sc chip state: resumed on a booted C64 with its RAM and registers`.
+
+- **A `.crt`:** attached and the C64 reset with it mapped (awhbitahl `freerun` with
+  `cartridge=`), for `--frames` frames from the reset vector's first instruction.
+- **A `.tap`:** in the datasette of a C64 booted to `READY` (`tape=`), PLAY pressed at frame 100
+  (`tape_play`), for `--frames` frames from `READY`. Unless `--keys` types something, the run
+  types `LOAD`, RETURN, `RUN`, RETURN from frame 0 (`0:LOAD\rRUN\r`): the `RUN` waits in the
+  keyboard buffer until the load ends, so a KERNAL tape loads and runs in about 1000 frames.
+  `--keys` replaces those keys; `--joy` and `--restore` add to them.
 
 The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails with the reason.
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
@@ -142,11 +151,51 @@ jennings-handler dis cracked.prg --run --frames 100 --stages
 the play-call count of its documented length in the HVSC `Songlengths.md5` at FILE
 (pysidtracker `songlength.song_calls`: the seconds listed under the file's MD5 times the play
 rate of its playroutine cadence, rounded up), so observation and certification cover the same calls.
-Unlisted songs use `--frames` for observation and unlimited certification.
+Unlisted songs use `--frames` for observation and unlimited certification. Every song runs in
+one awhbitahl `freerun.play` given each song's frame count (`frames={song: N}`).
 `run.documented_calls(img, path, songs)` gives the same `{song: calls}` for `run.extents`.
 
 See [analysis](analysis.md) for `why`, `--synth`, `--save`, `diff` and `sidtrace`, and
 [ask and reduce](ask-reduce.md) for predicates and reduction.
+
+### Cartridges and tapes
+
+A cartridge's run lists bank 0 as the `c64` listing and each other bank as its own `romlN` or
+`romhN` listing, each with its own run facts. awhbitahl keeps the cartridge mapping each start
+ran under (`Facts.banks`: the CPU port, EXROM and GAME, cartridge RAM and the bank;
+vagrant-moses `cartridge.mapping`); the app reads which chip the CPU fetched each start from as
+the C64's PLA maps it (ROML at `$8000` with LORAM and HIRAM set in 8K and 16K modes, ROMH at
+`$A000` with HIRAM in 16K, both always in Ultimax with ROMH at `$E000`; cartridge RAM over ROML
+is neither). A start in a bank but 0 goes to that bank's listing, with its edges, fetches and
+accesses; every other start goes to the `c64` listing, whose memory is the run's end state (or
+each stage's, with `--stages`) with bank 0's chips over their windows. A start run from several
+banks is in each of their listings. A bank the run never executed is listed from its entries
+alone.
+
+```
+$ jennings-handler dis --run --frames 20 switch.crt 8009-8014
+run ended at $800B, cycle 393120: A=$00 X=$00 Y=$00 SP=$FF P=$37 $00=$2F $01=$37, raster line 87 cycle 15
+; ==== c64 (c64) ====
+8009  A9 01     RESET: LDA #$01
+800B  8D 00 DE         STA $DE00  ; write $DE00 at line 0 cycle 0, ...
+800E  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line 0 cycle 1, ...
+8011  4C 09 80         JMP RESET
+; ==== roml1 (c64) ====
+8009  A9 00     RESET: LDA #$00
+800B  8D 00 DE         STA $DE00  ; write $DE00 at line 0 cycle 0, ...
+...
+```
+
+A tape's run lists its end state's whole RAM, so the program the tape loaded is listed where it
+ran. The KERNAL's tape loader stores each byte it assembles in `$BD` (awhbitahl records those
+as copies): a tape's run places no bytes before it starts, so it gives dejennings no copies.
+
+```
+$ jennings-handler dis --run --frames 1000 game.tap 0801-0811
+run ended at $E5CF, cycle 19656000: A=$00 X=$00 Y=$0A SP=$F2 P=$32 $00=$2F $01=$27, raster line 300 cycle 55
+080D  EE 20 D0         INC VIC_EXTCOL  ; read $D020 at line 222 cycle 17; write $D020 at line 222 cycle 19
+0810  60               RTS  ; -> $E147
+```
 
 ### Inputs to the run
 
@@ -216,7 +265,8 @@ jennings-handler dis loader.d64 500-506 --run
 ## Queries over the run
 
 `where` and `who-writes` run a program that is not a `.sid` as `--run` does (a snapshot with its
-chip state too) and query the run at its cuts. A cut is `end` (the end of the run, or where the
+chip state, a cartridge from its reset and a tape from `READY` too; `--entry` is an error for a
+cartridge or a tape) and query the run at its cuts. A cut is `end` (the end of the run, or where the
 CPU jammed), `unpacked` (the last stage's cut), `pc=ADDR` (the first execution of ADDR),
 `cycle=N` (the first instruction from cycle N of the run) or `stage=K` (stage K's cut, as
 `--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (awhbitahl

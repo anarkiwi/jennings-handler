@@ -51,6 +51,30 @@ def test_unreachable(write):
     code, out, err = _why(path, "side:100F-1012")
     assert code == 0, err
     assert "unreachable" in out and "$FB" in out and "#$09" in out
+    assert "decided by the branch BEQ at $100F: Z=1 at $100F" in out
+    assert "load $1003 of $00FB bounded stored\nstore $1021 song" in out
+    proof = json.loads(_why(path, "side:100F-1012", "--json")[1])["proof"]
+    assert proof["kind"] == "unreachable" and proof["conditions"] == [[0x100F, "Z", 1]]
+
+
+#: Init stores the song's index to $1020; play branches on a table entry, and only the arm it
+#: never takes reads $1020, which the two songs' inits leave unalike.
+UNREAD = bytes.fromhex(
+    "8d2010 60 ae2110 bd2210 f006 ad2010 8d00c0 e8 e002 d002 a200 8e2110 60"
+).ljust(0x20, b"\0") + bytes([7, 0, 0, 0])
+
+
+def test_an_unread_side_names_the_byte_it_needs(write):
+    path = write("unread.sid", sid(songs=2, play=0x1004, image=UNREAD))
+    code, out, err = run_cli("why", path, "side:100A-100C", "--frames", "2")
+    assert code == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "side $100A-$100C: open needs $1020"
+    assert "decided by the branch BEQ at $100A: Z=0 at $100A" in lines
+    assert "needs $1020" in lines and "load $1007 of $1022 unbounded song data" in lines
+    code, listing, err = run_cli("dis", path, "--run", "--frames", "2", "--synth")
+    assert code == 0, err
+    assert "BEQ L1012  ; side $100C open (unread)" in listing
 
 
 def test_dispatch(write):

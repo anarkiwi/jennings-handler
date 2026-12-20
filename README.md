@@ -29,6 +29,8 @@ jennings-handler who-writes packed.prg 0400-0407 --at unpacked      # last write
 jennings-handler dis game.prg --run --keys '50:RUN\r' --joy 200:2:up,fire --restore 300  # inputs
 jennings-handler dis game.d64 --run --drive 9:1571   # disk in drive 8, empty 1571 as 9, drive code listed
 jennings-handler dis cart.crt                      # bank 0, then each bank as romlN/romhN
+jennings-handler dis cart.crt --run --frames 100   # run from its reset, each bank with its own facts
+jennings-handler dis game.tap --run --frames 1500   # LOAD, PLAY, RUN in the datasette; the end state
 jennings-handler debug cart.crt --do "break 8009; run; cart; back"   # attached and reset
 jennings-handler debug game.tap --keys '0:LOAD\r' --do "run 100f; tape play; run 1000f"
 jennings-handler dis game.tap --file "GAME*"           # a KERNAL file on the tape

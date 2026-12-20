@@ -26,6 +26,7 @@ __all__ = [
     "disk_kind",
     "load",
     "load_bytes",
+    "load_run",
     "members",
     "read_input",
     "sid_image",
@@ -308,3 +309,15 @@ def load(path, base=None, kind=None, file=None, tapes=True):
         return _keep(img, p.read_bytes()) if img.kind == "vsf" else img
     name, data = read_input(p)
     return load_bytes(data, base, kind, name, file, tapes)
+
+
+def load_run(path, base=None, kind=None, file=None):
+    """The image a run takes of the input at ``path`` (:func:`load`): a TAP whole, as ``debug``
+    puts it in the datasette; with ``file`` naming no whole TAP or other file, the KERNAL file
+    of a TAP it names, which runs as a PRG."""
+    try:
+        return load(path, base, kind, file, tapes=False)
+    except dejennings.LoadError:
+        if file is None:
+            raise
+        return load(path, base, kind, file)

@@ -6,10 +6,13 @@ an address space of its own (``RunState.drives``, ``Facts.drives``), where a val
 run's cuts (``freerun.where``), who writes a range (``freerun.who_writes``), a VICE snapshot
 resumed with its chip state, and darc-cyty's presentation extents of play's certified facts as
 ``Extent``\\ s. Every run takes input events and disk drives on its serial bus
-(:mod:`jennings_handler.inputs`, :mod:`jennings_handler.drives`)."""
+(:mod:`jennings_handler.inputs`, :mod:`jennings_handler.drives`); a cartridge runs attached from
+its reset, each bank's code with its own facts (:func:`banked`), and a tape runs in the
+datasette from ``READY``, loaded and run by typed keys (:data:`TAPE_KEYS`, :data:`TAPE_PLAY`)."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections.abc import Mapping
 import sys
@@ -20,17 +23,22 @@ from awhbitahl import facts as certified
 from awhbitahl import freerun, provenance
 from darc_cyty import extents as layout
 from dejennings.space import space
+from vagrant_moses import cartridge as crt
 from vagrant_moses import memmap, vsf
 from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
-from jennings_handler import sidlog
+from jennings_handler import media, sidlog
 from jennings_handler.listing import facts_oracle
 
 __all__ = [
     "RunError",
+    "TAPE_KEYS",
+    "TAPE_PLAY",
+    "banked",
     "beams",
+    "cart_stages",
     "chips",
     "copies",
     "describe",
@@ -44,6 +52,8 @@ __all__ = [
     "joined",
     "oracle",
     "program",
+    "restrict",
+    "run_inputs",
     "runnable",
     "scope",
     "settle",
@@ -62,8 +72,11 @@ ENTRIES = ("entry", "sys", "pc")
 REGS = ("a", "x", "y", "sp", "p", "port_dir", "port_data")
 #: Frames a run takes by default: per song for a .sid, else from the entry.
 FRAMES = 3000
-#: The issue logging that awhbitahl's ``freerun`` cannot run a cartridge or a tape.
-MEDIA_ISSUE = "anarkiwi/awhbitahl#56"
+#: The keys a tape's run types from its start unless given ``--keys``: ``LOAD``, then ``RUN``,
+#: which waits in the keyboard buffer until the load ends.
+TAPE_KEYS = "0:LOAD\\rRUN\\r"
+#: The frame a tape's run presses PLAY at.
+TAPE_PLAY = 100
 #: The beam positions :func:`beams` shows per handler before it counts the rest.
 BEAMS = 8
 
@@ -83,19 +96,40 @@ def songs(img, want=()):
 
 
 def runnable(img):
-    """Raise :class:`RunError` for an image a run cannot take: a cartridge or a tape, which
-    awhbitahl's ``freerun`` has no parameter for yet (:data:`MEDIA_ISSUE`)."""
-    what = {"crt": "a cartridge", "tap": "a tape"}.get(img.kind)
-    if what is not None:
+    """Raise :class:`RunError` for an image a run cannot take: a cartridge of a hardware type
+    vagrant-moses does not run (``cartridge.HW_TYPES``)."""
+    if img.kind == media.CRT and img.header["hw_type"] not in crt.HW_TYPES:
         raise RunError(
-            "a run cannot take %s yet: awhbitahl's freerun has no cartridge or tape (%s); "
-            "use debug" % (what, MEDIA_ISSUE)
+            "a run cannot take cartridge type %d: vagrant-moses runs %s"
+            % (img.header["hw_type"], ", ".join(crt.HW_TYPES.values()))
         )
+
+
+def _media(img):
+    """``freerun``'s keywords for ``img``'s cartridge or tape: the CRT attached, or the TAP in
+    the datasette with PLAY pressed at :data:`TAPE_PLAY`."""
+    if img.kind == media.CRT:
+        return {"cartridge": img.crt}
+    if img.kind == media.TAP:
+        return {"tape": img.tap, "tape_play": (TAPE_PLAY,)}
+    return {}
+
+
+def run_inputs(img, inputs):
+    """The input events (timed in frames) of ``img``'s run given ``inputs``: a tape's run
+    types :data:`TAPE_KEYS` too when ``inputs`` type no key."""
+    inputs = list(inputs)
+    if img.kind != media.TAP or any(e[1] == "key" for e in inputs):
+        return inputs
+    return sorted(timed.keys(TAPE_KEYS) + inputs, key=lambda e: e[0])
 
 
 def entry(img):
     """The address a program that is not a ``.sid`` runs from: an ``--entry``, its ``SYS``
-    target, or its snapshot's PC."""
+    target, or its snapshot's PC; None for a cartridge, which runs from its reset, or a tape,
+    from ``READY``."""
+    if img.kind in (media.CRT, media.TAP):
+        return None
     for why in ENTRIES:
         for a, w in img.entries.items():
             if w == why:
@@ -110,8 +144,10 @@ def _at(img, why):
 def _start(img):
     """``(entry, image, segments)`` of a program that is not a ``.sid`` as ``freerun.states``
     and ``freerun.stages`` take it: a snapshot's registers over its whole RAM, else
-    :func:`entry` with the image's segments placed."""
+    :func:`entry` with the image's segments placed; a cartridge or a tape places nothing."""
     pc = entry(img)
+    if pc is None:
+        return None, b"", ()
     if img.entries[pc] == "pc":
         return {k: img.header[k] for k in REGS if k in img.header} | {"pc": pc}, img.mem, ()
     return pc, img.mem, img.merged()
@@ -160,8 +196,11 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
     if not _sid(img):
         fn = _resume if isinstance(_start(img)[0], dict) else freerun.run
         return _replayed(fn, img, frames, progress, inputs=inputs, drives=drives, end=end)
+    wanted = songs(img, want)
     if isinstance(frames, Mapping):
-        return _per_song(img, frames, want, progress, inputs, drives, end)
+        missing = [s for s in wanted if s not in frames]
+        if missing:
+            raise RunError("missing frame count for song %s" % ", ".join(map(str, missing)))
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
     ntsc = img.header.get("clock") == "NTSC"
@@ -170,7 +209,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
             img.mem,
             img.merged(),
             calls,
-            songs(img, want),
+            wanted,
             frames,
             ntsc=ntsc,
             quiet=img.kind == "psid",
@@ -183,22 +222,6 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
         raise RunError("--run: %s" % e) from e
 
 
-def _per_song(img, frames, want, progress, inputs, drives, end):
-    groups = {}
-    for song in songs(img, want):
-        if song not in frames:
-            raise RunError(f"missing frame count for song {song}")
-        groups.setdefault(frames[song], []).append(song)
-    merged, ends = None, {}
-    for count, group in groups.items():
-        result = observe(img, count, group, progress, inputs, drives, end)
-        if end:
-            result, states = result
-            ends.update(states)
-        merged = result if merged is None else merged.union(result)
-    return (merged, ends) if end else merged
-
-
 def _resume(mem, regs, frames, segments=(), **kw):
     """``freerun.resume`` of a snapshot's whole RAM ``mem``, which has no ``segments``."""
     del segments
@@ -209,7 +232,8 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
     """``fn(image, entry, frames, *args, segments=, ntsc=, progress=, inputs=, drives=, **kw)``
     (``freerun.run``, ``states``, ``stages``, ``who_writes``) of a program that is not a
     ``.sid``, from :func:`_start`, with ``inputs`` timed in frames from its start and
-    ``drives`` on the serial bus; a snapshot with chip state (:func:`chips`) resumes with it."""
+    ``drives`` on the serial bus; a snapshot with chip state (:func:`chips`) resumes with it, a
+    cartridge or a tape with it attached (:func:`_media`, :func:`run_inputs`)."""
     start, mem, segments = _start(img)
     ntsc = img.header.get("clock") == "NTSC"
     if isinstance(start, dict) and chips(img) is not None:
@@ -223,8 +247,9 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
             segments=segments,
             ntsc=ntsc,
             progress=progress,
-            inputs=timed.cycles(inputs, ntsc),
+            inputs=timed.cycles(run_inputs(img, inputs), ntsc),
             drives=list(drives),
+            **_media(img),
             **kw,
         )
     except (RomFetchError, RuntimeError, ValueError) as e:
@@ -343,11 +368,14 @@ def beams(facts):
     return out
 
 
-def copies(facts):
+def copies(facts, img=None):
     """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs (``Facts.copies``): one per
     run and source, whether it was stored under I/O or not, as dejennings places a copy by its
     addresses alone; a destination copied from several sources keeps each, and dejennings
-    places none of those that overlap."""
+    places none of those that overlap. A tape's run (``img``) has none: it places no bytes, so
+    the run made every byte it copies."""
+    if getattr(img, "kind", None) == media.TAP:
+        return []
     return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in facts.copies))
 
 
@@ -377,9 +405,86 @@ def describe(state):
 
 def settle(img, state):
     """``img`` with its memory the RAM of ``state`` (a ``freerun.RunState``), its segments
-    and entries kept: the run's end state as the image."""
+    and entries kept: the run's end state as the image; a cartridge's bank 0 over its
+    windows."""
     img.mem[:] = state.ram
+    if img.kind == media.CRT:
+        _bank0(img, img.mem)
     return img
+
+
+def _bank0(img, mem):
+    """``mem`` with the cartridge image ``img``'s bank 0 chips placed at their windows."""
+    for _, bank, addr, data in media.windows(img.cart):
+        if not bank:
+            mem[addr : addr + len(data)] = np.frombuffer(data, np.uint8)
+    return mem
+
+
+def _chips(pcs, values):
+    """``(roml, romh)`` bool arrays: whether the CPU fetched each of ``pcs`` from the
+    cartridge's ROML or ROMH chip under the packed trace mapping ``values`` (``Facts.banks``,
+    vagrant-moses ``cartridge.mapping``): ROML at ``$8000`` with ``$01``'s LORAM and HIRAM
+    set in 8K and 16K modes, ROMH at ``$A000`` with HIRAM in 16K, both always in Ultimax
+    (ROMH at ``$E000``); cartridge RAM over ROML is neither."""
+    cart = (values & 64) != 0
+    port, exrom, game, ram = values & 7, (values & 8) != 0, (values & 16) != 0, (values & 32) != 0
+    ultimax = game & ~exrom
+    low = (pcs >= media.ROML) & (pcs < media.ROMH)
+    high = (pcs >= media.ROMH) & (pcs < media.ROMH + media.WINDOW)
+    roml = cart & ~ram & low & (ultimax | (exrom & ((port & 3) == 3)))
+    romh = cart & ((ultimax & (pcs >= media.ROMH_ULTIMAX)) | (exrom & game & high & (port & 2 > 0)))
+    return roml, romh
+
+
+def banked(img, facts):
+    """``(pcs, spaces)`` of a cartridge's run: ``pcs`` the starts of observed ``facts`` the
+    C64's listing takes (every start outside the cartridge's chips and those of bank 0), and
+    ``spaces`` ``{key: (Image, Oracle)}`` of each bank but 0 (:func:`media.cart_spaces`),
+    keyed ``romlN`` or ``romhN``, with the facts of the starts the run fetched from that bank's
+    chip (``Facts.banks``) as its oracle (:func:`restrict`). A start run under several
+    mappings is in each listing it ran in."""
+    banks = media.cart_spaces(img)
+    pairs = [(pc, v) for pc, vs in facts.banks.items() for v in vs]
+    pc, value = np.array(pairs, np.int64).reshape(-1, 2).T
+    roml, romh = _chips(pc, value)
+    keys = np.where(roml, "roml", "romh").astype(object) + (value >> 7).astype(str)
+    keys[~(roml | romh) | (value >> 7 == 0)] = None
+    on = {}
+    for a, key in zip(pc.tolist(), keys.tolist()):
+        on.setdefault(key if key in banks else None, set()).add(a)
+    pcs = (set(facts.starts) - set(facts.banks)) | on.pop(None, set())
+    seen = facts_oracle(facts)
+    return pcs, {
+        key: (bank_img, restrict(seen, on.get(key, ()))) for key, (bank_img, _) in banks.items()
+    }
+
+
+def restrict(given, pcs):
+    """The dejennings ``Oracle`` of ``given``'s facts of the starts ``pcs``: their execution,
+    edges from them, fetches, accesses and entries."""
+    pcs = frozenset(pcs)
+    return dataclasses.replace(
+        given,
+        executed=given.executed & pcs,
+        edges=frozenset(e for e in given.edges if e[0] in pcs),
+        fetches={a: v for a, v in given.fetches.items() if a in pcs},
+        accesses={k: v for k, v in given.accesses.items() if k[0] in pcs},
+        entries=given.entries & pcs,
+        entry_kinds={a: k for a, k in given.entry_kinds.items() if a in pcs},
+    )
+
+
+def cart_stages(img, stages_, pcs):
+    """The dejennings ``Stage``\\ s of a cartridge's run ``stages_`` (``freerun.Stage``) the
+    C64's listing takes: each stage's memory with bank 0 over the cartridge's windows
+    (:func:`settle`), its facts those of the starts ``pcs`` (:func:`banked`, :func:`restrict`)."""
+    out = []
+    for k, st in enumerate(stages_):
+        got = dejennings.Stage.of(st, k)
+        mem = _bank0(img, np.array(got.mem, np.uint8))
+        out.append(dataclasses.replace(got, mem=mem, oracle=restrict(got.oracle, pcs)))
+    return out
 
 
 def _beyond_dos(facts, model):
@@ -507,10 +612,11 @@ def sid_writes(
             song,
             play,
             frame_pc,
-            timed.cycles(inputs, img.header.get("clock") == "NTSC"),
+            timed.cycles(run_inputs(img, inputs), img.header.get("clock") == "NTSC"),
             drives,
             progress,
             detail,
+            _media(img),
         )
     except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError(str(e)) from e

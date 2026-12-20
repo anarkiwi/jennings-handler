@@ -5,7 +5,7 @@ of its own. Each capability it presents belongs to a library:
 
 | Step | Library call |
 |---|---|
-| Open containers | vagrant-moses `media.iter_prgs(..., disks=False, tapes=...)`: a CRT whole, a TAP's KERNAL files (`debug` and `serve`: the TAP whole); `images.disks.sniff` names a disk image's kind |
+| Open containers | vagrant-moses `media.iter_prgs(..., disks=False, tapes=...)`: a CRT whole, a TAP's KERNAL files (`debug`, `serve` and every run, `load.load_run`: the TAP whole, a KERNAL file only by `--file`); `images.disks.sniff` names a disk image's kind |
 | KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files into the set's `{name: bytes}` |
 | A disk image's files and disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81 or IMD; a KryoFlux set's `{name: bytes}`), decoded once: `media.iter_prgs` of that `Disk` lists its files, and a file keeps it as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |
 | Track map (`tracks`) | vagrant-moses `images.image.loads` (`from_kryoflux` over `images.disks.parse` for a stream set) into a `DiskImage`, or an `images.mfmcap.MfmDisk` for a D81 or IMD; `images.diskmap.disk_map` (`DiskMap.tracks` survey rows, a 1581's per cylinder and head; `regions` with `Kind`, `KIND_CLASS`, `Stability`), `image.track_name`, `gcr.sectors_per_track`, `sector.SectorError.dos_code` |
@@ -13,7 +13,7 @@ of its own. Each capability it presents belongs to a library:
 | The `$01` a PSID entry runs under | vagrant-moses `c64.psid_iomap` |
 | A player's `JMP` slot table at the load address as `slot` entries (optional, `[sid]` extra) | pysidtracker `slots.add_slots` |
 | PRG, snapshot, dump, raw | dejennings `load`, `load_bytes`, `Image` |
-| Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` on vagrant-moses' machine and ROMs |
+| Free-running observed facts | awhbitahl `freerun.run`, `resume`, `play` (a `.sid`'s songs in one call, `frames={song: N}` with `--songlengths`) on vagrant-moses' machine and ROMs |
 | Interrupt entries named `irq`/`nmi`, their beams | awhbitahl `Facts.entries` (from the run's entry events) as dejennings `Oracle.entry_kinds` (`sections.Stage.of` and `end_facts` for a program, `listing.facts_oracle` for a `.sid`) and `Image.entry` (for `--linear`); `Facts.entry_beams` as `cli.FrontEnd.notes` on the handler's row and `info` entry line |
 | The beam of each I/O access | awhbitahl `Facts.io_beams` as `cli.FrontEnd.notes` on the accessing instruction's row |
 | Keys, joysticks and RESTORE (`--keys`, `--joy`, `--restore`) | vagrant-moses `inputs.petscii`, `key_events`, `normalise`, the `JOY_*` bits; awhbitahl `freerun.frame_cycles` and `inputs=` on `run`, `resume`, `play`, `states`, `stages`, `who_writes`; `debug`: vagrant-moses `Machine.schedule_inputs` |
@@ -37,7 +37,9 @@ of its own. Each capability it presents belongs to a library:
 | CRT cartridges, static | vagrant-moses `cartridge.read_crt` (`Cartridge`, `Chip`, `HW_TYPES`); the app places each chip by window and bank (`media.windows`) as dejennings `Image`s, bank 0 the image and the others through `cli.FrontEnd.spaces`; entries from the CBM80 signature or the Ultimax vectors |
 | CRT in `debug` | vagrant-moses `Machine.attach_cartridge`, `reset`, `cart_state`, `cartridge_freeze`, `pages` (the cartridge's pages are `None`), `Stop.bank`, the `roml`/`romh`/`open` chips; the cartridge in `clone()` and `digest()` |
 | TAP in `debug` | vagrant-moses `tape.parse_tap`, `Machine.insert_tape`, `eject_tape` (rewind), `tape_play`, `tape_stop`, `tape_button`, `tape_position`, `tape_length`, `tape_motor`; the tape in `clone()` and `digest()`; a key or freeze starts new `Checkpoints` |
-| `--run` and the queries on a CRT, or a TAP taken whole | refused (`run.runnable`): awhbitahl `freerun` takes no cartridge or tape ([awhbitahl#56](https://github.com/anarkiwi/awhbitahl/issues/56)); a file picked from a TAP runs as a PRG |
+| `--run`, the queries, `ask` and `sidtrace` on a CRT or a TAP taken whole | awhbitahl `cartridge=`, `tape=` and `tape_play=` on `freerun.run`, `states`, `stages`, `who_writes` (`entry=None`: from the reset, or from `READY`); a tape's keys `run.TAPE_KEYS` unless `--keys` types some; `sidtrace` resets with the cartridge (`freerun.boot`'s reset) or presses the tape's PLAY (the run host's `buttons`); `run.runnable` refuses a hardware type vagrant-moses does not run (`cartridge.HW_TYPES`); a file picked from a TAP runs as a PRG |
+| A cartridge run's banks, each with its facts | awhbitahl `Facts.banks` (the packed mapping of each start; vagrant-moses `cartridge.mapping`), read through the C64's PLA by `run.banked`; each bank but 0 a `media.cart_spaces` image with the starts it ran (`run.restrict` of the run's `facts_oracle`) through `cli.FrontEnd.spaces`; the C64's listing the end state (or each stage, `run.cart_stages`) with bank 0 over its windows and the other starts |
+| A synth side's explanation (`why side:`, `--synth` notes) | awhbitahl `synth.explain(got, branch, target)` (`synthexplain.Explanation`), the search's records in `Synthesized.evidence` (`synthexplain.Evidence`); both in the `--save` pickles |
 | Step into, over, out, run to | vagrant-moses `Machine.run(limit, boundary=True)`, `drop_hits`, native `breakpoint` on the return or target pc |
 | Breakpoints | vagrant-moses `Machine.breakpoint`, `clear_breakpoint`, `last_stop` (`"break"`); conditions in the app |
 | Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`, `pending_break`; conditions in the app |
@@ -65,7 +67,8 @@ of the image for `--linear`, which takes no oracle; their beams are `Front.notes
 the handler's row and its `info` entry line, with the beams of each I/O access on the
 accessing instruction's row. The run's copies are `Front.copies`, added to `--copy`'s. Each
 drive that ran code outside its DOS ROM is `Front.spaces`, listed from its RAM at the run's end
-once, after the stages with `--stages` (dejennings lists another space once, not per stage). `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
+once, after the stages with `--stages` (dejennings lists another space once, not per stage);
+a cartridge run's banks but 0 come before them, each with the facts of the starts it ran. `--keys`, `--joy` and `--restore` give `jennings_handler.inputs`
 one list of input events in frames, placed in cycles by the image's clock for each run and for
 the `debug` session. `--drive` and `--no-drive` give `jennings_handler.drives` one list of
 drives next to it, led by the disk image the program was loaded from in drive 8. `where` and
@@ -80,3 +83,4 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 | vagrant-moses | `run_until_drive(unit, cycle, limit)` stopping the C64 at its first instruction start at or after `limit`, as `run(limit, boundary=True)` does | it stops at the first one after it, so a replay passes `limit - 1` |
 | vagrant-moses | a way to drop a drive's waiting step or run to a cycle without its waiting hits | `drop_hits(unit)` drops both, so the app drops a step left waiting only when no hit waits |
 | vagrant-moses | `binmon.serve` reporting the port it bound (port 0), or taking a bound listener | the tests pick a free port and bind it again |
+| awhbitahl | a cartridge run's edges, fetches and accesses keyed by bank (as `Facts.cart_reads` is), or the PLA's chip per mapping | `Facts.banks` gives each start's mappings alone: a start run from several banks takes every bank's edges and accesses into each bank's listing, and the app reads the chip from the mapping itself |

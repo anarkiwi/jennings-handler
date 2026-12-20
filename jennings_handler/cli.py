@@ -21,7 +21,7 @@ from dejennings.cli import main as dejennings_main
 
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import run
-from .load import load
+from .load import load, load_run
 
 __all__ = ["Front", "main"]
 
@@ -44,7 +44,9 @@ class Front(FrontEnd):
             help="run the program first on a C64 with ROMs and interrupts; its observed facts "
             "are the oracle (a .sid also gets darc-cyty extents of play's certified facts), and "
             "a program that is not a .sid is listed from the run's end state, reported on stderr; "
-            "a drive that ran code outside its DOS ROM is listed in its own address space",
+            "a drive that ran code outside its DOS ROM is listed in its own address space; a .crt "
+            "runs from its reset, each bank listed with its own facts, and a .tap from READY in "
+            "the datasette, LOAD and RUN typed unless --keys types",
         )
         group.add_argument(
             "--stages",
@@ -59,8 +61,8 @@ class Front(FrontEnd):
             type=int,
             default=FRAMES,
             metavar="N",
-            help="with --run: frames per song (.sid), else frames from the entry "
-            "(default %(default)s)",
+            help="with --run: frames per song (.sid), else frames from the entry, a cartridge's "
+            "reset or a tape's READY (default %(default)s)",
         )
         group.add_argument(
             "--song",
@@ -83,7 +85,7 @@ class Front(FrontEnd):
         drives.options(group)
 
     def load(self, args, loader, path, base, kind):
-        img = load(path, base, kind, args.file)
+        img = (load_run if args.run else load)(path, base, kind, args.file)
         if args.run:
             run.runnable(img)
         if img.kind == media.CRT and args.command == "info" and not args.json:
@@ -116,7 +118,7 @@ class Front(FrontEnd):
                 raise run.RunError("the run gives the facts: drop --facts")
             args.run_stages, state = _staged(img, args, progress)
             args.run_facts = run.joined(args.run_stages)
-            _spaces(args, state)
+            args.run_stages = _spaces(args, img, state, args.run_stages)
             if args.save:
                 args.analysis.observed = args.run_facts
             return None, []
@@ -125,10 +127,9 @@ class Front(FrontEnd):
             calls = run.documented_calls(img, args.songlengths, args.song)
         if run.program(img):
             staged, state = _staged(img, args, progress)
-            facts, observed = run.joined(staged), dejennings.end_facts(staged)
-            args.run_facts = facts
+            facts = args.run_facts = run.joined(staged)
             run.settle(img, state)
-            _spaces(args, state)
+            observed = dejennings.end_facts(_spaces(args, img, state, staged))
         else:
             frames = (
                 {s: n if n is not None else args.frames for s, n in calls.items()}
@@ -145,7 +146,7 @@ class Front(FrontEnd):
                 )
             observed = run.oracle(facts)
             args.run_facts = facts
-            _spaces(args, ends)
+            _spaces(args, img, ends)
         run.name_entries(img, facts)
         if args.synth or args.save:
             return _analysis(args, img, facts, observed, calls)
@@ -160,7 +161,7 @@ class Front(FrontEnd):
             return []
         if facts.copies_dropped:
             print("the run dropped %d copies" % facts.copies_dropped, file=sys.stderr)
-        return run.copies(facts)
+        return run.copies(facts, img)
 
     def spaces(self, args, img):
         return getattr(args, "run_spaces", None) or media.cart_spaces(img)
@@ -217,10 +218,17 @@ def _staged(img, args, progress):
     return staged, state
 
 
-def _spaces(args, ends):
-    """Keep the address spaces of the run's drives that ran code outside their DOS ROM, from
-    ``ends``, the run's end state (a ``.sid``'s per song)."""
-    args.run_spaces = run.drive_spaces(args.run_facts, ends, args.run_drives)
+def _spaces(args, img, ends, staged=()):
+    """Keep the address spaces of a cartridge's banks but 0, each with its own facts, and of
+    the run's drives that ran code outside their DOS ROM, from ``ends``, the run's end state
+    (a ``.sid``'s per song); the run's ``staged`` as the C64's listing takes them, a
+    cartridge's with bank 0 and its facts alone (:func:`run.banked`)."""
+    args.run_spaces = {}
+    if img.kind == media.CRT:
+        pcs, args.run_spaces = run.banked(img, args.run_facts)
+        staged = run.cart_stages(img, staged, pcs)
+    args.run_spaces.update(run.drive_spaces(args.run_facts, ends, args.run_drives))
+    return staged
 
 
 COMMANDS = {
