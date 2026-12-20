@@ -156,7 +156,12 @@ class Front(FrontEnd):
     def spaces(self, args, img):
         return getattr(args, "run_spaces", None) or media.cart_spaces(img)
 
+    def section_notes(self, args, img):
+        return getattr(args, "bank_notes", {})
+
     def notes(self, args, img):
+        if hasattr(args, "bank_notes"):
+            return args.bank_notes[img.space]
         facts = getattr(args, "run_facts", None)
         notes = {} if facts is None else run.beams(facts)
         if getattr(args, "synth", False):
@@ -233,7 +238,8 @@ def _spaces(args, img, ends, staged=()):
     cartridge's with bank 0 and its facts alone (:func:`run.banked`)."""
     args.run_spaces = {}
     if img.kind == media.CRT:
-        views, args.run_spaces = run.banked(img, args.run_facts)
+        args.bank_notes = {}
+        views, args.run_spaces = run.banked(img, args.run_facts, args.bank_notes)
         staged = run.cart_stages(img, staged, views)
     args.run_spaces.update(run.drive_spaces(args.run_facts, ends, args.run_drives))
     return staged

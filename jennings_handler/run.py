@@ -400,23 +400,6 @@ def beams(facts, views=None):
     return out
 
 
-def _rom_copier(pcs, mappings):
-    """bool array: whether each store of ``pcs`` ran from the KERNAL or BASIC ROM under its
-    packed ``mappings`` (``Facts.copy_pcs``: the CPU port's effective bits, with a cartridge's
-    EXROM, GAME and presence bits above them, vagrant-moses ``cartridge.mapping``): an
-    Ultimax cartridge maps neither ROM, a 16K one maps ROMH over BASIC."""
-    pcs, mappings = np.asarray(pcs, np.int64), np.asarray(mappings, np.int64)
-    region = np.zeros(len(pcs), np.int64)
-    for port in np.unique(mappings & 7):
-        sel = (mappings & 7) == port
-        region[sel] = memmap.region(pcs[sel], int(port))
-    cart = (mappings & 64) != 0
-    exrom, game = cart & ((mappings & 8) != 0), cart & ((mappings & 16) != 0)
-    kernal = (region == memmap.KERNAL) & ~(game & ~exrom)
-    basic = (region == memmap.BASIC) & ~game
-    return kernal | basic
-
-
 def copies(facts):
     """The ``dejennings.Copy``\\ s of observed ``facts``' copied runs: one per run and source,
     whether it was stored under I/O or not, as dejennings places a copy by its addresses
@@ -427,9 +410,12 @@ def copies(facts):
     sites = getattr(facts, "copy_pcs", None) or {}
     rows = facts.copies
     if sites:
-        keys = sorted(sites)
-        rom = _rom_copier([pc for pc, _ in keys], [m for _, m in keys])
-        rows = sorted(tuple(row) for key, kept in zip(keys, ~rom) if kept for row in sites[key])
+        rows = sorted(
+            tuple(row)
+            for (pc, mapping), blocks in sites.items()
+            if crt.chip_at(pc, mapping & 7, mapping)[0] not in ("kernal", "basic")
+            for row in blocks
+        )
     return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in rows))
 
 
@@ -475,44 +461,31 @@ def _bank0(img, mem):
     return mem
 
 
-def _chips(pcs, values):
-    """``(roml, romh)`` bool arrays: whether the CPU fetched each of ``pcs`` from the
-    cartridge's ROML or ROMH chip under the packed trace mapping ``values`` (``Facts.banks``,
-    vagrant-moses ``cartridge.mapping``): ROML at ``$8000`` with ``$01``'s LORAM and HIRAM
-    set in 8K and 16K modes, ROMH at ``$A000`` with HIRAM in 16K, both always in Ultimax
-    (ROMH at ``$E000``); cartridge RAM over ROML is neither."""
-    cart = (values & 64) != 0
-    port, exrom, game, ram = values & 7, (values & 8) != 0, (values & 16) != 0, (values & 32) != 0
-    ultimax = game & ~exrom
-    low = (pcs >= media.ROML) & (pcs < media.ROMH)
-    high = (pcs >= media.ROMH) & (pcs < media.ROMH + media.WINDOW)
-    roml = cart & ~ram & low & (ultimax | (exrom & ((port & 3) == 3)))
-    romh = cart & ((ultimax & (pcs >= media.ROMH_ULTIMAX)) | (exrom & game & high & (port & 2 > 0)))
-    return roml, romh
-
-
-def banked(img, facts):
-    """``(views, spaces)`` of a cartridge's run: ``views`` the ``(start, mapping)`` pairs of
-    observed ``facts`` the C64's listing takes, every start run outside the cartridge's chips
+def banked(img, facts, notes=None):
+    """``(views, spaces)`` of a cartridge run. Fill ``notes`` with beam annotations by section.
+    ``views`` holds the ``(start, mapping)`` pairs of
+    ``facts`` the C64's listing takes, every start run outside the cartridge's chips
     or from bank 0 under each mapping it ran under (``Facts.banks``; ``mapping`` None for a
     start the run kept none of), and ``spaces`` ``{key: (Image, Oracle)}`` of each bank but 0
     (:func:`media.cart_spaces`), keyed ``romlN`` or ``romhN``, with the facts of the starts
     the run fetched from that bank's chip under the mappings it fetched them under as its
     oracle (:func:`keyed`). A start run under several mappings is in each listing it ran in."""
     banks = media.cart_spaces(img)
-    pairs = [(pc, v) for pc, vs in facts.banks.items() for v in vs]
-    pc, value = np.array(pairs, np.int64).reshape(-1, 2).T
-    roml, romh = _chips(pc, value)
-    keys = np.where(roml, "roml", "romh").astype(object) + (value >> 7).astype(str)
-    keys[~(roml | romh) | (value >> 7 == 0)] = None
     on = {}
-    for a, v, key in zip(pc.tolist(), value.tolist(), keys.tolist()):
-        on.setdefault(key if key in banks else None, set()).add((a, v))
+    for pc, mappings in facts.banks.items():
+        for value in mappings:
+            chip, bank = crt.chip_at(pc, value & 7, value)
+            key = f"{chip}{bank}" if bank else None
+            on.setdefault(key if key in banks else None, set()).add((pc, value))
     mapped = {a for a, vs in facts.banks.items() if vs}
     views = on.pop(None, set()) | {(a, None) for a in set(facts.starts) - mapped}
-    return views, {
+    spaces = {
         key: (bank_img, keyed(facts, on.get(key, ()))) for key, (bank_img, _) in banks.items()
     }
+    if notes is not None:
+        notes.update({key: beams(facts, on.get(key, ())) for key in banks})
+        notes[img.space] = beams(facts, views)
+    return views, spaces
 
 
 def _grouped(rows):

@@ -1,6 +1,6 @@
 """Cartridge and tape images: static CRT banks and their entries, the errors of runs and
 listings that cannot take them, and debugger sessions with them attached. Every CRT and TAP
-is built here from original code (vagrant-moses ``write_crt``, ``kernal_tape``)."""
+uses test assembly (vagrant-moses ``write_crt``, ``kernal_tape``)."""
 
 import json
 
@@ -24,7 +24,7 @@ SIGNED = [".word $8009", ".word $8100", ".byte $C3,$C2,$CD,$38,$30"]
 
 
 def signed(*code, fill=0xFF):
-    """An 8 KiB ROML bank: the CBM80 header, ``code`` at the cold start, ``RTI`` at the warm
+    """A ROML bank: the CBM80 header, ``code`` at the cold start, ``RTI`` at the warm
     start."""
     lines = SIGNED + list(code)
     body = assemble({0x8000: lines})
@@ -46,7 +46,7 @@ def magic_desk():
 
 
 def banked_code(blocks):
-    """An 8 KiB ROML bank: the CBM80 header, ``RTI`` at the warm start and ``blocks``
+    """A ROML bank: the CBM80 header, ``RTI`` at the warm start and ``blocks``
     ``{org: statements}`` assembled over ``NOP``\\ s."""
     body = bytearray(b"\xea" * 0x2000)
     for org, lines in {0x8000: SIGNED, WARM: ["RTI"], **blocks}.items():
@@ -73,7 +73,7 @@ def normal(data=None, exrom=0, game=1, chips=None, hw=C.NORMAL):
 
 
 def ultimax_bank():
-    """An 8 KiB ROMH bank for Ultimax at $E000: reset at $E000 bumping $0400, IRQ and NMI
+    """A ROMH bank for Ultimax at $E000: reset at $E000 bumping $0400, IRQ and NMI
     vectors at $E010."""
     body = assemble({0xE000: ["INC $0400", "JMP $E000"], 0xE010: ["RTI"]})
     body = body.ljust(0x1FFA, b"\xff")
@@ -321,6 +321,8 @@ def test_an_edge_crossing_banks_is_listed_in_the_bank_it_left(write):
     first, second = out.split("; ==== roml1 (c64) ====\n")
     assert "800B  8D 00 DE         STA $DE00" in first and "800E  EA               NOP" in first
     assert "800B  4C 20 80  L800B: JMP L8020" in second
+    assert "write $DE00 at line" in first
+    assert "write $DE00 at line" not in next(r for r in second.splitlines() if r.startswith("800B"))
     assert "800E  4C 0B 80         JMP L800B" in second
 
 
@@ -648,3 +650,33 @@ def test_tape_keys_and_their_errors():
 def test_the_tape_command_takes_one_key(write):
     code, _, err = run_cli("debug", write("b.tap", border_tap()), "--do", "tape play stop")
     assert code == 1 and "tape [play|stop|rewind]" in err
+
+
+def test_same_io_site_has_only_the_current_chips_raster_positions():
+    img = jh.load_bytes(magic_desk(), name="m.crt")
+    zero, one, also_one = mapped(7, 0), mapped(7, 1), mapped(3, 1)
+    pc, irq = 0x800B, 0x8100
+    io = (pc, 0xD020, "write")
+    facts = Facts(
+        starts=[pc, irq, 0x1000],
+        banks={pc: [zero, one, also_one], irq: [zero, one]},
+        io_beams={io: [[20, 1], [30, 2]]},
+        bank_io_beams={
+            (*io, zero): [[20, 1]],
+            (*io, one): [[30, 2]],
+            (*io, also_one): [[30, 2], [25, 3]],
+        },
+        entry_beams={0x1000: [[99, 4]]},
+        bank_entry_beams={(irq, zero): [[10, 5]], (irq, one): [[50, 6]]},
+    )
+    notes = {}
+    run.banked(img, facts, notes)
+    assert notes["c64"] == {
+        pc: ["write $D020 at line 20 cycle 1"],
+        irq: ["line 10 cycle 5"],
+        0x1000: ["line 99 cycle 4"],
+    }
+    assert notes["roml1"] == {
+        pc: ["write $D020 at line 25 cycle 3, line 30 cycle 2"],
+        irq: ["line 50 cycle 6"],
+    }

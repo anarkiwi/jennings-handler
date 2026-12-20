@@ -280,7 +280,7 @@ def test_vic_stores_carry_the_register_before():
     s.watch(0xD020, cond="old == 9")
     assert s.cont(2000).reason == "limit" and s.peek(0xD020, "ram") == 9
     got = s.who(0xD020)
-    assert got.writer.pc == 0x100B
+    assert got.writer.pc == 0x1014
     assert got.target.tolist() == ["vic", "ram", "vic"]
     assert got.writes["value"].tolist() == [5, 9, 14]
     assert got.writes["pc"].tolist() == [0x1002, 0x100B, 0x1014]
