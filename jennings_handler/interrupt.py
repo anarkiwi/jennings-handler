@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from heapq import merge
 from itertools import takewhile, zip_longest
 from types import SimpleNamespace
+from pathlib import Path
 from operator import itemgetter
 
 from awhbitahl import freerun, peripherals, trace
@@ -18,7 +19,7 @@ from vagrant_moses import memmap
 
 from . import sidlog
 
-__all__ = ["record", "analyze", "SidError"]
+__all__ = ["record", "analyze", "verify_translation", "SidError"]
 
 
 def _dispatch(machine, end, vectors):
@@ -82,14 +83,19 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
     return marks, events if frame_pc is None else machine.events
 
 
-def _prepare(img, song, inputs, drives, detail):
+def _boot_song(img, song, detail):
     image = SidImage.from_bytes(img.sid)
-    cadence = host_cadence(image, subtune=song - 1)
     ntsc, tune_ntsc = _resolve_ntsc(image, None)
     chips = sidlog.make_chips(sidlog.devices(img), detail)
     machine = Machine(ntsc=ntsc, sids=chips)
     poweron = poweron_writes() if image.header.is_rsid else None
     start, _ = _boot(machine, image, song - 1, tune_ntsc, poweron)
+    return machine, start
+
+
+def _prepare(img, song, inputs, drives, detail):
+    cadence = host_cadence(img.sid, subtune=song - 1)
+    machine, start = _boot_song(img, song, detail)
     peripherals.prepare(machine, inputs, drives)
     return machine, start, cadence
 
@@ -171,7 +177,53 @@ def analyze(img, counts, inputs, drives, progress):
             machine, roms, end - start, progress=progress, end=drives
         )
         handlers, sites = _evidence(machine, scout, events, vectors, end, facts)
-        interrupts[song] = SimpleNamespace(startup=startup, handlers=handlers, sites=sites)
+        interrupts[song] = SimpleNamespace(
+            startup=startup, handlers=handlers, sites=sites, cycles=end - start
+        )
         observed = observed.union(facts)
     scope = ", ".join(f"song {s} for {n} frames" for s, n in counts.items())
     return SimpleNamespace(observed=observed, interrupts=interrupts, scope=scope), ends
+
+
+def verify_translation(img, song, cycles, library, progress=False):
+    """Compare a trusted native translation against the original CPU on independent clocks.
+
+    Use the cycle count from the song's interrupt analysis without external inputs.
+    Each checkpoint compares ordered SID bus transactions, device events and machine state.
+    """
+    if cycles < 1 or not 1 <= song <= img.header["songs"]:
+        raise ValueError("invalid song or cycle budget")
+    reference, start = _boot_song(img, song, True)
+    compiled = reference.clone()
+    library = Path(library).resolve(strict=True)
+    second = memmap.video(reference.ntsc).clock_hz
+    total = 0
+    with tqdm(
+        total=cycles, desc="verify", unit="cycle", unit_scale=True, disable=not progress
+    ) as meter:
+        for offset in range(0, cycles, second):
+            span = min(second, cycles - offset)
+            limit = start + offset + span
+            reference.run(limit)
+            compiled.run(limit, translation=library)
+            total = _checkpoint(reference, compiled, song, limit, total)
+            meter.update(span)
+    return total
+
+
+def _checkpoint(reference, compiled, song, limit, total):
+    for left, right in zip_longest(_writes(reference), _writes(compiled)):
+        if left != right:
+            raise ValueError(f"song {song} SID write {total+1}: {left} != {right}")
+        total += 1
+    if reference.events != compiled.events:
+        raise ValueError(f"song {song} interrupt events diverged by cycle {limit}")
+    reference.clear_events()
+    compiled.clear_events()
+    if (
+        reference.cycle != limit
+        or compiled.cycle != limit
+        or reference.canonical_state() != compiled.canonical_state()
+    ):
+        raise ValueError(f"song {song} machine state differs or stopped at cycle {limit}")
+    return total

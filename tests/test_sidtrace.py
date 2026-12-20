@@ -9,7 +9,8 @@ import zstandard
 from conftest import BASIC, PLAYER, SYS, prg, sid
 from test_cli import run_main
 
-from jennings_handler import playcoverage, psid, run, sidtrace
+from vagrant_moses.machine import Machine, NativeSid
+from jennings_handler import interrupt, playcoverage, psid, run, sidtrace
 from jennings_handler.load import load_bytes
 
 
@@ -241,3 +242,29 @@ def test_absolute_group_clock():
     marks = [200, 256, 543, 789]
     assert sidlog.group(writes, marks, 2, absolute=True) == [[w] for w in writes[:3]]
     assert sidlog.group(writes, marks, 2) == [[(11, 1, 2)], [(0, 1, 3)], [(12, 2, 4)]]
+
+
+def test_translation_checkpoint(tmp_path):
+    img = load_bytes(interrupt_sid("video_irq"))
+    with pytest.raises(ValueError, match="invalid song"):
+        interrupt.verify_translation(img, 0, 10, tmp_path)
+    with pytest.raises(FileNotFoundError):
+        interrupt.verify_translation(img, 1, 10, tmp_path / "absent")
+    left = Machine(sids={0xD400: NativeSid("6581", source=True)})
+    left.ram[0x1000:0x1008] = bytes.fromhex("a901 8d00d4 4c0010")
+    limit = left.reset(0x1000) + 100
+    right = left.clone()
+    original = left.clone()
+    original.run(limit)
+    changed = left.clone()
+    changed.ram[0x1001] = 2
+    left.run(limit)
+    right.run(limit)
+    changed.run(limit)
+    check = interrupt._checkpoint  # pylint: disable=protected-access
+    with pytest.raises(ValueError, match="SID write 1"):
+        check(original, changed, 1, limit, 0)
+    assert check(left, right, 1, limit, 0) > 0
+    right.ram[0x2000] = left.ram[0x2000] ^ 1
+    with pytest.raises(ValueError, match="machine state differs"):
+        check(left, right, 1, limit, 0)
