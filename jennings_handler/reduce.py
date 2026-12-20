@@ -17,7 +17,8 @@ import numpy as np
 from pypsid import SidFile
 from tqdm import tqdm
 
-from . import run
+from . import run, song as song_init
+from .load import sid_image
 
 FIELDS = {"songs": 14, "start_song": 16, "init": 10, "speed": 18}
 IO = tuple(range(*span) for span in run.VOLATILE)
@@ -50,14 +51,31 @@ def measure(raw, args):
     base = sid.load_address
     if not head.play_address or base + len(sid.image) > 65536:
         raise ValueError("need SID with play and contiguous image")
-    memory = bytes(base) + sid.image + bytes(65536 - base - len(sid.image))
+    img = sid_image(raw)
+    traces = []
     init = head.init_address or base
-    states = provenance.starts(memory, init, run.VOLATILE, range(head.songs))
+    states = song_init.starts(
+        img,
+        init,
+        head.play_address,
+        run.songs(img),
+        run.VOLATILE,
+        traces=traces,
+        limit=args.max_cycles,
+    )
     code = np.zeros(65536, bool)
     logs = []
     total = 0
-    for state in states:
-        _, init_log, init_code = _orbit(memory, init, state.label, 1, args)
+    for state, (trace, cycles) in zip(states, traces):
+        if cycles > args.mean_cycles:
+            raise ValueError(f"init at ${init:04X} exceeds mean cycle limit")
+        init_log = np.array(
+            [(pc << 17) | (store << 16) | a for (pc, store), at in trace.accesses for a in at],
+            dtype=np.uint64,
+        )
+        starts = np.zeros_like(code)
+        starts[trace.starts] = True
+        init_code = instruction_bytes(img.mem, starts)
         calls, play_log, play_code = _orbit(state.memory, head.play_address, 0, args.calls, args)
         total += calls
         logs.extend((init_log, play_log))

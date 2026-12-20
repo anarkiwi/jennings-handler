@@ -54,7 +54,7 @@ KINDS = ("r", "w", "rw")
 FUNCTIONS = VIEWS
 _JSR = 0x20
 _NAMED = {**vroms.BASIC_ROUTINES, **vroms.KERNAL_ROUTINES}
-#: Where a write's ``old`` is the RAM byte under the chip, not the byte it replaced.
+#: Where a write's ``old`` is the RAM byte under the chip.
 NO_OLD = ("sid", "io1", "io2")
 _NO_OLD = np.isin(smc.TARGETS, NO_OLD)
 
@@ -162,6 +162,7 @@ class Session(Expansion, DriveStops):
         self.cart, self.tape = machine.cart_state() is not None, None
         self._live, self.cps, self.refused = machine, None, None
         self._dstops, self._hist = [], {}
+        self._controls = []
         try:
             peripherals.attach(machine, drives)
         except (ValueError, RomFetchError, NotImplementedError) as e:
@@ -222,8 +223,7 @@ class Session(Expansion, DriveStops):
         m = Machine(ntsc=ntsc, roms=roms)
         if stub:
             _place(m, img)
-            m.reset((regs["pc"] - 1) & 0xFFFF)
-            m.run_program(Program(STEP_BUDGET).step(1))
+            m.reset(regs["pc"])
         else:
             kernal.boot(m)
             _place(m, img)
@@ -285,7 +285,7 @@ class Session(Expansion, DriveStops):
         return int(f), int(line), int(lc)
 
     def _decode_cycle(self):
-        return self.m.cycle - 1
+        return self.m.cycle - int(not self.m.reset_pending)
 
     def peek(self, addr, view="cpu", unit=...):
         """The byte at ``addr`` in ``view`` of CPU ``unit`` (default the current one), or None.
@@ -476,10 +476,11 @@ class Session(Expansion, DriveStops):
         """
         m = self.m
         start = m.cycle
+        limit = start + 1 + int(m.reset_pending)
         while True:
             self._drop()
-            m.run(start + 1, boundary=True)
-            if m.cycle > start or m.jammed:
+            m.run(limit, boundary=True)
+            if m.cycle >= limit or m.jammed:
                 break
         self._drop()
         return not m.jammed
@@ -491,17 +492,18 @@ class Session(Expansion, DriveStops):
 
         A drive's step that enters an interrupt handler stops there as ``interrupt``.
         """
-        hit = None
         for _ in range(n):
             if self.cpu is not None:
                 hit = drive_step(self.m, self.cpu, self.m.cycle + STEP_BUDGET, self.units)
                 if hit is None:
                     return self._stop("limit")
+                if hit.reason == "interrupt":
+                    return self._stop(
+                        "interrupt", tag(self.cpu) + entered(self.m, self.cpu, hit.pc)
+                    )
             elif not self._step1():
                 return self._stop("jam")
             self._mark()
-        if hit is not None and hit.reason == "interrupt":
-            return self._stop("interrupt", tag(self.cpu) + entered(self.m, self.cpu, hit.pc))
         return self._stop("step")
 
     def next(self, n=1, limit=None):
@@ -511,6 +513,8 @@ class Session(Expansion, DriveStops):
         for _ in range(n):
             if self.peek(self.pc) != _JSR:
                 stop = self.step()
+                if stop.reason != "step":
+                    return stop
                 continue
             ret = (self.pc + 3) & 0xFFFF
             extra = {(self.cpu, ret): self._sp_at_or_above(self.regs()["sp"])}
@@ -599,7 +603,8 @@ class Session(Expansion, DriveStops):
         m = self.m
         while m.cycle < end:
             before = m.cycle
-            m.run(before + 1, boundary=True)
+            pending = m.reset_pending
+            m.run(before + 1 + int(pending), boundary=True)
             if m.jammed:
                 return self._stop("jam")
             hit = m.last_stop
@@ -608,7 +613,7 @@ class Session(Expansion, DriveStops):
                 stop = self._broken(hit.unit) if hit.reason == "break" else None
             if stop is not None:
                 return stop
-            if m.cycle == before or not self._settled(hit):
+            if m.cycle <= before + int(pending) or not self._settled(hit):
                 continue
             if until():
                 return self._stop(done)
@@ -711,11 +716,11 @@ class Session(Expansion, DriveStops):
         cps = self._reverse("reverse execution")
         if self.cpu is not None:
             return self._dback(cps, self.cpu, n)
-        try:
-            self._replay(cps.step_back, n)
-        except ValueError:
+        cycle = self._back_cycle(cps, n)
+        if cycle is None:
             self._replay(cps.seek, cps.start)
             return self._stop("start")
+        self._replay(cps.seek, cycle)
         return self._stop("back")
 
     def seek(self, cycle):
@@ -736,9 +741,10 @@ class Session(Expansion, DriveStops):
     def _replay(self, how, arg):
         """``how(arg)``, a replay of the checkpoints, keeping each drive's history up to where
         it stands after it."""
-        before = {unit: self._history(unit) for unit in self.units}
+        before = {unit: self._history(unit) for unit in (None, *self.units)}
         try:
             how(arg)
+            self._reversed_at = self.m.cycle
         except Nondeterministic as e:
             raise SessionError("replay diverged from the run: %s" % e) from e
         finally:
@@ -792,8 +798,8 @@ class Session(Expansion, DriveStops):
         if self.cpu is not None:
             raise SessionError("profile: the C64's CPU only (cpu c64)")
         m = self.m
-        end = m.cycle + cycles
-        pbar = tqdm(total=cycles, disable=not self.progress, unit="cyc", unit_scale=True)
+        end = m.cycle + cycles + int(m.reset_pending)
+        pbar = tqdm(total=end - m.cycle, disable=not self.progress, unit="cyc", unit_scale=True)
         m.profile_arm()
         try:
             while m.cycle < end and not m.jammed:
@@ -813,17 +819,20 @@ class Session(Expansion, DriveStops):
 
     # Serving
 
-    def serve(self, host=LOOPBACK, port=PORT, history=MONITOR_HISTORY):
+    def serve(self, host=LOOPBACK, port=PORT, history=MONITOR_HISTORY, ready=None):
         """Serve the live machine to VICE binary-monitor clients until one sends QUIT
         (vagrant-moses ``binmon.serve``); a client may change anything, so the reverse
         history, ``who`` and the drives' histories start anew where it leaves the machine."""
         self._disarm()
         try:
-            self._host(lambda m: binmon.serve(m, host, port, history=history))
+            self._drop()
+            binmon.serve(self.m, host, port, history=history, ready=ready)
         except OSError as e:
             raise SessionError("serve %s:%d: %s" % (host, port, e)) from e
-        finally:
-            self._record({})
+        self._controls.clear()
+        self._hist.clear()
+        if self.cps is not None:
+            self.cps = self._checkpoints(self.m)
 
 
 def _set_watch(m, w):

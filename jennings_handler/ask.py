@@ -79,6 +79,8 @@ def _answer(img, args):
     if key == "fact" and value.endswith("@synthetic"):
         observed = run.observe(img, frames, args.song, **options)
         analysis = proof.analyze(img, observed, args.song, calls, args.workers)
+        if analysis.synthetic is None:
+            raise run.RunError("banked play does not support synthesis")
         return (_fact(analysis.synthetic.facts, value.removesuffix("@synthetic")), value), scope
     if key == "open":
         n = int(value) if value else calls

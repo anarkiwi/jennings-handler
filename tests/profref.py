@@ -29,7 +29,7 @@ def frames(pc, sp, pushed):
 def reference(m, cycles, chunk):
     """Run machine ``m`` ``cycles`` cycles, ``chunk`` at a time, under a decode hook: the
     :class:`~jennings_handler.session.Profile` of its routines and decode lines."""
-    rows = [(m.cycle - 1, m.mpu.pc, m.mpu.sp, 0)]
+    rows = [] if m.reset_pending else [(m.cycle - 1, m.mpu.pc, m.mpu.sp, 0)]
     ram = m.ram
 
     def hook(mc):
@@ -37,7 +37,7 @@ def reference(m, cycles, chunk):
         pushed = ram[0x100 | ((sp + 1) & 0xFF)] | ram[0x100 | ((sp + 2) & 0xFF)] << 8
         rows.append((mc.cycle, mc.mpu.pc, sp, pushed))
 
-    end = m.cycle + cycles
+    end = m.cycle + cycles + int(m.reset_pending)
     m.set_decode_hook(hook)
     try:
         while m.cycle < end and not m.jammed:

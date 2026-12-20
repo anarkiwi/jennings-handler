@@ -1,13 +1,13 @@
 """The expansion port and the datasette of a debugger session: a cartridge attached and reset
 (vagrant-moses ``Machine.attach_cartridge``), a tape inserted on a booted C64
-(``insert_tape``), their state, and the freeze button and tape keys, which a replay cannot
-repeat, so the session's reverse history starts anew after each."""
+(``insert_tape``), their state, and replayable freeze and tape controls."""
 
 from __future__ import annotations
 
+from collections import Counter
+
 from awhbitahl import freerun
 from vagrant_moses import kernal
-from vagrant_moses import memmap as mm
 from vagrant_moses.machine import Machine
 from vagrant_moses.roms import RomFetchError
 
@@ -28,18 +28,14 @@ class SessionError(RuntimeError):
 
 class Expansion:
     """A session's cartridge and tape: ``cart`` whether one is attached, ``tape`` the TAP's
-    bytes (None for none). The session gives ``m``, ``_drop`` and ``_checkpoints``."""
+    bytes (None for none). The session gives ``m`` and ``cps``."""
 
     cart = False
     tape = None
     cps = None
+    _controls = None
+    _reversed_at = None
     m = None
-
-    def _drop(self):
-        raise NotImplementedError
-
-    def _checkpoints(self, machine):
-        raise NotImplementedError
 
     @classmethod
     def from_media(cls, img, stub=False, **kw):
@@ -56,8 +52,7 @@ class Expansion:
         try:
             if img.kind == media.CRT:
                 m.attach_cartridge(img.crt)
-                m.reset(m[mm.CPU_RESET_VECTOR] | m[mm.CPU_RESET_VECTOR + 1] << 8)
-                m.run(m.cycle + 1, boundary=True)
+                m.reset()
             else:
                 kernal.boot(m)
                 m.insert_tape(img.tap)
@@ -84,9 +79,13 @@ class Expansion:
         return self.cart_state()["bank"]
 
     def freeze(self):
-        """Press the cartridge's freeze button (:meth:`_host`)."""
+        """Press the cartridge's freeze button."""
         self.cart_state()
-        self._host(lambda m: m.cartridge_freeze())
+        try:
+            self.m.cartridge_freeze()
+        except ValueError as e:
+            raise SessionError(str(e)) from e
+        self._remember(("freeze",))
 
     def tape_state(self):
         """``{button, position, length, motor}`` of the datasette, in pulses."""
@@ -101,26 +100,53 @@ class Expansion:
         }
 
     def tape_key(self, key):
-        """Press ``play`` or ``stop``, or ``rewind`` (:data:`TAPE_KEYS`; :meth:`_host`)."""
+        """Press play or stop, or rewind to pulse zero with the keys released."""
         self.tape_state()
         if key not in TAPE_KEYS:
             raise SessionError("no tape key %r: one of %s" % (key, ", ".join(TAPE_KEYS)))
-        tape = self.tape
+        if key == "rewind":
+            self.m.tape_stop()
+            self.m.tape_seek(0)
+            self._remember(("tape", "stop"), ("tape", "seek", 0))
+        else:
+            (self.m.tape_play if key == "play" else self.m.tape_stop)()
+            self._remember(("tape", key))
 
-        def rewind(m):
-            m.eject_tape()
-            m.insert_tape(tape)
+    def tape_seek(self, pulse):
+        """Position the head at a pulse boundary, leaving the keys alone."""
+        if not 0 <= pulse <= self.tape_state()["length"]:
+            raise SessionError("tape pulse out of range: %d" % pulse)
+        self.m.tape_seek(pulse)
+        self._remember(("tape", "seek", pulse))
 
-        acts = {"play": lambda m: m.tape_play(), "stop": lambda m: m.tape_stop(), "rewind": rewind}
-        self._host(acts[key])
+    def _remember(self, *actions):
+        """Schedule host controls on each saved replay base in command order."""
+        if self.cps is None:
+            return
+        events = [(self.m.cycle, *action) for action in actions]
+        abandoned = []
+        cut = self.m.cycle + int(self._reversed_at != self.m.cycle)
+        self._reversed_at = None
+        while self._controls and self._controls[-1][0] >= cut:
+            abandoned.append(self._controls.pop())
+        if abandoned:
+            _unschedule(self.m, abandoned)
+        self._controls.extend(events)
+        for i, cp in enumerate(self.cps.saved):
+            if abandoned:
+                _unschedule(cp.state, abandoned)
+            cp.state.schedule_inputs(events)
+            self.cps.saved[i] = cp._replace(digest=cp.state.digest())
 
-    def _host(self, act):
-        """Do ``act(machine)`` to the live machine where it stands; a replay cannot repeat
-        it, so the reverse history and ``who`` start anew from here."""
-        self._drop()
-        try:
-            act(self.m)
-        except ValueError as e:
-            raise SessionError(str(e)) from e
-        if self.cps is not None:
-            self.cps = self._checkpoints(self.m)
+
+def _unschedule(machine, abandoned):
+    """Remove later interactive events, preserving scripted events at the same cycle."""
+    removed = Counter(abandoned)
+    keep = []
+    for event in reversed(machine.inputs):
+        if removed[event]:
+            removed[event] -= 1
+        else:
+            keep.append(event)
+    machine.clear_inputs()
+    machine.schedule_inputs(keep[::-1])

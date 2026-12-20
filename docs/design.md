@@ -28,7 +28,9 @@ of its own. Each capability it presents belongs to a library:
 | The run's end state, a jammed CPU | awhbitahl `freerun.stages(..., end=True)`: the stages and the end `RunState` (registers, `$00`/`$01`, RAM, `jammed`, beam, drives) from one replay |
 | The end state's facts, each address by its last generation | dejennings `end_facts` over awhbitahl `freerun.stages` |
 | Stages and their listings (`--stages`) | awhbitahl `freerun.stages` (`Stage`: cut `pc`, `cycle`, `end`, `facts`, `state`) into dejennings `cli.FrontEnd.stages`, read by `sections.Stage.of` and listed by `sections.listings(stages=...)` |
-| Start states, certified facts | awhbitahl `provenance.starts`; `facts.certify(..., values=True, calls=[N or None per state], workers=N)`, one call over every song (awhbitahl 0.8.0's planned pipeline) through `jennings_handler.workers.certify`; `--workers` its threads (awhbitahl 0.8.11) |
+| Start states, certified facts | `song.starts` supplies a vagrant-moses C64 to awhbitahl `provenance.starts`. `workers.certify` uses `facts.certify` for flat play and `runfacts.certify(machine=...)` with vagrant-moses page maps for banked play. |
+| Disk directory and file creation | vagrant-moses `media.read_directory`, `format`, `write_file` and `write_p00` |
+| Observed data types | darc-cyty `typed.rows` on end or stage facts, plus mapped colour RAM from `Facts.io_beams` |
 | Memory objects, presentation extents | darc-cyty `extents.layout(...).extents()` (device names from vagrant-moses `regnames.lookup`) |
 | BASIC RSID | pypsid `SidHeader.is_basic` |
 | Coverage listings and sites | `jennings_handler.listing` (dejennings `descend`, `text`), awhbitahl's coverage sidecars and `runfacts.certify(..., calls=N).accesses` (length mode) |
@@ -36,7 +38,7 @@ of its own. Each capability it presents belongs to a library:
 | Debug session: boot, place, enter | vagrant-moses `kernal.boot`, `kernal.load_prg`, `Machine.reset`, `roms.rom_less` (`--stub`) |
 | CRT cartridges, static | vagrant-moses `cartridge.read_crt` (`Cartridge`, `Chip`, `HW_TYPES`); the app places each chip by window and bank (`media.windows`) as dejennings `Image`s, bank 0 the image and the others through `cli.FrontEnd.spaces`; entries from the CBM80 signature or the Ultimax vectors |
 | CRT in `debug` | vagrant-moses `Machine.attach_cartridge`, `reset`, `cart_state`, `cartridge_freeze`, `pages` (the cartridge's pages are `None`), `Stop.bank`, the `roml`/`romh`/`open` chips; the cartridge in `clone()` and `digest()` |
-| TAP in `debug` | vagrant-moses `tape.parse_tap`, `Machine.insert_tape`, `eject_tape` (rewind), `tape_play`, `tape_stop`, `tape_button`, `tape_position`, `tape_length`, `tape_motor`; the tape in `clone()` and `digest()`; a key or freeze starts new `Checkpoints` |
+| TAP in `debug` | vagrant-moses `tape.parse_tap`, `Machine.insert_tape`, `tape_seek`, `tape_play`, `tape_stop`, `tape_button`, `tape_position`, `tape_length`, `tape_motor`; the tape in `clone()` and `digest()`; each checkpoint replays tape controls and freeze through `schedule_inputs` |
 | `--run`, the queries, `ask` and `sidtrace` on a CRT or a TAP taken whole | awhbitahl `cartridge=`, `tape=` and `tape_play=` on `freerun.run`, `states`, `stages`, `who_writes` (`entry=None`: from the reset, or from `READY`); a tape's keys `run.TAPE_KEYS` unless `--keys` types some; `sidtrace` resets with the cartridge (`freerun.boot`'s reset) or presses the tape's PLAY (the run host's `buttons`); `run.runnable` refuses a hardware type vagrant-moses does not run (`cartridge.HW_TYPES`); a file picked from a TAP runs as a PRG |
 | A cartridge run's banks, each with its facts | awhbitahl `Facts.banks` (the packed mappings of each start; vagrant-moses `cartridge.mapping`), read through the C64's PLA by `run.banked` into `(start, mapping)` views per bank; each bank but 0 a `media.cart_spaces` image whose oracle is `run.keyed` of its views (awhbitahl `Facts.bank_edges`, `bank_fetches`, `bank_accesses`, an edge belonging to the mapping it leaves) through `cli.FrontEnd.spaces`; the C64's listing the end state (or each stage, `run.cart_stages`) with bank 0 over its windows and `run.keyed` of the other views |
 | A synth side's explanation (`why side:`, `--synth` notes) | awhbitahl `synth.explain(got, branch, target)` (`synthexplain.Explanation`), the search's records in `Synthesized.evidence` (`synthexplain.Evidence`); both in the `--save` pickles |
@@ -44,16 +46,16 @@ of its own. Each capability it presents belongs to a library:
 | Breakpoints | vagrant-moses `Machine.breakpoint`, `clear_breakpoint`, `last_stop` (`"break"`); conditions in the app |
 | Read and write watchpoints | vagrant-moses `Machine.watchpoint(..., dummy=)`, `clear_watchpoint`, `last_stop` (`targets`, `write`, `chip`), `pending_hits`, `pending_break`; conditions in the app |
 | Who wrote this | vagrant-moses SMC `Recorder.watch`, `writes` (each row's `target`, `smc.TARGETS`), `writer` on a clone of the start (`Checkpoints.first()`) |
-| Reverse step, seek (drives attached too) | jennings `replay.Checkpoints` (`step_back`, `seek`, `Nondeterministic`, `run=`, `pin_first`, `first()`, `start`) over vagrant-moses `Machine.clone()`, `digest()`, `run(limit, boundary=True)` |
+| Reverse step, seek (drives attached too) | jennings `replay.Checkpoints` (`seek`, `run=`, `pin_first`, `first()`, `start`) over vagrant-moses `Machine.history_arm`, `history`, `clone()`, `digest()`, `run(limit, boundary=True)` |
 | Registers, beam, banked memory | vagrant-moses `mpu`, `beam`, `memmap.region`, `Program.ldio`, the ROMs by base |
 | Profile | vagrant-moses native call-stack profile (`profile_arm`, `profile`: `profile.Profile` `routines`, `routine_raster`; `profile_disarm`); routine names from `roms.KERNAL_ROUTINES`, `BASIC_ROUTINES` |
 | Disassembly in the session | dejennings `insn_text` |
 | The current CPU: a drive's registers and memory | vagrant-moses `Machine.drive_cpu`, `drive_read`; its names and views from dejennings `space.space(MODEL)` (`hardware_name`, `region`) |
 | Drive breakpoints and watchpoints | vagrant-moses `Machine.drive_breakpoint`, `drive_clear_breakpoint`, `drive_watchpoint(..., dummy=)`, `drive_watchpoints`, `drive_clear_watchpoint`; `last_stop` (`unit`, `chip` from `machine.DRIVE_CHIPS`, `cycle` the drive's), `pending_hits(unit)`, `pending_break(unit)`, `drop_hits(unit)`; conditions in the app |
-| Drive step, over, out, run to | vagrant-moses `drive_step(unit, limit)` (`Stop.reason` `step` or `interrupt`), `pending_step(unit)`, `drop_hits(unit)`; a drive breakpoint for `until` and `next`'s return |
+| Drive step, over, out, run to | vagrant-moses `drive_step(unit, limit)` (`Stop.reason` `step` or `interrupt`), `pending_step(unit)`, `drop_hits(unit, hits=False)`; a drive breakpoint for `until` and `next`'s return |
 | Checkpoints at drive stops | jennings `Checkpoints(run=...)`: a replay reaching such a checkpoint's C64 cycle runs to it by vagrant-moses `run_until_drive(unit, cycle, limit)` |
 | Drive reverse step | vagrant-moses `drive_history_arm`, `drive_history` on the live machine (kept across replays), else on a clone of a checkpoint run to the drive's cycle (`run_until_drive`); jennings `Checkpoints.seek`, then `run_until_drive` to the target |
-| VICE binary-monitor server (`serve`, `debug`'s `serve`) | vagrant-moses `binmon.serve` on the session's machine; a client's changes start new `Checkpoints` |
+| VICE binary-monitor server (`serve`, `debug`'s `serve`) | vagrant-moses `binmon.serve(ready=...)` on the session's machine; a client's changes start new `Checkpoints` |
 | Who wrote a drive byte | vagrant-moses `drive_watchpoint(unit, addr, addr, "w", dummy=True)` on a clone of the start (`Checkpoints.first()`) |
 
 The app's `Front` is a dejennings `cli.FrontEnd`: it adds the app's options to dejennings'
@@ -78,8 +80,4 @@ drives next to it, led by the disk image the program was loaded from in drive 8.
 
 | Library | Hook | Why |
 |---|---|---|
-| vagrant-moses | the freeze button and tape keys as scheduled input events (`schedule_inputs`) | they act on the live machine outside any replay, so the session's reverse history restarts after each |
-| vagrant-moses | `tape_rewind` (or a tape position setter) | `tape rewind` ejects and inserts the tape again |
-| vagrant-moses | a way to drop a drive's waiting step or run to a cycle without its waiting hits | `drop_hits(unit)` drops both, so the app drops a step left waiting only when no hit waits |
-| vagrant-moses | `binmon.serve` reporting the port it bound (port 0), or taking a bound listener | the tests pick a free port and bind it again |
-| darc-cyty | a layout of awhbitahl's port-banked facts (`runfacts.certify(..., machine=)`, which gives no `slots` or value facts) | play is certified flat, so a tune that switches `$01` to play from RAM under a ROM is certified as if that RAM were always mapped |
+| awhbitahl | Per-operand and cell value facts for banked play | Banked layouts consume per-instruction accesses. Value queries and synthesis need the additional evidence. |

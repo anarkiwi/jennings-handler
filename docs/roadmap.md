@@ -21,7 +21,6 @@ packer families and tape loaders with format-specific evidence and negative fixt
 - **Output (D5, D6, D9, G8):** a project file with comments and labels, label export, KickAss,
   64tass and ca65 with proven round trips, HTML and `dot`, symbols in.
 - **Front ends (G4, G5, G7):** a live listing, a VICE binary-monitor client, a DAP adapter.
-- **Media (P10, P13, P18):** loader-family identification, listing a freezer's Ultimax handler at `$E000`, a VIC
-  picture.
+- **Media (P10, P18):** loader-family identification and VIC rendering.
 - **Layouts (D7, D8):** extend straight-line return-frame handling to data-dependent
-  routines and recover semantic data types from the observed extents available under P19.
+  routines and extend observed types to text, character sets and bitmaps.

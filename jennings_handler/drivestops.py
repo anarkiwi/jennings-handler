@@ -14,7 +14,7 @@ __all__ = ["DriveStops", "HISTORY", "STEP_BUDGET"]
 
 #: The cycles one instruction may take, stalls included.
 STEP_BUDGET = 1 << 16
-#: Instruction starts each drive's history keeps for reverse steps.
+#: Instruction starts each CPU's history keeps for reverse steps.
 HISTORY = 4096
 
 
@@ -60,9 +60,11 @@ class DriveStops:
             _boundary(m, limit)
 
     def _record(self, before):
-        """Arm each drive's instruction history on the live machine, keeping the starts of
-        ``before`` (``{unit: [(cycle, pc)]}``) that ran before where the drive stands now."""
+        """Arm each CPU's instruction history on the live machine, keeping the starts of
+        ``before`` (``{unit: [(cycle, pc)]}``) that ran before where the CPU stands now."""
         m = self.m
+        self._hist[None] = [r for r in before.get(None, ()) if r[0] < m.cycle - 1]
+        m.history_arm(HISTORY)
         for unit in self.units:
             now = m.drive_cpu(unit)[6]
             self._hist[unit] = [r for r in before.get(unit, ()) if r[0] < now]
@@ -70,12 +72,15 @@ class DriveStops:
         self._hm = m
 
     def _history(self, unit):
-        """``[(cycle, pc)]`` of the instruction starts drive ``unit`` ran before where it
+        """``[(cycle, pc)]`` of the instruction starts CPU ``unit`` ran before where it
         stands, oldest first, as far back as the live history and the replays before it go."""
         m = self.m
-        if self._hm is not m or not m.drive_history_armed(unit):
+        if self._hm is not m or not (
+            m.history_armed if unit is None else m.drive_history_armed(unit)
+        ):
             return []
-        rows = [(r.cycle, r.pc) for r in m.drive_history(unit)]
+        history = m.history() if unit is None else m.drive_history(unit)
+        rows = [(r.cycle, r.pc) for r in history]
         if len(rows) >= HISTORY:
             return rows
         return (self._hist.get(unit, []) + rows)[-HISTORY:]
@@ -90,6 +95,27 @@ class DriveStops:
         if hit is not None and hit.unit is not None:
             self._dstops.append((cycle, hit.unit, m.drive_cpu(hit.unit)[6]))
         self._reverse("checkpoints").checkpoint()
+
+    def _back_cycle(self, cps, n):
+        """The Nth previous C64 decode boundary, from the live ring or native replay."""
+        rows = self._history(None)
+        end = self.m.cycle
+        check = None
+        for cp in reversed(cps.saved):
+            if cp.cycle < end:
+                if check is None and len(rows) >= n and rows[-n][0] >= cp.cycle - 1:
+                    return _boundary_cycle(cp, rows[-n][0])
+                clone = cp.state.clone()
+                clone.history_arm(min(n, end - cp.cycle))
+                self._run_to(clone, end)
+                if check is not None and clone.digest() != check:
+                    raise SessionError("replay diverged from the run at cycle %d" % end)
+                starts = clone.history()
+                if len(starts) >= n:
+                    return _boundary_cycle(cp, starts[-n].cycle)
+                n -= len(starts)
+            end, check = cp.cycle, cp.digest
+        return None
 
     def _dback(self, cps, unit, n):
         rows = self._history(unit)
@@ -144,6 +170,13 @@ class DriveStops:
         if self.m.run_until_drive(unit, cycle) != "reached":
             raise SessionError("replay of drive %d missed its cycle %d" % (unit, cycle))
         return True
+
+
+def _boundary_cycle(cp, fetch):
+    """After an opcode fetch the machine clock points one cycle past it."""
+    if cp.state.reset_pending and fetch == cp.cycle:
+        return cp.cycle
+    return fetch + 1
 
 
 def _boundary(m, limit):

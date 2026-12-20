@@ -123,18 +123,28 @@ ranges are excluded. The end listing uses the latest generation at each site.
 With `--stages` each stage has its own rows. These rows describe access coverage
 during this run. They give no guarantee about the full size of a table.
 
-For a `.sid` with a play address, play is also certified from every song's start state (awhbitahl
-`provenance.starts`), all songs in one `facts.certify(..., values=True, calls=[...], workers=N)` (awhbitahl
-0.8.0's planned pipeline; *Workers* below): a song certifies every call, or, where its play-call count
-`run.extents(..., calls={song: N})` is given, its first `N` calls (awhbitahl length mode); each
-song's state keeps its own scope. The scope held per song goes to stderr. darc-cyty's layout
-of the certified facts gives its presentation extents (`Layout.extents`) to dejennings, so the
-tables play reads are listed as data rows with their strides and split word tables. When play can't be certified, the reason
-goes to stderr and the listing has no extents. Play is certified over one flat 64 KiB address
-space, so a tune that switches `$01` to play from RAM under a ROM is certified as if that RAM
-were always mapped: awhbitahl's port-banked route (`runfacts.certify(..., machine=)`) gives no
-`slots` or value facts, which darc-cyty's layout needs. `--run` gives the facts itself, so it
-can't be combined with `--facts`.
+For a `.sid` with a play address, each selected song starts from its own
+copy of a booted C64. Init runs with the song index in A and the header's
+clock and SID configuration. Raster waits and SID reads use the running
+chips. The proof, listing and reducer share this initialization. The start
+state records RAM, the processor port direction and play mapping, init
+stores and the ordered I/O log.
+
+Play certification covers every call, or the first N calls for songs with
+a specified count. The command prints each song's scope to stderr.
+A flat certificate is used only when its accesses and instruction fetches
+allow it. Calls touching the CPU port or reading the BASIC or KERNAL
+windows, including RAM under ROM, use awhbitahl's banked orbit. It takes
+the play entry mapping and tracks port changes across calls. Mapped I/O
+is output-only on this route. A read of a mapped device prevents a banked
+certificate. The listing reports certification failures on stderr.
+
+darc-cyty builds the layout from the certified accesses. The flat route
+can also recover table strides and split words from per-operand facts.
+Banked certificates retain bank-specific fetches and accesses in saved
+facts. They support `why` on addresses and instructions, but provide no
+per-operand or cell values for `cell:`, `--synth` or `@synthetic`.
+`--run` cannot be combined with `--facts`.
 
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
 `freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
@@ -514,6 +524,7 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `cart` | the cartridge's state (`cart_state()`: bank, mode, EXROM/GAME, enabled, RAM, NMI, the last register writes) |
 | `freeze` | press the cartridge's freeze button (Action Replay) |
 | `tape [play\|stop\|rewind]` | press a datasette key (`rewind` puts the tape back at its start, keys up); the button, position and length in pulses, and the motor |
+| `tape seek PULSE` | position the tape at a zero-based pulse or its end, leaving the button unchanged |
 
 A stop prints its reason (`step`, `interrupt`, `break`, `watch`, `done`, `limit`, `jam`, `back`,
 `start`),
@@ -524,9 +535,12 @@ With a cartridge, a stop whose pc lies in its windows, or a watch hit on them, e
 bank (`break $8009 (bank 1)`), a watch hit names the chip (`$8008 read $30 roml by $FD07`), and
 `mem` and `dis` read the windows as the C64 does. Conditions read `bank` (-1 without a
 cartridge): `break 8009 if bank == 1`. The cartridge is in every clone and digest, so `back`
-and `seek` across a bank switch restore the bank. `freeze` and the tape keys act on the live
-machine, which a replay cannot repeat: `back`, `seek` and `who` then reach back only to the
-last of them.
+and `seek` across a bank switch restore the bank.
+
+`freeze`, tape keys and `tape seek PULSE` act immediately. Replays from earlier checkpoints
+apply them at the start of the corresponding cycle in command order. `back`, `seek` and `who`
+retain the history before the controls. Issuing a new control after reversing replaces the
+remaining interactive controls from that cycle onward. Scripted inputs stay scheduled.
 
 ```
 $ jennings-handler debug game.tap --keys '0:LOAD\rRUN\r' --do "run 100f; tape play; watch d020; run 1000f; tape"
@@ -663,6 +677,10 @@ How it works, each part a library call:
   included: a checkpoint at a drive stop records the drive and its cycle, and a replay reaching
   that checkpoint's C64 cycle runs there by `run_until_drive(unit, cycle)`, which stands the
   machine where the stop stood it (the same digest). `seek` forward clears the stops first.
+- The C64's `back N` counts executed instructions using the native history ring. If the ring
+  lacks enough starts or a checkpoint needs verification, the debugger replays the relevant
+  intervals on clones with history armed. A reset starts at the entry PC before its first
+  opcode fetch. Reverse stepping to that instruction restores the pending fetch.
 - Each drive's instruction history is armed on the live machine (`drive_history_arm`, 4096
   starts) and kept across replays up to where the drive stands after them. A drive's `back N`
   takes the Nth instruction start back from that history, or, when it holds fewer, from the
@@ -684,7 +702,9 @@ How it works, each part a library call:
 `jennings-handler serve IMAGE [--host 127.0.0.1] [--port 6502] [--history N]` boots IMAGE as
 `debug` does (its options: `--file`, `--base`, `--kind`, `--entry`, `--song`, `--stub`, the
 inputs, `--drive`, `--no-drive`; a `.crt` attached, a `.tap` in the datasette) and serves the
-machine to VICE binary-monitor clients (vagrant-moses `binmon.serve`) until one sends QUIT;
+machine to VICE binary-monitor clients (vagrant-moses `binmon.serve`) until one sends QUIT.
+Use `--port 0` or the debugger command `serve 0` to let the OS select a port. The server prints
+the bound address once it is listening.
 `--history` is the CPU history kept per CPU (default 65535, 0 none). The protocol has no
 authentication: it binds to 127.0.0.1 by default, and a host that is not a loopback address
 gets a warning on stderr. Memspace 0 is the C64, 1 to 4 drives 8 to 11; a drive checkpoint
@@ -711,3 +731,44 @@ $ python
 `serve [PORT]` in `debug` serves the session's machine the same way on 127.0.0.1 and returns to
 the prompt at QUIT. A client can change anything, so the session's reverse history, `who` and
 the drives' histories start anew where the client leaves the machine.
+
+## Disk directories and new images
+
+```sh
+jennings-handler disk list collection.d64 --json
+jennings-handler disk create demo.d71 intro.prg main.prg --label DEMO --disk-id A1
+jennings-handler disk create intro.p00 intro.prg
+```
+
+`disk list` reads directory slots and free blocks on D64, D71 and D81 images without
+following the file chains. The text listing marks unclosed files with a leading
+asterisk and locked files with a trailing angle bracket. JSON includes the first
+track and sector of each entry.
+
+`disk create` formats a new disk and writes PRGs in argument order. The file
+name on disk is the uppercase input stem, up to 16 PETSCII bytes. P00 takes
+one PRG. An existing destination is never overwritten.
+
+## Reading observed data types
+
+`dis --run` and `why` label indexed pointer pairs by the instruction that uses
+them. Two indexed loads through the same index must supply adjacent zero-page
+stores followed by an indirect access or jump, or two pushes followed by RTS.
+The observed control targets must match the table. Adjacent low and high bytes
+form words. Split pointers keep both addresses in their annotations.
+
+The VIC-II and CIA2 registers at the end of the run select the screen matrix,
+sprite pointers and enabled sprite data. Stage listings use the registers at
+each stage's cut. These labels describe the selected memory at that snapshot.
+They cannot establish which video configuration was active at each CPU access.
+Colour RAM annotations require an observed I/O access, so a write to underlying
+RAM alone does not qualify.
+
+## Cartridge aliases
+
+A run that fetches a chip in another window gets a separate listing keyed by
+chip, bank and window base. For example, `romh0_e000` holds an Action Replay
+freeze handler reached through Ultimax. Its NMI entry, instruction bytes,
+transfers, accesses and raster notes follow the observed mapping. The normal
+ROML view remains at `$8000`. Both `--run` and `--run --stages` list these
+additional windows once per run.

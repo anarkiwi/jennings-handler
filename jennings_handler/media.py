@@ -14,6 +14,7 @@ __all__ = [
     "TAP",
     "cart_image",
     "cart_lines",
+    "cart_views",
     "cart_spaces",
     "mode",
     "tape_image",
@@ -41,7 +42,7 @@ def mode(cart):
 
 def windows(cart):
     """``[(key, bank, addr, bytes)]`` of the cartridge's ROM chips, ``key`` ``romlN`` or
-    ``romhN``: each at its load address, a 16 KiB chip at ``$8000`` split into ROML and ROMH,
+    ``romhN``: each at its load address, a dual-window chip at ``$8000`` split into ROML and ROMH,
     and ROMH at ``$E000`` when the header sets Ultimax and the chip loads at ``$A000``."""
     high = ROMH_ULTIMAX if mode(cart) == "ultimax" else ROMH
     out = []
@@ -129,6 +130,37 @@ def cart_spaces(img):
         if part[1]:
             out.setdefault(part[0], []).append(part)
     return {key: (_bank_image(cart, parts), None) for key, parts in out.items()}
+
+
+def cart_views(img, banks):
+    """Route fetched (PC, mapping) pairs to physical ROM windows and their aliases."""
+    spaces = cart_spaces(img)
+    chips = {(key, addr): data for key, _, addr, data in windows(img.cart)}
+    shared = img.cart.hw_type in (crt.ACTION_REPLAY, crt.OCEAN, crt.MAGIC_DESK)
+    routes, views = {}, {}
+    for pc, mappings in banks.items():
+        for value in mappings:
+            chip, bank = crt.chip_at(pc, value & 7, value)
+            base = pc & ~(WINDOW - 1)
+            route = chip, bank, base
+            if route not in routes:
+                key = f"{chip}{bank}"
+                if bank is None or chip == "cart_ram":
+                    key = None
+                elif (key, base) in chips:
+                    key = key if bank else None
+                else:
+                    physical = f"roml{bank}" if shared else key
+                    data = next((d for (k, _), d in chips.items() if k == physical), None)
+                    if data is None:
+                        key = None
+                    else:
+                        key = f"{key}_{base:04x}"
+                        other = dejennings.Image().place(base, data)
+                        spaces[key] = (other, None)
+                routes[route] = key
+            views.setdefault(routes[route], set()).add((pc, value))
+    return spaces, views
 
 
 def _level(v):

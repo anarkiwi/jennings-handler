@@ -35,6 +35,8 @@ jennings-handler dis game.tap --run --frames 1500   # LOAD, PLAY, RUN in the dat
 jennings-handler debug cart.crt --do "break 8009; run; cart; back"   # attached and reset
 jennings-handler debug game.tap --keys '0:LOAD\r' --do "run 100f; tape play; run 1000f"
 jennings-handler dis game.tap --file "GAME*"           # a KERNAL file on the tape
+jennings-handler disk list game.d64 --json
+jennings-handler disk create demo.d81 intro.prg game.prg
 jennings-handler tracks game.scp                     # track map: killer, weak, non-standard tracks
 jennings-handler tracks game.d81                     # a 1581 disk's map per cylinder and head
 jennings-handler xref snapshot.vsf --io

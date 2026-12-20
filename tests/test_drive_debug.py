@@ -9,7 +9,7 @@ from vagrant_moses import roms
 import jennings_handler as jh
 from jennings_handler import debug, drives
 from jennings_handler.cli import main
-from jennings_handler.drivecpu import cpu_name, drive_names, tag
+from jennings_handler.drivecpu import cpu_name, drive_names, tag, unstep
 from jennings_handler.session import Session, SessionError
 
 needs_roms = pytest.mark.skipif(
@@ -262,10 +262,7 @@ def test_back_from_a_drive_stop_is_the_forward_runs_previous_instruction(mw):
 def test_a_drive_step_into_a_handler_is_an_interrupt(mw):
     s, _ = at_code(mw)
     s.delete()
-    for _ in range(5000):
-        stop = s.step()
-        if stop.reason != "step":
-            break
+    stop = s.step(5000)
     irq = s.peek(0xFFFE) | s.peek(0xFFFF) << 8
     assert (stop.reason, stop.detail, stop.pc, stop.unit) == ("interrupt", "drive 8 irq", irq, 8)
     assert s.step().reason == "step" and s.back().pc == irq
@@ -313,3 +310,19 @@ def test_stepping_out_stops_at_any_cpus_stop(mw):
     s.select(None)
     stop = s.finish(s.interval * 4)
     assert (stop.reason, stop.unit) == ("break", 8)
+
+
+@needs_roms
+def test_cancel_drive_goal_keeps_the_owed_rts_read(mw):
+    s, _ = at_code(mw)
+    s.delete()
+    m = s.m
+    m.drive_watchpoint(8, 0x100, 0x1FF, "r")
+    goal = m.drive_cpu(8)[6] + 24
+    assert m.run_until_drive(8, goal) == "stopped"
+    hit = m.last_stop
+    assert hit.pc == RTS and m.pending_hits(8) == 1 and m.pending_step(8) == goal
+    unstep(m, 8)
+    assert m.pending_step(8) is None
+    m.run(m.cycle + 1)
+    assert m.last_stop.pc == RTS and m.last_stop.addr == hit.addr + 1

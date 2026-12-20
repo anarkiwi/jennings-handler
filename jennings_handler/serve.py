@@ -71,7 +71,7 @@ def parser(prog):
         "--host", default=LOOPBACK, help="the interface to listen on (default %(default)s)"
     )
     ap.add_argument(
-        "--port", type=_u16("port", 1), default=PORT, help="the TCP port (default %(default)s)"
+        "--port", type=_u16("port"), default=PORT, help="the TCP port (default %(default)s, 0 auto)"
     )
     ap.add_argument(
         "--history",
@@ -94,12 +94,15 @@ def main(argv=None, prog="jennings-handler serve"):
         said = warning(args.host)
         if said:
             print(said, file=sys.stderr)
-        print(
-            "serving %s on %s:%d until QUIT (VICE binary monitor)"
-            % (args.image, args.host, args.port),
-            file=sys.stderr,
-        )
-        s.serve(args.host, args.port, args.history)
+
+        def ready(address):
+            print(
+                "serving %s on %s:%d until QUIT (VICE binary monitor)" % (args.image, *address[:2]),
+                file=sys.stderr,
+                flush=True,
+            )
+
+        s.serve(args.host, args.port, args.history, ready=ready)
     except (dejennings.LoadError, SessionError, debug.CommandError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
         return 1

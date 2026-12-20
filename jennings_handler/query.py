@@ -11,6 +11,7 @@ import argparse
 import sys
 
 import dejennings
+from vagrant_moses import memmap
 
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links, media
 from . import workers as pool
@@ -278,6 +279,9 @@ def why(
         else:
             observed, rows = run.program_rows(img, frames, inputs, drives)
         chain = links.observed_links(observed, a, pc)
+        for site, cell, kind in sorted(observed.io_beams):
+            if memmap.COLOUR_RAM <= cell <= memmap.COLOUR_LAST and (site if pc else cell) == a:
+                chain.append(f"colour RAM ${cell:04X} {kind} at ${site:04X}")
         if not pc:
             chain.extend(_row_lines(rows, a))
             for k, group in enumerate(getattr(analysis, "stage_rows", ())):
@@ -301,7 +305,7 @@ def why(
 def _row_lines(rows, a, prefix=""):
     for row in rows:
         if row.start <= a < row.end:
-            yield f"{prefix}observed data ${row.start:04X}-${row.end - 1:04X}"
+            yield f"{prefix}{row.name} ${row.start:04X}-${row.end - 1:04X}"
 
 
 def _tty():
