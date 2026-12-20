@@ -273,7 +273,7 @@ def _spaces(args, img, ends, staged=()):
 
 COMMANDS = {
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
-    "tape": (inspection, "list, analyse or extract KERNAL tape files"),
+    "tape": (inspection, "list, analyse or extract tape files"),
     "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
     "display": (display, "render a VIC-II frame and trace pixels to their source writes"),
     "disk": (disk, "list a directory or create a disk or P00 from PRGs"),

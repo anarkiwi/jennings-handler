@@ -7,15 +7,18 @@ from pathlib import Path
 import dejennings
 import numpy as np
 from dejennings.linear import sweep
+from nuvie import reu as nuvie
 from tqdm import tqdm
 from vagrant_moses import media, tape
 from vice_driver.history import HISTORY_DTYPE
 
+from . import buslog
+
 
 def cassette(args):
     raw = args.image.read_bytes()
-    info = tape.parse_tap(raw)
     if args.action == "analyse":
+        info = tape.parse_tap(raw)
         pulses = tape.full_waves(info)
         print(
             f"TAP v{info.version} platform={info.platform} video={info.video} waves={len(pulses)}"
@@ -31,7 +34,8 @@ def cassette(args):
             print(f"{i}: {item.error}")
             continue
         addr = int.from_bytes(item.data[:2], "little")
-        print(f"{i}: ${addr:04X} {len(item.data)-2} {item.name}")
+        detail = f" ({item.family} pulses [{item.start},{item.end}))" if item.family else ""
+        print(f"{i}: ${addr:04X} {len(item.data)-2} {item.name}{detail}")
         if args.action == "extract":
             (args.out / f"{i:04}.prg").write_bytes(item.data)
 
@@ -44,6 +48,14 @@ def reu_command(d, args):
     match args:
         case []:
             d.say(f"REU {len(ram)//1024} KiB")
+            if (
+                len(ram) == nuvie.REU_SIZE
+                and ram[nuvie.AUX_OFFSET : nuvie.AUX_OFFSET + nuvie.AUX_SIZE] == nuvie.SIGNATURE
+            ):
+                movie = nuvie.Nuvie(ram)
+                d.say(f"NUVIE {movie.count_frames()} frames, music {movie.control.has_music}")
+        case ["dma", frames]:
+            buslog.dma(d.s, int(frames), d.say)
         case ["save", path]:
             with open(path, "xb") as dest:
                 dest.write(ram)
@@ -59,7 +71,7 @@ def reu_command(d, args):
                 for pc in sweep(data, start, end + 1):
                     d.say(f"{bank}:${pc:04X} {dejennings.insn_text(data,pc)[1]}")
         case _:
-            raise ValueError("reu [save PATH | mem|dis BANK START END]")
+            raise ValueError("reu [dma FRAMES | save PATH | mem|dis BANK START END]")
 
 
 def compare(args):
@@ -86,8 +98,9 @@ def compare(args):
 def main(argv, prog):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     if prog.endswith("history-diff"):
-        parser.add_argument("files", nargs=2, metavar="TRACE.npy")
+        parser.add_argument("files", nargs=2, metavar="TRACE")
         parser.add_argument("--clock", action="store_true", help="include absolute cycle numbers")
+        parser.add_argument("--bus", action="store_true", help="compare RBT1 bus writes")
         parser.set_defaults(fn=compare)
     else:
         sub = parser.add_subparsers(dest="action", required=True)
@@ -99,6 +112,8 @@ def main(argv, prog):
         parser.set_defaults(fn=cassette)
     args = parser.parse_args(argv)
     try:
+        if getattr(args, "bus", False):
+            return buslog.compare(args)
         return args.fn(args) or 0
     except (ValueError, OSError, EOFError, media.MediaError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)

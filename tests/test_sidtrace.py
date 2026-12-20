@@ -268,3 +268,13 @@ def test_translation_checkpoint(tmp_path):
     right.ram[0x2000] = left.ram[0x2000] ^ 1
     with pytest.raises(ValueError, match="machine state differs"):
         check(left, right, 1, limit, 0)
+
+
+def test_replay_state(write, capsys):
+    path = write("voice.sid", sid())
+    code, out, err = run_main(capsys, "sidtrace", path, "--frames", "8", "--replay-state")
+    assert code == 0, err
+    state = json.loads(out)
+    assert state["cycle"] > 0 and state["voices"]["freq"][0] & 255 == 23
+    state = sidtrace.replay_state(load_bytes(sid()), [[(10, 21, 3), (12, 22, 10), (14, 23, 0x85)]])
+    assert (state["cutoff"], state["resonance"], state["routing"]) == (83, 8, 5)

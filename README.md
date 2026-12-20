@@ -48,6 +48,8 @@ jennings-handler debug game.d64 --do "cpu 8; break 0500; run; step; back"   # a 
 jennings-handler debug --connect 127.0.0.1:6502 --do "until 1000; regs; history 64 run.npy"
 jennings-handler debug --vice game.d64 --do "until 0810; display frame.png"
 jennings-handler history-diff run.npy reference.npy
+jennings-handler debug game.prg --chord 30:3:SHIFT+A --do "screen info; bus game.bus 10"
+jennings-handler history-diff --bus game.bus vice.bus
 jennings-handler tape analyse game.tap
 jennings-handler tape extract game.tap --out programs
 jennings-handler debug game.prg --reu data.reu --do "reu dis 1 1000 10ff"

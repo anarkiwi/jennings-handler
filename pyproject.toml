@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jennings-handler"
-version = "0.31.0"
+version = "0.32.0"
 description = "The C64 reverse-engineering app: load any C64 file (PRG, VICE snapshot, .sid, disk and tape images, archives), run it for facts, disassemble it with dejennings and debug it on vagrant-moses."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -23,18 +23,19 @@ dependencies = [
     "dejennings>=0.6.0",
     "pypsid>=0.1.1",
     "pydexomizer>=0.1.3",
-    "vagrant-moses[images]>=0.51.0",
+    "vagrant-moses[images]>=0.52.0",
     "jennings>=0.47.0",
     "awhbitahl>=0.10.0",
     "darc-cyty>=0.9.0",
     "cloudchaymber>=0.16.0",
     "numpy>=1.24",
-    "vice-driver[numpy]>=0.8.1",
+    "pynuvie>=0.1.0",
+    "vice-driver[numpy]>=0.10.0",
     "tqdm>=4.60",
 ]
 
 [project.optional-dependencies]
-sid = ["pysidtracker[survey]>=0.75.0", "zstandard"]
+sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.75.0", "zstandard"]
 dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
 
 [project.scripts]
