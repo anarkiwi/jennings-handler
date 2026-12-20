@@ -882,6 +882,36 @@ They cannot establish which video configuration was active at each CPU access.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
 
+## Display a VIC-II frame
+
+```sh
+jennings-handler display demo.prg --frames 60 --png frame.png
+jennings-handler display demo.prg --frames 60 --pixel 0 0 --pixel 160 100 --json
+```
+
+`display` starts the same native C64 session as `debug`. Use its input, drive,
+song and entry options to reproduce a run. With `--stub`, boot is skipped
+and the character ROM contains zeros. The first complete raster counts as
+frame one. `--frames N` selects the last of N complete frames. The PNG shows
+the 320 by 200 active window using the default x64sc PAL palette.
+
+The report groups screen, character, bitmap and sprite regions by their
+raster lines and visible horizontal intervals. This is a separate timeline
+from the snapshot labels in `dis --run` and `why`. Screen bytes latch on
+bad lines and can remain on display after the program switches VIC banks.
+The region size is the size of the selected layout. `--pixel X Y` identifies
+the specific bytes used at that point, including a sprite's pointer and the
+graphics under it. The upper left pixel is (0, 0) on raster line 51. Each
+source names the device, address and value. A writer identifies the latest
+store before the fetch, or `initial` for data present when capture started.
+
+JSON adds the VIC-II and CIA2 bank register timeline, including setup writes.
+The frame and line in each event are machine beam coordinates, and column
+is a zero-based CPU cycle within the line. Pixel source cycles are absolute
+machine cycles. The renderer samples at CPU cycle resolution. It does not
+model subcycle colour latency, open borders, sprite crunch, unstable bad
+lines, cartridge overrides of VIC memory or analogue output.
+
 ## Cartridge aliases
 
 A run that fetches a chip in another window gets a separate listing keyed by

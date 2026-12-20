@@ -19,6 +19,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
+from . import display
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
 from . import remote, inspection
@@ -271,6 +272,7 @@ def _spaces(args, img, ends, staged=()):
 
 
 COMMANDS = {
+    "display": (display, "render a VIC-II frame and trace pixels to their source writes"),
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
     "tape": (inspection, "list, analyse or extract KERNAL tape files"),
     "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
