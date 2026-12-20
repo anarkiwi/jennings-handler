@@ -3,7 +3,8 @@
 from heapq import merge
 
 from awhbitahl import freerun, peripherals
-from vagrant_moses import memmap
+from awhbitahl.components import MAX_CYCLES
+from vagrant_moses import kernal, memmap
 from vagrant_moses.machine import Machine, NativeSid
 
 
@@ -30,7 +31,7 @@ def devices(img):
 def boot(ntsc, configuration, log_pc=False, media=None):
     roms = freerun.real_roms()
     chips = {
-        int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, pc=log_pc)
+        int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, source=log_pc)
         for base, model in configuration
     }
     media = media or {}
@@ -50,6 +51,8 @@ def _boot(img, ntsc, log_pc, media=None):
         return machine, chips
     for chip in chips.values():
         chip.drain_writes()
+    if log_pc:
+        machine.clear_last_load()
     for lo, hi in img.merged():
         machine.ram[lo:hi] = img.mem[lo:hi].tobytes()
     return machine, chips
@@ -85,8 +88,8 @@ def _writes(base, chip):
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media=None):
     """Return init and play frames. The SID clock counts PHI1 cycles; with ``detail`` each
-    write carries the pc of the instruction that made it (vagrant-moses ``NativeSid(pc=True)``,
-    -1 for a host or DMA write). A ``start`` of None runs on from the reset with ``media``'s
+    write carries the instruction PC and most recent data-load address
+    (-1 when unavailable). A ``start`` of None runs on from the reset with ``media``'s
     cartridge attached, or from ``READY`` with its tape (``freerun``'s ``cartridge``, ``tape``
     and ``tape_play``), its first frame from there."""
     ntsc = img.header.get("clock") == "NTSC"
@@ -104,11 +107,19 @@ def record(img, start, frames, song, play, frame_pc, inputs, drives, progress, d
         repeat = freerun.Call(play, 0, img.ports[play], True)
     idle = freerun._idle(machine, img.merged())  # pylint: disable=protected-access
     freerun._loop(machine, idle)  # pylint: disable=protected-access
-    host = _Frames(machine, {"pc": idle}, idle, [first], repeat, period, None)
+    cia = play is not None and song in getattr(img, "cia_songs", ())
+    every = kernal.jiffy if cia else period
+    host = _Frames(machine, {"pc": idle}, idle, [first], repeat, every, None)
     host.marks = []
     host.arm([frame_pc] if play is None and frame_pc is not None else ())
     begin = machine.cycle
-    host.go(begin + (frames + 1) * period, desc="sidtrace" if progress else None)
+    plays = frames if play is not None else None
+    budget = (
+        (frames + 1) * period if plays is None else MAX_CYCLES + frames * (65536 if cia else period)
+    )
+    host.go(begin + budget, desc="sidtrace" if progress else None, plays=plays)
+    if plays is not None and host.played < plays:
+        raise ValueError(f"completed {host.played} of {plays} play calls")
     return _framed(machine, chips, host, begin, frames, play is None and frame_pc is None)
 
 
