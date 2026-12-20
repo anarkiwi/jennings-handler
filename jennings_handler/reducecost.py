@@ -62,7 +62,7 @@ def _orbit(memory, pc, args, explore):
     for limit in (*(n for n in (64, TRACE_CALLS) if n < args.calls), args.calls):
         cpu = native.mpu_of(memory)
         status, n, accesses, edges = cpu.orbit(pc, 0, args.max_cycles, limit, keep=RAM, volatile=IO)
-        if status != "open" or cpu.processorCycles > limit * args.mean_cycles:
+        if status != "open" or cpu.processorCycles > args.calls * args.mean_cycles:
             break
     edges = np.asarray(edges, np.uint64)
     starts = _mask(edges & ADDR)

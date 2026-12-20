@@ -101,3 +101,14 @@ def test_open_proposals(write, tmp_path):
     assert report["after"] == [0, *measure(dest.read_bytes(), CAPS).cost]
     assert report["after"] < report["before"]
     assert reduce.replay(raw, report) == dest.read_bytes()
+
+
+def test_mean_over_complete_interval():
+    # Increment the counter on every call and run a delay loop while it is below 65.
+    body = bytes.fromhex("a900 85fb 60 e6fb a5fb c941 b005 a2c8 ca d0fd 60")
+    raw = sid(play=0x1005, image=body)
+    cap = SimpleNamespace(calls=64, max_cycles=2000, mean_cycles=650)
+    with pytest.raises(ValueError, match="mean cycle"):
+        measure(raw, cap)
+    cap.calls = 128
+    assert measure(raw, cap).cost[0] == 129
