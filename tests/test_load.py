@@ -178,3 +178,11 @@ def test_a_snapshot_keeps_its_bytes_for_its_chip_state(write):
     assert getattr(jh.load(write("s.vsf", data)), "vsf") == data
     assert getattr(jh.load_bytes(data), "vsf") == data
     assert not hasattr(jh.load_bytes(prg(0x0801, BASIC)), "vsf")
+
+
+def test_sid_signature_precedes_disk_probe(monkeypatch):
+    def unexpected(_data):
+        pytest.fail("disk probe on a SID member")
+
+    monkeypatch.setattr("vagrant_moses.images.disks.sniff", unexpected)
+    assert jh.load_bytes(zipped([("t.sid", sid())]), name="set.zip").kind == "psid"

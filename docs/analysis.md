@@ -82,6 +82,46 @@ layout = run.certified_layout(load("tune.sid"), [(1, 100)])
 report = memory.evidence(layout, range(0x1020, 0x1028))
 ```
 
+### Access slots and SID voices
+
+```sh
+jennings-handler why tune.sid access:1042 --song 1 --calls 100 --json
+jennings-handler why tune.sid voices --song 1 --calls 100
+jennings-handler why build/saved voices --json
+```
+
+Both queries use the same play scope as `memory`. Use `access:PC` for one
+instruction. Each site groups accesses by direction and CPU mapping. Within a
+site, `slots` separates pointer fetches from data and keeps the base/index
+pairs the proof supplies. A null slot means the proof only supports a combined
+address set. Each slot lists its addresses, the half-open interval
+`[start, end)` covering them and the missing runs as half-open `gaps`.
+A load at offsets 0, 7 and 14 has a 15-byte interval and 12 gap bytes.
+Another instruction may use those bytes.
+
+Use `voices` to find stores to the same SID field on multiple voices.
+A family records each original PC, bus address, canonical register and
+zero-based voice. An indexed family uses one indexed store. A patched family
+writes the operand of an absolute store. Copied stores need matching code
+identified by cloudchaymber's instruction graph. Three unrelated writes to
+registers seven bytes apart are insufficient.
+
+For flat play layouts, `sources` gives load sites that can reach a family,
+and `routines` lists recognized subroutine entries, their callers and stores.
+`loops` lists natural loops containing these stores or calls, with the header
+and latch PCs. A back edge goes to a header that dominates the latch. This
+identifies control flow without assuming a voice count or iteration order.
+`exclusive` lists canonical registers whose play writers all belong to
+families. Banked layouts only report indexed stores with a single visible
+I/O mapping, opcode and base. They omit exclusivity, loop and routine claims.
+A missing family means the evidence was insufficient for this scope.
+
+To use the same store attribution in a generated-code census, call
+`jennings_handler.voices.evidence(facts, image, layout=layout)` with certified
+play facts and the post-init memory image. The optional layout reuses the
+existing program graph. Join each store by PC and register, keeping init
+replay and synthetic paths separate.
+
 ### Which instructions touch a range?
 
 ```sh
