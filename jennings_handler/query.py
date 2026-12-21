@@ -199,12 +199,20 @@ def _writes(args):
 def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
-    ap.description = "Explain a byte, instruction, pixel:X,Y, side, cell or repeat."
+    ap.description = "Explain a byte, range:LO-HI, instruction, pixel:X,Y, side, cell or repeat."
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--calls", type=int)
     group.add_argument("--songlengths")
+    ap.add_argument("--stride", type=int, metavar="N", help="sample every Nth byte of range:LO-HI")
+    direction = ap.add_mutually_exclusive_group()
+    direction.add_argument(
+        "--reads", dest="store", action="store_const", const=False, help="range loads only"
+    )
+    direction.add_argument(
+        "--writes", dest="store", action="store_const", const=True, help="range stores only"
+    )
     ap.add_argument("--expect", choices=("song", "synthetic", "observed", "none"))
     ap.add_argument("--json", action="store_true")
     pool.options(ap)
@@ -232,6 +240,8 @@ def _why(args):
         drive_options.chosen(img, args.drives, args.no_drive),
         analysis,
         args.workers,
+        stride=args.stride,
+        store=args.store,
     )
     if args.json:
         print(json.dumps(result))
@@ -240,7 +250,27 @@ def _why(args):
     return int(args.expect is not None and args.expect != result["origin"])
 
 
-def _program_why(img, query, frames, inputs, drives, analysis):
+def _span(query, stride, store):
+    span = None
+    if query.startswith("range:"):
+        lo, hi = parse_range(query[6:])
+        if hi is None:
+            raise CommandError("expected range:LO-HI")
+        if stride is not None and stride < 1:
+            raise CommandError("--stride must be positive")
+        span = range(lo, hi + 1, stride or 1)
+    elif stride is not None or store is not None:
+        raise CommandError("--stride, --reads and --writes require range:LO-HI")
+    return span
+
+
+def _program_why(img, query, frames, inputs, drives, analysis, span, store):
+    if span:
+        if analysis is None:
+            observed = run.observe(img, frames, (), _tty(), inputs, drives)
+        else:
+            observed, frames = analysis.observed, analysis.frames
+        return links.access_range(query, span, store, observed, f"observed {frames} frames")
     pc = query.startswith("pc:")
     point = query.startswith("pixel:")
     a = None if point else addr(query.removeprefix("pc:"))
@@ -295,9 +325,13 @@ def why(
     drives=(),
     analysis=None,
     workers=pool.DEFAULT,
+    *,
+    stride=None,
+    store=None,
 ):
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
+    span = _span(query, stride, store)
     if run.interrupt_driven(img):
         if query == "repeat" or query.startswith(("cell:", "side:")):
             raise run.RunError("query needs a SID with play")
@@ -305,6 +339,8 @@ def why(
             analysis = run.interrupt_analysis(
                 img, calls if isinstance(calls, int) else frames, want, _tty(), inputs, drives
             )
+        if span:
+            return links.access_range(query, span, store, analysis.observed, analysis.scope)
         pc = query.startswith("pc:")
         a = addr(query.removeprefix("pc:"))
         return links.interrupt_links(analysis, query, a, pc)
@@ -317,12 +353,16 @@ def why(
         limit = frames if calls is None else calls
         return links.recurrence(states, play, limit)
     if run.program(img):
-        return _program_why(img, query, frames, inputs, drives, analysis)
+        return _program_why(img, query, frames, inputs, drives, analysis, span, store)
     if analysis is None:
         if isinstance(calls, int):
             calls = dict.fromkeys(run.songs(img, want), calls)
         observed = run.observe(img, frames, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
+    if span:
+        return links.access_range(
+            query, span, store, analysis.observed, run.scope(analysis.counts), analysis
+        )
     return links.explain(analysis, query, img)
 
 
@@ -338,7 +378,7 @@ def _tty():
 
 #: ``{name: (help, parser, run)}`` of the queries.
 COMMANDS = {
-    "why": ("explain a byte, instruction, side or repeat", _why_parser, _why),
+    "why": ("explain a byte, range, instruction, side or repeat", _why_parser, _why),
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
     "tracks": tracks.COMMAND,

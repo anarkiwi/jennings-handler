@@ -184,6 +184,7 @@ def test_interrupt_evidence(write, capsys, tmp_path):
     assert report["handlers"] == [{"source": "video_irq", "pc": 0x1030, "entries": 3}]
     status, out, _ = run_main(capsys, "why", str(dest), "D400", "--expect", "observed")
     assert status == 0 and "video_irq handler $1030: store $1039 of $D400 (3 writes)" in out
+    assert "store $1039 1/1" in run_main(capsys, "why", str(dest), "range:D400-D400")[1]
     assert "entered 3 times" in run_main(capsys, "why", str(dest), "pc:1030")[1]
     assert "before first frame" in run_main(capsys, "why", str(dest), "0314")[1]
     for q in (

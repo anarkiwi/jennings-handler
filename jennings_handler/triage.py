@@ -169,6 +169,15 @@ class Evidence:
             "left_out": "unproven store" if omitted else None,
         }
 
+    def index_accesses(self, accesses, span, store=None):
+        """Index live (pc, store) -> addresses mappings for range lookups."""
+        for (pc, write), addresses in accesses.items():
+            if store is not None and write != store:
+                continue
+            for a in addresses:
+                if a in span:
+                    self.access.setdefault(a, set()).add((pc, bool(write), a))
+
     def accesses(self, addr):
         """Every certified, synthetic or joined access to one address."""
         return [("access", key) for key in sorted(self.access.get(addr, ()))]

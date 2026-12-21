@@ -349,3 +349,63 @@ def _mapped_cell(data, query, text, img):
         for (bank, region, how), values in sorted(groups.items())
     ]
     return answer(query, lines, run.scope(data.counts), triage.strongest(origins))
+
+
+def _coverage(addresses, stride):
+    for _, rows in groupby(enumerate(addresses), lambda p: p[1] - p[0] * stride):
+        chunk = [a for _, a in rows]
+        start, end = chunk[0], chunk[-1]
+        yield f"${start:04X}" if start == end else f"${start:04X}-${end:04X}"
+
+
+def access_range(query, span, store, observed, scope, analysis=None):
+    """Group observed and proven accesses, preserving excluded synthetic stores."""
+    src = Sources(analysis.synthetic or analysis.got) if analysis else None
+    dispatch = list(analysis.lay.dispatch()) if analysis else ()
+    evidence = triage.Evidence({"dispatch": dispatch}, src)
+    evidence.index_accesses(observed.accesses, span, store)
+    if src:
+        evidence.index_accesses(src.facts.accesses, span, store)
+        if analysis.synthetic:
+            evidence.index_accesses(analysis.synthetic.facts.accesses, span, store)
+    groups, chain, origins = [], [], set()
+    for group in evidence.access_range(span.start, span.stop, span.step):
+        by = defaultdict(list)
+        excluded = []
+        observed_at = set(observed.accesses.get((group["pc"], group["store"]), ())) if src else None
+        for kind, key in group.pop("keys"):
+            a = key[2]
+            if src:
+                row = evidence.record(kind, key)
+                if row["left_out"]:
+                    excluded.append(a)
+                for contributor in row["origins"]:
+                    by[contributor["origin"]].append(a)
+            if observed_at is None or a in observed_at:
+                by["observed"].append(a)
+        group["origins"] = {k: sorted(set(v)) for k, v in by.items()}
+        group["left_out"] = excluded
+        origins.update(by)
+        groups.append(group)
+        direction = "store" if group["store"] else "load"
+        addresses = group["addresses"]
+        chain.append(
+            f'{direction} ${group["pc"]:04X} {len(addresses)}/{len(span)} '
+            + ", ".join(_coverage(addresses, span.step))
+            + f" ({', '.join(sorted(by))})"
+        )
+        if excluded:
+            chain.append(
+                "  unproven stores excluded from join: " + ", ".join(_coverage(excluded, span.step))
+            )
+        for table in group["dispatch"]:
+            chain.append(
+                f'  ${table["addr"]:04X} entry {table["entry"]} feeds ${table["operand"]:04X}'
+                f' at dispatch ${table["pc"]:04X}'
+            )
+    origin = triage.strongest(origins) if origins - {"observed"} else "observed"
+    if chain and span.step > 1:
+        chain.insert(0, f"stride {span.step} from ${span.start:04X}")
+    return answer(
+        query, chain, scope, origin, "range", stride=span.step, selected=len(span), groups=groups
+    )
