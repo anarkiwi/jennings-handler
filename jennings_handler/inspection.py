@@ -40,6 +40,35 @@ def cassette(args):
             (args.out / f"{i:04}.prg").write_bytes(item.data)
 
 
+def reu_spaces(path, selections):
+    """Read only requested REU banks, grouping entry points by bank."""
+    size = 1 << 16
+    spaces = {}
+    with open(path, "rb") as source:
+        length = source.seek(0, 2)
+        if length % size or not 0 < length <= 256 * size:
+            raise dejennings.LoadError("expected 1 to 256 complete REU banks")
+        for selection in selections:
+            number, sep, address = selection.partition(":")
+            try:
+                bank = int(number, 16)
+                entry = int(address, 16) if sep else None
+            except ValueError as exc:
+                raise dejennings.LoadError(f"invalid REU bank or entry: {selection}") from exc
+            if not 0 <= bank < length // size or entry is not None and not 0 <= entry < size:
+                raise dejennings.LoadError(f"outside REU dump: {selection}")
+            key = f"reu{bank:02X}"
+            if key not in spaces:
+                image = dejennings.Image(segments=[(0, size)])
+                source.seek(bank * size)
+                if source.readinto(image.mem) != size:
+                    raise dejennings.LoadError("truncated REU bank")
+                spaces[key] = image, None
+            if entry is not None:
+                spaces[key][0].entry(entry, "entry")
+    return spaces
+
+
 def reu_command(d, args):
     chip = d.s.m.reu
     if chip is None:
