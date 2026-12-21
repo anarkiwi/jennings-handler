@@ -351,7 +351,7 @@ def _mapped_cell(data, query, text, img):
     return answer(query, lines, run.scope(data.counts), triage.strongest(origins))
 
 
-def _coverage(addresses, stride):
+def address_ranges(addresses, stride):
     for _, rows in groupby(enumerate(addresses), lambda p: p[1] - p[0] * stride):
         chunk = [a for _, a in rows]
         start, end = chunk[0], chunk[-1]
@@ -391,12 +391,13 @@ def access_range(query, span, store, observed, scope, analysis=None):
         addresses = group["addresses"]
         chain.append(
             f'{direction} ${group["pc"]:04X} {len(addresses)}/{len(span)} '
-            + ", ".join(_coverage(addresses, span.step))
+            + ", ".join(address_ranges(addresses, span.step))
             + f" ({', '.join(sorted(by))})"
         )
         if excluded:
             chain.append(
-                "  unproven stores excluded from join: " + ", ".join(_coverage(excluded, span.step))
+                "  unproven stores excluded from join: "
+                + ", ".join(address_ranges(excluded, span.step))
             )
         for table in group["dispatch"]:
             chain.append(

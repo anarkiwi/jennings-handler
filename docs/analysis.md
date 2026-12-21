@@ -40,6 +40,48 @@ ended it where that differs from the outcome (`side $100C open (unread)`). A que
 chain, origin and scope. `--expect song|synthetic|observed|none` returns 1 for an unexpected
 origin. An unanswered query returns 2.
 
+### SID memory evidence
+
+```sh
+jennings-handler why tune.sid memory --song 1 --calls 100 --json
+jennings-handler why tune.sid memory:1020-1027
+jennings-handler why build/saved memory:d400
+```
+
+Use `memory` to find the instructions that read a table and the registers its
+values can reach. The query requires a SID with a play entry. It uses certified
+play calls, excludes synthetic paths and needs no observation frames.
+A saved run retains its original song selection and proof scope.
+
+- `sites` lists the exact addresses per instruction and direction. A filter
+  selects one address or an inclusive range. Table bounds stay intact.
+  `extent.end` is exclusive. `reach` can extend beyond it.
+- `registers` gives the bus address, canonical address, register name and
+  zero-based group index. A mirrored SID write keeps both addresses.
+- `sinks` names possible consumers in the value-flow graph with a witness PC
+  per tag. For indexed fields, `shared_index` relates RAM addresses to SID
+  voices when the RAM access and register store share the same reaching
+  index definitions and index values. This describes a static relationship.
+  It does not pair individual reads with writes in time.
+- `splits` pairs low and high byte tables. `pointers` gives pointer locations,
+  base targets and the index bounds at indirect accesses.
+- `scratch` lists bytes proven dead at play entry. A null value means the
+  proof lacks that information. `patches` identifies written instruction
+  bytes by PC and offset, with zero for an opcode. A write can repeat a value.
+
+Banked proofs separate accesses by CPU port mapping and resolve registers only
+when I/O is visible. They omit flat table, flow and instruction patch inferences.
+
+Python consumers can reuse a detected C64 `darc_cyty.extents.Layout` directly.
+The report contains plain JSON values and requires no C generation.
+
+```python
+from jennings_handler import load, memory, run
+
+layout = run.certified_layout(load("tune.sid"), [(1, 100)])
+report = memory.evidence(layout, range(0x1020, 0x1028))
+```
+
 ### Which instructions touch a range?
 
 ```sh

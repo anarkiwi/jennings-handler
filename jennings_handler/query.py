@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey, scanout, history
+from . import survey, scanout, history, memory
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
@@ -200,7 +200,7 @@ def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
     ap.description = (
-        "Explain a byte, range:LO-HI, instruction, history:PC, pixel:X,Y, side, cell or repeat."
+        "Explain a byte, range:LO-HI, memory[:LO-HI], history:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
@@ -345,6 +345,22 @@ def _interrupt_why(img, query, frames, want, calls, inputs, drives, analysis, sp
     return links.interrupt_links(analysis, query, a, pc)
 
 
+def _memory_why(query, img, want, calls, workers, analysis):
+    if run.program(img) or run.interrupt_driven(img):
+        raise run.RunError("memory needs a SID with play")
+    lo, hi = parse_range(query[7:]) if query != "memory" else (0, 65535)
+    selection = range(lo, (lo if hi is None else hi) + 1)
+    if analysis is None:
+        counts = [
+            (s, calls if isinstance(calls, int) else (calls or {}).get(s))
+            for s in run.songs(img, want)
+        ]
+        layout = run.certified_layout(img, counts, workers)
+    else:
+        layout, counts = analysis.lay, analysis.counts
+    return memory.explain(query, layout, counts, selection)
+
+
 def why(
     img,
     query,
@@ -364,6 +380,8 @@ def why(
     span = _span(query, stride, store)
     if query.startswith("history:"):
         return _history(img, query, frames, inputs, drives, analysis)
+    if query == "memory" or query.startswith("memory:"):
+        return _memory_why(query, img, want, calls, workers, analysis)
     if run.interrupt_driven(img):
         return _interrupt_why(
             img, query, frames, want, calls, inputs, drives, analysis, span, store
@@ -383,6 +401,10 @@ def why(
             calls = dict.fromkeys(run.songs(img, want), calls)
         observed = run.observe(img, frames, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
+    return _certified_why(query, analysis, img, span, store)
+
+
+def _certified_why(query, analysis, img, span, store):
     if span:
         return links.access_range(
             query, span, store, analysis.observed, run.scope(analysis.counts), analysis
@@ -402,7 +424,7 @@ def _tty():
 
 #: ``{name: (help, parser, run)}`` of the queries.
 COMMANDS = {
-    "why": ("explain a byte, range, instruction, side or repeat", _why_parser, _why),
+    "why": ("explain memory, an instruction, a branch or a repeat", _why_parser, _why),
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
     "tracks": tracks.COMMAND,
