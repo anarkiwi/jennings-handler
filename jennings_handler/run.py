@@ -308,7 +308,7 @@ def end_state(img, frames, progress=False, inputs=(), drives=()):
     return _replayed(freerun.states, img, frames, progress, inputs=inputs, drives=drives)[0]
 
 
-def stages(img, frames, progress=False, inputs=(), drives=(), end=False, *, bus=None):
+def stages(img, frames, progress=False, inputs=(), drives=(), end=False, *, bus=None, history=None):
     """The ``freerun.Stage`` list of ``img``'s run of ``frames`` frames, cut at each first
     execution of a byte the run wrote, with ``inputs`` and ``drives``, as
     ``dejennings.listings`` takes it; with ``end``, ``(stages, state)``, ``state`` the run's
@@ -319,7 +319,15 @@ def stages(img, frames, progress=False, inputs=(), drives=(), end=False, *, bus=
     """
     _not_sid(img, "--stages")
     return _replayed(
-        freerun.stages, img, frames, progress, inputs=inputs, drives=drives, end=end, bus=bus
+        freerun.stages,
+        img,
+        frames,
+        progress,
+        inputs=inputs,
+        drives=drives,
+        end=end,
+        bus=bus,
+        history=history,
     )
 
 

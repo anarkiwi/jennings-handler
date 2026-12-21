@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey, scanout
+from . import survey, scanout, history
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
@@ -199,7 +199,9 @@ def _writes(args):
 def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
-    ap.description = "Explain a byte, range:LO-HI, instruction, pixel:X,Y, side, cell or repeat."
+    ap.description = (
+        "Explain a byte, range:LO-HI, instruction, history:PC, pixel:X,Y, side, cell or repeat."
+    )
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
     group = ap.add_mutually_exclusive_group()
@@ -315,6 +317,34 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
     return links.answer(query, chain, f"observed {frames} frames")
 
 
+def _history(img, query, frames, inputs, drives, analysis):
+    if not run.program(img):
+        raise run.RunError("history needs a program")
+    pc = addr(query[8:])
+    if analysis is not None:
+        sites = getattr(analysis, "history", None)
+        if sites is None:
+            raise run.RunError("saved run lacks instruction history")
+        return history.explain(query, pc, sites, analysis.observed, analysis.frames)
+    recorder = history.Recorder(pc)
+    stages = run.stages(img, frames, _tty(), inputs, drives, history=recorder)
+    return history.explain(query, pc, recorder.sites, run.joined(stages), frames)
+
+
+def _interrupt_why(img, query, frames, want, calls, inputs, drives, analysis, span, store):
+    if query == "repeat" or query.startswith(("cell:", "side:")):
+        raise run.RunError("query needs a SID with play")
+    if analysis is None:
+        analysis = run.interrupt_analysis(
+            img, calls if isinstance(calls, int) else frames, want, _tty(), inputs, drives
+        )
+    if span:
+        return links.access_range(query, span, store, analysis.observed, analysis.scope)
+    pc = query.startswith("pc:")
+    a = addr(query.removeprefix("pc:"))
+    return links.interrupt_links(analysis, query, a, pc)
+
+
 def why(
     img,
     query,
@@ -332,18 +362,12 @@ def why(
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
     span = _span(query, stride, store)
+    if query.startswith("history:"):
+        return _history(img, query, frames, inputs, drives, analysis)
     if run.interrupt_driven(img):
-        if query == "repeat" or query.startswith(("cell:", "side:")):
-            raise run.RunError("query needs a SID with play")
-        if analysis is None:
-            analysis = run.interrupt_analysis(
-                img, calls if isinstance(calls, int) else frames, want, _tty(), inputs, drives
-            )
-        if span:
-            return links.access_range(query, span, store, analysis.observed, analysis.scope)
-        pc = query.startswith("pc:")
-        a = addr(query.removeprefix("pc:"))
-        return links.interrupt_links(analysis, query, a, pc)
+        return _interrupt_why(
+            img, query, frames, want, calls, inputs, drives, analysis, span, store
+        )
     if query == "repeat":
         if run.program(img):
             raise run.RunError("repeat needs a .sid")

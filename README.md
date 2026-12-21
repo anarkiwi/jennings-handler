@@ -15,7 +15,7 @@ jennings-handler dis game.prg --run --frames 100 --stages
 | Task | Guide |
 |---|---|
 | Open a PRG, snapshot, cartridge or archive | [Inputs](docs/usage.md#inputs) · [Identify players and packers](docs/usage.md#identify-players-and-packed-programs) |
-| Recover unpacked code and track changes | [Run and stages](docs/usage.md#--run) · [Search memory and find writers](docs/usage.md#queries-over-the-run) |
+| Recover unpacked code and track changes | [Run and stages](docs/usage.md#--run) · [Instruction history](docs/analysis.md#instruction-history) · [Search memory and find writers](docs/usage.md#queries-over-the-run) |
 | Explore a listing | [Linked HTML and graphs](docs/usage.md#linked-listings-and-graphs) · [Symbols and annotations](docs/usage.md#live-disassembly-and-symbols) |
 | Debug the C64 or a drive | [Breakpoints and reverse steps](docs/usage.md#debug) · [Drive CPUs](docs/usage.md#drive-cpus) · [VICE](docs/usage.md#vice-and-native-monitor-sessions) |
 | Trace a pixel to code | [Render a frame](docs/usage.md#display-a-vic-ii-frame) · [Inspect VIC-II fetches](docs/usage.md#raster-evidence-in-program-listings) |

@@ -19,7 +19,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import display, live, scanout
+from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
 from . import remote, inspection
@@ -316,7 +316,17 @@ def _staged(img, args, progress):
     """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
     stderr."""
     bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
-    got = run.stages(img, args.frames, progress, args.inputs, args.run_drives, end=True, bus=bus)
+    recorder = history.Recorder() if args.save else None
+    got = run.stages(
+        img,
+        args.frames,
+        progress,
+        args.inputs,
+        args.run_drives,
+        end=True,
+        bus=bus,
+        history=recorder,
+    )
     if bus is not None:
         args.raster = bus.finish()
         try:
@@ -325,6 +335,7 @@ def _staged(img, args, progress):
             raise run.RunError(str(e)) from e
         if args.save:
             args.analysis.raster = args.raster
+            args.analysis.history = dict(recorder.sites)
         if args.command == "info":
             img.header["raster"] = {"regions": args.raster.regions, "pixels": args.pixels}
             if not args.json:
