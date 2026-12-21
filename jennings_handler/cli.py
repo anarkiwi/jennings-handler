@@ -40,6 +40,13 @@ class Front(FrontEnd):
 
     def options(self, group):
         debug.file_option(group)
+        group.add_argument("--reu", metavar="FILE", help="raw REU dump for static bank listings")
+        group.add_argument(
+            "--reu-bank",
+            metavar="BANK[:ENTRY]",
+            action="append",
+            help="list a hex REU bank with optional hex entry (repeatable, static dis/info/xref)",
+        )
         group.add_argument(
             "--annotations", metavar="FILE", help="apply debugger RAM labels, comments and regions"
         )
@@ -108,6 +115,16 @@ class Front(FrontEnd):
         img = (load_run if args.run else load)(path, base, kind, args.file)
         if args.run:
             run.runnable(img)
+        if args.reu or args.reu_bank:
+            if (
+                args.run
+                or args.command not in ("dis", "info", "xref")
+                or not (args.reu and args.reu_bank)
+            ):
+                raise dejennings.LoadError(
+                    "use --reu FILE --reu-bank BANK[:ENTRY] with static dis/info/xref"
+                )
+            args.reu_spaces = inspection.reu_spaces(args.reu, args.reu_bank)
         if args.identify:
             if args.command not in ("info", "dis") or args.run:
                 raise dejennings.LoadError("--identify needs static info or dis")
@@ -193,7 +210,8 @@ class Front(FrontEnd):
         return run.copies(facts)
 
     def spaces(self, args, img):
-        return getattr(args, "run_spaces", None) or media.cart_spaces(img)
+        spaces = getattr(args, "run_spaces", None) or media.cart_spaces(img)
+        return spaces | getattr(args, "reu_spaces", {})
 
     def section_notes(self, args, img):
         if getattr(args, "ram_notes", None) and getattr(args, "roms", False):

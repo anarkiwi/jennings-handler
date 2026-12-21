@@ -1,27 +1,28 @@
 # Roadmap
 
-Gap ids and their state are in [gaps.md](gaps.md). Each step adopts library releases as they land
-([design](design.md#library-hooks-wanted)).
+The [gap register](gaps.md) tracks ownership and delivered capabilities.
+The [acceptance programs](acceptance.md) exercise unpacking, interrupts,
+drive uploads, memory mapping and timed inputs.
 
-## Acceptance programs
+## Recognition and listings
 
-Self-built ACME test programs for the protection tasks (a cruncher with a decrypt stage, code
-in screen RAM and under I/O with a stack-keyed decrypt, a double-IRQ raster with a CIA2 NMI, a
-KERNAL `OPEN` to device 8), committed with their expected listings. Those a gap still blocks are
-marked expected to fail, naming the gap.
+- **D10, P10, P15** — Extend [identification](usage.md#identify-players-and-packed-programs)
+  to more self-extracting packers and tape loaders. Require format-specific
+  evidence and negative fixtures for each family.
+- **D13** — Integrate unreachable-code and resolution replay evidence from
+  dejennings, along with BASIC and KERNAL routine names and RAM vectors.
+- **D6** — Add Kick Assembler, 64tass and ca65 source output in dejennings.
+  Assemble each dialect in CI and compare the resulting bytes with the input.
+  [Label export](usage.md#live-disassembly-and-symbols) already supports Kick Assembler.
 
-## Identification (P15, D10)
+## Analysis and debugging
 
-[Static identification](usage.md#identify-players-and-packed-programs) covers SIDId player
-signatures, Exomizer mem streams and the BASIC SFX stub. Extend recognition to other
-packer families and tape loaders with format-specific evidence and negative fixtures.
-
-## Later
-
-- **Output (D5, D6, D9, G8):** KickAss label export, KickAss and ld65 debug info, KickAss, 64tass and ca65
-  with proven round trips, HTML and `dot`.
-- **Front ends (G5, G7):** a VICE binary-monitor client, a DAP adapter.
-- **Media (P10, P18):** loader-family identification and VIC rendering.
-- **Layouts (D7, D8):** extend [inline data](usage.md#inline-data-after-jsr)
-  recovery to nested calls and [observed display types](usage.md#reading-observed-data-types)
-  to changes of VIC-II configuration within one stage.
+- **D7** — Extend [inline data recovery](usage.md#inline-data-after-jsr)
+  where a callee has multiple possible paths. Preserve fallthrough when the
+  continuation cannot be established.
+- **D8** — Associate individual CPU accesses with the active VIC-II layout.
+  [Raster evidence](usage.md#raster-evidence-in-program-listings) already
+  records the roles of fetched bytes across layout changes.
+- **G7** — Expose debugger sessions to VS Code through the Debug Adapter Protocol.
+  The [VICE client](usage.md#vice-and-native-monitor-sessions) and
+  [monitor server](usage.md#serving-the-machine) are available today.

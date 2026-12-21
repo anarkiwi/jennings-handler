@@ -29,6 +29,11 @@ row at each matching address when present. Multiple matches remain separate.
   data. JSON reports the variant, evidence, address, output start and output length.
   The SFX output range describes the largest contiguous block written during extraction.
   Custom stubs and other protocols can go unrecognized.
+- For standalone [Pucrunch](https://github.com/mist64/pucrunch/blob/master/pucrunch.c)
+  `-c0` streams, identification checks the `pu` header, coding parameters,
+  packed extent and end marker. JSON reports the declared output start.
+  This structural check does not decompress the payload or identify
+  self-extracting Pucrunch programs.
 
 ## Inputs
 
@@ -901,8 +906,9 @@ a different amount of data. Use `dis IMAGE --source --check` to verify the
 generated ACME against the original bytes.
 
 The analysis follows a single provable path over visible, immutable input.
-It retains ordinary fallthrough for an unknown branch, repeated state,
-nested call, unsupported stack operation or mutable input. Other entry
+A nested helper can read the payload through a shared pointer when each
+return frame and continuation is unambiguous. An unknown branch, repeated
+state, unsupported stack operation or mutable input preserves ordinary fallthrough. Other entry
 points and observed instruction starts still take precedence.
 
 ## Reading observed data types
@@ -927,6 +933,8 @@ Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
 
 ## Raster evidence in program listings
+
+[Trace the Starfall ship to its speed calculation](starfall.md) in a playable example.
 
 ```sh
 jennings-handler dis demo.prg --run --frames 60 --pixel 80 40
@@ -1019,6 +1027,19 @@ same checkpoint and use the same history depth. Add `--clock` for absolute
 cycles. Exit codes are 0 for equal, 1 for different and 2 for invalid input.
 
 ## Expansion memory and tape files
+
+For a static listing, supply a raw dump of 1 to 256 complete 64 KiB banks.
+`dis`, `info` and `xref` take repeatable hexadecimal `--reu-bank BANK[:ENTRY]` selections.
+
+```sh
+jennings-handler dis game.prg --reu data.reu --reu-bank 01:1000 --reu-bank 01:1100
+jennings-handler xref game.prg --reu data.reu --reu-bank 0A:2000 --io
+```
+
+Only selected banks are read. Entries in the same bank share a section
+such as `reu01`. Addresses are offsets within that bank. Omitting the entry
+adds no code start. Static listings do not infer DMA relocation or accept
+`--run` with these options.
 
 Use `debug IMAGE --reu FILE` or `serve IMAGE --reu FILE` to attach a raw
 17xx image to a program. In the local debugger, `reu` reports capacity,
