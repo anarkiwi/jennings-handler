@@ -21,7 +21,7 @@ jennings-handler dis game.prg --run --frames 100 --stages
 | Trace a pixel to code | [Render a frame](docs/usage.md#display-a-vic-ii-frame) · [Inspect VIC-II fetches](docs/usage.md#raster-evidence-in-program-listings) |
 | Inspect media and expansion memory | [Disk surveys](docs/usage.md#disk-survey) · [Tracks](docs/usage.md#track-map) · [REU and tape](docs/usage.md#expansion-memory-and-tape-files) |
 | Explain behaviour and compare runs | [Proof queries](docs/analysis.md#proof-queries) · [Snapshots](docs/analysis.md#snapshots) · [Scriptable predicates](docs/ask-reduce.md) |
-| Analyse SID tunes | [Register traces](docs/analysis.md#sid-register-writes) · [Reduction](docs/ask-reduce.md#reduce-and-replay) · [HVSC checks](docs/hvsc.md) |
+| Analyse SID tunes | [Tables and register use](docs/analysis.md#sid-memory-evidence) · [Register traces](docs/analysis.md#sid-register-writes) · [Reduction](docs/ask-reduce.md#reduce-and-replay) · [HVSC checks](docs/hvsc.md) |
 
 ## Development
 

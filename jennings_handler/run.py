@@ -718,6 +718,23 @@ def observed_stages(staged, facts, original):
     return out
 
 
+def certified_layout(img, counts, workers=pool.DEFAULT):
+    """Detect the play layout from (song, call limit) pairs, without synthetic runs."""
+    init, play = _at(img, "init"), _at(img, "play")
+    wanted = [song for song, _ in counts]
+    states = song_init.starts(img, init, play, wanted, VOLATILE)
+    images = [bytes(s.memory) for s in states]
+    got = pool.certify(images, play, VOLATILE, [n for _, n in counts], workers)
+    return layout.layout(
+        got,
+        images,
+        [play],
+        VOLATILE,
+        lookup,
+        machine=pool.machine() if got.banks is not None else None,
+    )
+
+
 def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
@@ -731,22 +748,11 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     wanted = songs(img, want)
     counts = [(s, (calls or {}).get(s)) for s in wanted]
     try:
-        states = song_init.starts(img, init, play, wanted, VOLATILE)
-        images = [bytes(s.memory) for s in states]
-        ns = [n for _, n in counts]
-        got = pool.certify(images, play, VOLATILE, ns, workers)
+        lay = certified_layout(img, counts, workers)
     except (certified.Unproven, RuntimeError) as e:
         print("no extents: play is not certified (%s): %s" % (scope(counts), e), file=sys.stderr)
         return []
     print("extents: play certified %s" % scope(counts), file=sys.stderr)
-    lay = layout.layout(
-        got,
-        images,
-        [play],
-        VOLATILE,
-        lookup,
-        machine=pool.machine() if got.banks is not None else None,
-    )
     return [dejennings.Extent(**e) for e in lay.extents()]
 
 
