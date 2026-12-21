@@ -372,15 +372,16 @@ def access_range(query, span, store, observed, scope, analysis=None):
     for group in evidence.access_range(span.start, span.stop, span.step):
         by = defaultdict(list)
         excluded = []
+        observed_at = set(observed.accesses.get((group["pc"], group["store"]), ())) if src else None
         for kind, key in group.pop("keys"):
-            pc, write, a = key
+            a = key[2]
             if src:
                 row = evidence.record(kind, key)
                 if row["left_out"]:
                     excluded.append(a)
                 for contributor in row["origins"]:
                     by[contributor["origin"]].append(a)
-            if a in observed.accesses.get((pc, write), ()):
+            if observed_at is None or a in observed_at:
                 by["observed"].append(a)
         group["origins"] = {k: sorted(set(v)) for k, v in by.items()}
         group["left_out"] = excluded
