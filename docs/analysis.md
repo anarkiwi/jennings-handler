@@ -108,7 +108,17 @@ model = triage.memory(layout, addresses, progress=True)
 evidence = triage.Evidence(report)
 for kind, key in evidence.accesses(0xD400):
     print(evidence.record(kind, key))
+for group in evidence.access_range(0xD400, 0xD415, step=7):
+    print(group["pc"], group["store"], group["addresses"])
+    for key in group["keys"]:
+        print(evidence.record(*key))
 ```
+
+`access_range(start, stop, step=1)` queries a half-open range with positive
+stride. It returns groups ordered by PC and store flag, with ascending
+addresses and corresponding access keys. Each group includes `dispatch`
+rows from `tables(addr)` for matching load PCs, with the address in `addr`.
+The keys include synthetic stores omitted from the join.
 
 `song` is certified Facts. The synthetic result, JSON scope and dispatch
 tables are optional. Pass an awhbitahl `Sources` instance as the second

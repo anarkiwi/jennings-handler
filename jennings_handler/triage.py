@@ -173,6 +173,40 @@ class Evidence:
         """Every certified, synthetic or joined access to one address."""
         return [("access", key) for key in sorted(self.access.get(addr, ()))]
 
+    def access_range(self, start, stop, step=1):
+        """Group accesses in range(start, stop, step) by instruction and direction.
+
+        Keys retain the format of accesses() for record(*key). Dispatch rows
+        identify only the table loads performed by the corresponding instruction.
+        """
+        if step <= 0:
+            raise ValueError("step must be positive")
+        span = range(start, stop, step)
+        addresses = (
+            span if len(span) <= len(self.access) else sorted(a for a in self.access if a in span)
+        )
+        groups = {}
+        for addr in addresses:
+            for key in self.accesses(addr):
+                pc, store, _ = key[1]
+                pair = pc, store
+                if pair not in groups:
+                    groups[pair] = {
+                        "pc": pc,
+                        "store": store,
+                        "addresses": [],
+                        "keys": [],
+                        "dispatch": [],
+                    }
+                group = groups[pair]
+                group["addresses"].append(addr)
+                group["keys"].append(key)
+                if not store:
+                    group["dispatch"].extend(
+                        dict(table, addr=addr) for table in self.tables(addr) if table["load"] == pc
+                    )
+        return [groups[pair] for pair in sorted(groups)]
+
     def operands(self, pc, marked=()):
         """Written or explicitly marked operand bytes up to the next executed instruction."""
         for offset in (1, 2):

@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from awhbitahl.factsources import Sources
 from conftest import PLAYER, sid
 
@@ -65,3 +67,25 @@ def test_memory_changes_are_keyed_by_instruction_and_reach():
     assert diff["objects"] == [{"start": 64, "from": None, "to": [65, None]}]
     assert diff["overruns"] == [{"site": [16, 0, 67], "from": None, "to": 65}]
     assert diff["mirrors"] == [{"store": [33, 37], "from": None, "to": [13, 16]}]
+
+
+def test_strided_access_range():
+    evidence = triage.Evidence(
+        {
+            "song": {
+                "access": [[4, 0, 18], [4, 1, 16], [2, 0, 16], [4, 0, 16], [4, 0, 17], [4, 0, 20]]
+            },
+            "synthetic": {"access": [[4, 0, 16], [4, 1, 18]]},
+            "dispatch": [{"pc": 32, "operands": [33], "loads": [[4, 16, 16, 20]], "entries": [0]}],
+        }
+    )
+    other, load, store = evidence.access_range(16, 20, step=2)
+    assert other["pc"] == 2 and other["addresses"] == [16] and not other["dispatch"]
+    assert load["addresses"] == [16, 18] and not load["store"]
+    assert [(r["addr"], r["used"]) for r in load["dispatch"]] == [(16, True), (18, False)]
+    assert store["store"] and not store["dispatch"]
+    assert evidence.record(*store["keys"][1])["left_out"] == "unproven store"
+    assert evidence.access_range(16, 16) == []
+    assert evidence.access_range(0, 65536)[1]["addresses"] == [16, 17, 18, 20]
+    with pytest.raises(ValueError, match="positive"):
+        evidence.access_range(0, 10, 0)
