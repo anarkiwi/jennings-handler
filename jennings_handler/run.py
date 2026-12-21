@@ -25,7 +25,7 @@ from awhbitahl import freerun
 from darc_cyty import extents as layout, typed
 from dejennings.space import space
 from vagrant_moses import cartridge as crt
-from vagrant_moses import memmap, raster, vsf
+from vagrant_moses import memmap, vsf
 from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
@@ -297,22 +297,7 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
 
 def capture_frame(img, frames, progress, inputs, drives):
     """Capture complete rasters with the stage replay's entry, stack and idle loop."""
-    return _replayed(_capture, img, frames, progress, inputs=inputs, drives=drives)
-
-
-def _capture(mem, start, frames, *, progress, **options):
-    roms = freerun.real_roms()
-    media_args = {"chips": None, "cartridge": None, "tape": None, "tape_play": ()}
-    plan = freerun._plan(  # pylint: disable=protected-access
-        mem, start, roms=roms, **(media_args | options)
-    )
-    machine = plan.m
-    host = plan.host(machine)
-    host.arm()
-    try:
-        return raster.capture(machine, frames, roms[0xD000], progress)
-    finally:
-        machine.set_trap(None, set())
+    return _replayed(freerun.capture_frame, img, frames, progress, inputs=inputs, drives=drives)
 
 
 def end_state(img, frames, progress=False, inputs=(), drives=()):

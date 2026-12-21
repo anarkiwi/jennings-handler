@@ -223,6 +223,8 @@ With the `sid` extra, export one song to a new file or compare it with a
 pysidtracker register log. Each row gives the absolute machine cycle, the
 register offset from `$D400` and the byte, all in decimal. This includes init
 and repeated writes. Logs support offsets 0 through 24 on the first SID.
+The native SID timestamps the write at the next PHI1. When comparing with
+a PHI2 bus trace, a write at bus cycle N appears at SID clock N + 1.
 
 ```sh
 jennings-handler sidtrace tune.sid --song 1 --frames 100 --export-reglog tune.log
