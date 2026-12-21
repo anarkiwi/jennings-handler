@@ -32,7 +32,7 @@ jobs:
           cache-from: type=gha,scope=py${{ matrix.python }}
           cache-to: type=gha,mode=max,scope=py${{ matrix.python }}
       - name: Check
-        run: docker run --rm -e MIND_PRG=fetch jennings-handler:test
+        run: docker run --rm jennings-handler:test
 
   wheel:
     runs-on: ubuntu-latest

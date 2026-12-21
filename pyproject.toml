@@ -36,7 +36,7 @@ dependencies = [
 
 [project.optional-dependencies]
 sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.77.0", "zstandard"]
-dev = ["pyfixturecache>=0.1.0", "pillow>=10", "pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
 
 [project.scripts]
 jennings-handler = "jennings_handler.cli:main"

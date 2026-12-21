@@ -934,8 +934,6 @@ RAM alone does not qualify.
 
 ## Raster evidence in program listings
 
-[Trace the Starfall ship to its speed calculation](starfall.md) in a playable example.
-
 ```sh
 jennings-handler dis demo.prg --run --frames 60 --pixel 80 40
 jennings-handler info demo.prg --run --frames 60 --pixel 80 40 --json
@@ -979,7 +977,7 @@ use the native debugger session. With `--stub`, boot is skipped and the
 character ROM contains zeros. `--frames N` selects the last of N complete
 rasters. Analysis uses an elapsed cycle budget and selects the last complete
 active window when possible. Check the absolute frame numbers when starting
-mid-frame. See [A Mind Is Born](mind.md) for a pixel comparison. The PNG shows
+mid-frame. The PNG shows
 the 320 by 200 active window using the default x64sc PAL palette.
 
 The report groups screen, character, bitmap and sprite regions by their
