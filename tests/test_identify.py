@@ -60,3 +60,25 @@ def test_mem(tmp_path, forward):
     assert match["variant"] == ("mem forward" if forward else "mem backward")
     assert match["output_start"] == 0x2000
     assert match["output_length"] == len(image)
+
+
+# pucrunch -c0 [-m5] on a $0801 PRG containing b"hello" * 100.
+@pytest.mark.parametrize(
+    "packed",
+    [
+        "f3097075ff0801010801088000ffff016c6865b1bffffbefff73ef3fff",
+        "e4097075fe0801010801062000ffff016c6865b1bfffbefffbefffbefffbefffbefffbefffbeff73ef3ff0",
+    ],
+)
+def test_pucrunch(packed):
+    data = bytes.fromhex(packed)
+    (hit,) = identify(load_bytes(data, kind="prg"))
+    assert hit["family"] == "Pucrunch"
+    assert hit["address"] == int.from_bytes(data[:2], "little")
+    assert hit["output_start"] == 0x0801
+    for offset in (0, 2, 4, 9, 10, 11, 12, 15, -1):
+        damaged = bytearray(data)
+        damaged[offset] ^= 0x80
+        assert not identify(load_bytes(bytes(damaged), kind="prg"))
+    for truncated in (data[:8], data[:-1], data + b"x"):
+        assert not identify(load_bytes(truncated, kind="prg"))

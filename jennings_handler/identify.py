@@ -1,6 +1,7 @@
 """Recognition evidence from the selected file's loaded bytes."""
 
 import re
+import struct
 
 import dejennings
 import pydexomizer as exo
@@ -23,7 +24,38 @@ def _players(body, load):
         }
 
 
+def _pucrunch(body, load):
+    """Pucrunch -c0, as written by SavePack and OutputEof in pucrunch.c."""
+    if not body.startswith(b"pu") or len(body) < 14:
+        return
+    end, esc, start, bits, width, limit, extra, count = struct.unpack_from("<HBHBBBB2xB", body, 2)
+    size = end + 256 - load
+    if count > 15 or len(body) != 14 + count + size or size <= 0:
+        return
+    if bits > 8 or esc >= 1 << bits or extra > 4 or not 6 <= width <= 8:
+        return
+    gamma = width - 1
+    if limit != 1 << gamma:
+        return
+    # EOF after the escape selector is gamma(2), then the maximum gamma code.
+    marker = "100" + "1" * (2 * gamma)
+    suffix = f"{int.from_bytes(body[-4:], 'big'):032b}".rstrip("0")
+    padding = 32 - len(suffix)
+    if padding > 7 or not suffix.endswith(marker):
+        return
+    if size * 8 <= bits + len(marker) + padding:
+        return
+    yield {
+        "family": "Pucrunch",
+        "variant": "-c0",
+        "address": load,
+        "output_start": start,
+        "evidence": "pu header, packed extent and EOF marker",
+    }
+
+
 def _packed(img, body, load):
+    yield from _pucrunch(body, load)
     prg = load.to_bytes(2, "little") + body
     for entry, reason in img.entries.items():
         if reason == "sys" and entry >= load and _SFX.match(body, entry - load):
