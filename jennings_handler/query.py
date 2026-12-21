@@ -14,11 +14,10 @@ import dejennings
 from vagrant_moses import memmap
 
 from . import survey, scanout
-from . import drives as drive_options, inputs as input_options, run, tracks, proof, links, media
+from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
-from .debug import CommandError, image_options
+from .debug import CommandError, image_options, session_image
 from .debug import _addr as addr
-from .load import load_run
 
 __all__ = ["why", "COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
 
@@ -167,13 +166,8 @@ def _writes_parser(prog):
 
 
 def _image(args):
-    base = None if args.base is None else addr(args.base)
-    img = load_run(args.image, base, args.kind, args.file)
+    img = session_image(args, replay=True)
     run.runnable(img)
-    if args.entry is not None:
-        if img.kind in (media.CRT, media.TAP):
-            raise CommandError("--entry: a cartridge runs from its reset, a tape from READY")
-        img.entry(addr(args.entry), "entry")
     if args.frames < 1:
         raise CommandError("--frames must be at least 1")
     return img

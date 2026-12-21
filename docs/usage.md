@@ -973,10 +973,13 @@ jennings-handler display demo.prg --frames 60 --png frame.png
 jennings-handler display demo.prg --frames 60 --pixel 0 0 --pixel 160 100 --json
 ```
 
-`display` starts the same native C64 session as `debug`. Use its input, drive,
-song and entry options to reproduce a run. With `--stub`, boot is skipped
-and the character ROM contains zeros. The first complete raster counts as
-frame one. `--frames N` selects the last of N complete frames. The PNG shows
+For programs with ROMs, `display` uses the launch sequence of `--run` and
+`why`, including media, scheduled inputs and drives. SID files and `--stub`
+use the native debugger session. With `--stub`, boot is skipped and the
+character ROM contains zeros. `--frames N` selects the last of N complete
+rasters. Analysis uses an elapsed cycle budget and selects the last complete
+active window when possible. Check the absolute frame numbers when starting
+mid-frame. See [A Mind Is Born](mind.md) for a pixel comparison. The PNG shows
 the 320 by 200 active window using the default x64sc PAL palette.
 
 The report groups screen, character, bitmap and sprite regions by their

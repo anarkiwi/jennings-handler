@@ -26,7 +26,7 @@ PALETTE = np.frombuffer(
 
 def report(args):
     """Run an image and return the selected display frame's evidence."""
-    img = debug.session_image(args)
+    img = debug.session_image(args, replay=not args.stub)
     with tqdm(total=args.frames, unit="frame", disable=None) as meter:
 
         def progress(n, _):
@@ -36,6 +36,7 @@ def report(args):
             session = debug.open_session(args, img)
             raster = capture(session.m, args.frames, session.roms.get(0xD000), progress)
         else:
+            run.runnable(img)
             devices = drives.chosen(img, args.drives, args.no_drive)
             raster = run.capture_frame(img, args.frames, progress, args.inputs, devices)
     frame = render(raster)

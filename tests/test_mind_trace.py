@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 from conftest import BASIC, prg
-from tools import mind_trace
+from PIL import Image
+from tools import mind_demo, mind_trace
 
 from jennings_handler.load import load_bytes
 from jennings_handler.session import Session
@@ -26,8 +27,10 @@ def test_watch_and_execute():
 
 
 @pytest.mark.skipif(not os.getenv("MIND_PRG"), reason="set MIND_PRG to the original PRG")
-def test_original_prg():
-    trace = json.loads(json.dumps(mind_trace.collect(Path(os.environ["MIND_PRG"]))))
+def test_original_prg(tmp_path):
+    source = os.environ["MIND_PRG"]
+    path = mind_demo.acquire(tmp_path) if source == "fetch" else Path(source)
+    trace = json.loads(json.dumps(mind_trace.collect(path)))
     assert trace["roundtrip"] and trace["size"] == 256 and trace["loaded"] == 254
     assert trace["entry"] == 0x08B1
     assert trace["static"] == 0 and trace["observed"] == 84 and trace["overlaps"] == 1
@@ -42,3 +45,14 @@ def test_original_prg():
     assert [first["text"], second["text"], third["text"]] == ["LDY #$C3", "BIT $C3", "AND #$C3"]
     assert first["cycle"] < trace["read"]["cycle"] < second["cycle"] < third["cycle"]
     assert trace["read"]["value"] == first["opcode"]
+
+    trace["pixel"] = mind_demo.pixel(path, tmp_path / "frame.png")
+    glyph = trace["pixel"]["sources"]["charset"]
+    assert glyph["writer"]["cycle"] < glyph["cycle"]
+    output = tmp_path / "walkthrough.png"
+    mind_demo.animate(trace, output)
+    with Image.open(output) as image:
+        assert image.is_animated and image.info["loop"] == 0
+        first = image.copy()
+        image.seek(image.n_frames - 1)
+        assert image.tobytes() != first.tobytes()

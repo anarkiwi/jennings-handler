@@ -22,6 +22,14 @@ sprite movement, undocumented opcodes and a self-modifying SID player in
 `tests/test_starfall.py`. All acceptance assertions are expected to pass with
 the dependencies below.
 
+## A Mind Is Born
+
+[One byte, two chips](mind.md) checks the original PRG against its pinned
+digest, exercises the debugger and compares `display` and `why` pixel records.
+CI sets `MIND_PRG=fetch` inside the disposable test container. For a local
+test, set `MIND_PRG` to the original file or use `fetch` to retrieve it.
+The synthetic watchpoint and program display tests need no external demo.
+
 ## Requirements
 
 The tests skip without the C64 ROMs (vagrant-moses `roms`), the drive tests without the drive

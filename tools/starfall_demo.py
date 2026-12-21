@@ -1,32 +1,21 @@
 """Render the README APNG from native Starfall captures."""
 
-import os
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 from tqdm import tqdm
 from vagrant_moses import raster, video
 
 from jennings_handler.display import PALETTE
 from jennings_handler.load import load
 from jennings_handler.session import Session
+from tools.demo_art import WHITE, label
 from tools.starfall import ENTRY, build
 
 MINT, GOLD, BLUE = "#69f5ca", "#ffca75", "#9aafff"
-WHITE, DIM, BG = "#f5f6ff", "#afbad3", "#0b1020"
+DIM, BG = "#afbad3", "#0b1020"
 ROOT = Path("build/starfall")
-
-
-@lru_cache
-def font(size, mono):
-    face = "DejaVuSansMono" if mono else "DejaVuSans-Bold"
-    return ImageFont.truetype(str(Path(os.getenv("DEJAVU", ".")) / f"{face}.ttf"), size)
-
-
-def label(canvas, x, y, text, colour=WHITE, size=18, mono=True):
-    ImageDraw.Draw(canvas).text((x, y), text, colour, font=font(size, mono), anchor="lt")
 
 
 def capture(path, labels):

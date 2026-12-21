@@ -15,7 +15,7 @@ from jennings_handler.load import load
 from jennings_handler.session import Session
 
 
-def _output(*args):
+def cli_output(*args):
     with redirect_stdout(StringIO()) as output:
         if main(list(args)):
             raise RuntimeError(f"Failed to run {args}")
@@ -119,12 +119,12 @@ def collect(path: Path):
     """Return JSON-ready coverage, data flow, and executed opcode changes."""
     data = path.read_bytes()
     image = load(str(path))
-    source = _output("dis", str(path), "--source", "--check")
+    source = cli_output("dis", str(path), "--source", "--check")
     base, body = Acme([("static.a", source)]).run().image()
     if base.to_bytes(2, "little") + body != data:
         raise ValueError("Static listing did not reproduce the original PRG")
-    static = json.loads(_output("info", str(path), "--json"))
-    observed = json.loads(_output("info", str(path), "--run", "--frames", "6", "--json"))
+    static = json.loads(cli_output("info", str(path), "--json"))
+    observed = json.loads(cli_output("info", str(path), "--run", "--frames", "6", "--json"))
     entry = next(pc for pc, reason in image.entries.items() if reason == "sys")
     session = Session.from_image(image)
     relocation = _relocation(session)
