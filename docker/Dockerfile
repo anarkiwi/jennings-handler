@@ -21,6 +21,9 @@ RUN python -c "from vagrant_moses import roms; \
 [print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', *roms.DRIVE_ROMS)]"
 
 FROM roms AS test
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-dejavu-mono \
+    && rm -rf /var/lib/apt/lists/*
+ENV DEJAVU=/usr/share/fonts/truetype/dejavu
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=exomizer /exomizer/src/exomizer /usr/local/bin/exomizer
 COPY . .

@@ -5,6 +5,7 @@ of its own. Each capability it presents belongs to a library:
 
 | Step | Library call |
 |---|---|
+| Program display | `run.capture_frame` arms the same awhbitahl replay host as stage analysis, then uses vagrant-moses `raster.capture`. The private `freerun._plan` dependency is isolated in `run._capture`. A public API for an armed replay machine would remove that dependency. |
 | Open containers | vagrant-moses `media.iter_prgs(..., disks=False, tapes=...)`: a CRT whole, a TAP's KERNAL files (`debug`, `serve` and every run, `load.load_run`: the TAP whole, a KERNAL file only by `--file`); `images.disks.sniff` names a disk image's kind |
 | KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files into the set's `{name: bytes}` |
 | A disk image's files and disk, for its drive | vagrant-moses `images.disks.load` (`Disk`, `MfmDisk` for a D81 or IMD; a KryoFlux set's `{name: bytes}`), decoded once: `media.iter_prgs` of that `Disk` lists its files, and a file keeps it as `Image.disk`, with its model from `images.disks.DRIVE_MODELS` |

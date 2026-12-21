@@ -13,7 +13,7 @@ from vice_driver.screen import hex_grid
 
 from . import drives, inputs, live, inspection, buslog
 from .expr import ExprError
-from .load import load
+from .load import load, load_run
 from .drivecpu import cpu_name, tag
 from .media import CRT, TAP
 from .expansion import TAPE_KEYS
@@ -738,14 +738,24 @@ def parser(prog):
     return ap
 
 
-def open_session(args):
-    """The :class:`Session` of parsed ``args``."""
+def session_image(args, *, replay=False):
+    """Load the selected image and apply an explicit entry point."""
     base = None if args.base is None else _addr(args.base)
-    img = load(args.image, base, args.kind, args.file, tapes=False)
+    if replay:
+        img = load_run(args.image, base, args.kind, args.file)
+    else:
+        img = load(args.image, base, args.kind, args.file, tapes=False)
     if args.entry is not None:
         if img.kind in (CRT, TAP):
-            raise CommandError("--entry: a cartridge starts at its reset, a tape at READY")
+            raise CommandError("--entry: a cartridge runs from its reset, a tape from READY")
         img.entry(_addr(args.entry), "entry")
+    return img
+
+
+def open_session(args, img=None):
+    """The :class:`Session` of parsed ``args``."""
+    if img is None:
+        img = session_image(args)
     return Session.from_image(
         img,
         stub=args.stub,

@@ -14,6 +14,9 @@ jennings-handler dis game.prg --run --frames 100 --stages
 
 [Reproduce the Starfall demo](docs/starfall.md) · [Game source](docs/examples/starfall.a)
 
+[A Mind Is Born · one byte, two chips](docs/mind.md) — Trace a 256-byte intro from
+stack graphics to shared SID and VIC-II writes and three instructions at one address.
+
 ## Workflows
 
 | Task | Guide |
