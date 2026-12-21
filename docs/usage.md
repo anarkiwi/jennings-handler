@@ -574,10 +574,10 @@ decimal, `Nf` is N frames. A script stops at its first error.
 | `dis [ADDR] [N]` (`d`) | dejennings `insn_text` over the CPU's view |
 | `live [N\|off]` | show the last N instructions and N starting at pc at each stop, default 8 |
 | `label ADDR [NAME]`, `comment ADDR [TEXT]` | name or annotate this mapped address, omitting the name or text to clear it |
-| `symbols [FILE]` | list visible user symbols or import ACME, VICE or ld65 `-Ln` labels for this CPU |
+| `symbols [FILE]` | list visible user symbols or import ACME, VICE, Kick Assembler or ld65 address labels for this CPU |
 | `region [LO-HI TYPE [NAME]]` | list the visible typed regions or declare one, optionally naming its first byte |
 | `unregion ADDR` | remove the region containing ADDR and keep its labels |
-| `export FILE [vice\|acme\|extents]` | export visible labels for `dis --labels FILE` (default VICE) or typed regions for `dis --extents FILE` |
+| `export FILE [vice\|acme\|kickass\|extents]` | export visible labels for `dis --labels FILE` (default VICE) or typed regions for `dis --extents FILE` |
 | `save FILE`, `load FILE` | save or replace all labels, comments and typed regions, across CPUs and mappings, as JSON |
 | `who ADDR` | the byte's last writer since the start and its latest writes, each with its target (`ram`, `vic`, `sid`, ...) |
 | `profile [N]` | run N (default a frame): cycles per routine (`JSR` target or interrupt entry) and per raster line |
@@ -675,6 +675,26 @@ A watch stop on a drive names the chip the access reached (`ram`, `via1`, `via2`
 views); `frame`, `line`, `lc` and `port` are the C64's. `who ADDR` on a drive lists the writes
 to its byte since the start (`cycle N  $PC  $00 -> $5A  ram`).
 
+### Linked listings and graphs
+
+```sh
+jennings-handler dis game.prg --run --frames 60 --html > game.html
+jennings-handler dis game.prg --labels game.dbg --dot calls > calls.dot
+jennings-handler dis game.prg --annotations game.json --dot cfg > flow.dot
+dot -Tsvg flow.dot -o flow.svg
+```
+
+Open the HTML file locally. Select a section and expand Labels. Follow an
+operand or a reference to its row and use Back to return. Incoming arrows
+identify callers, readers and writers. A green edge marks executed code.
+Observed links record transfers and memory accesses from the run.
+Each stage or bank has its own address index. With `--save`, the snapshot
+still contains the full plain text listing.
+
+The call graph labels each edge with its call site. The instruction graph
+includes call targets and continuations. Both omit branch sides proven
+unreachable. Supply `--run` to include run evidence in a graph.
+
 ### Live disassembly and symbols
 
 ```sh
@@ -693,6 +713,17 @@ breakpoint. Unreadable bytes show `--` and suppress decoding. Use `live off`
 for single-instruction stops. History is bounded by the session's 4096 starts
 per CPU and can be shorter after replay. `back` and `seek` discard future
 starts. Neither edits the annotations.
+
+Both `dis --labels` and `debug --symbols` accept Kick Assembler `-debugdump`
+and ld65 `--dbgfile` output. The importer reads address labels and qualifies
+nested ld65 names with underscores. Ambiguous debug names are omitted.
+`export game.asm kickass` writes flat `.label` definitions. Rename dotted
+symbols before exporting them.
+
+Use `--annotations game.json` with `dis`, `info` or `xref` to reuse saved
+C64 RAM labels, typed regions and comments. Explicit `--labels` and `-D`
+override these names. Use `debug` for cartridge images and annotations
+specific to a drive, ROM or I/O mapping. The debugger restores all mappings.
 
 `--symbols FILE` (also `--labels`, repeatable) imports labels after
 `--annotations FILE`. Names are case sensitive. Use a name wherever a debugger
@@ -895,6 +926,38 @@ They cannot establish which video configuration was active at each CPU access.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
 
+## Raster evidence in program listings
+
+```sh
+jennings-handler dis demo.prg --run --frames 60 --pixel 80 40
+jennings-handler info demo.prg --run --frames 60 --pixel 80 40 --json
+jennings-handler why demo.prg pixel:80,40 --frames 60
+```
+
+The program replay streams bus writes across all stage cuts. `VIC` notes
+at a store identify the physical bytes that supplied a displayed pixel.
+The final listing also labels observed data rows with each role seen in
+the active window. A bitmap byte may also serve as a character glyph.
+Screen text and bitmap colours can share a latched matrix address.
+These observations cover the run. The separate snapshot annotations
+above describe the layout selected at the cut, including unused glyphs.
+
+`info --run` groups the selected regions by frame and raster interval.
+In JSON, `header.raster.regions` lists the layouts and
+`header.raster.pixels` lists the requested points. Repeat `--pixel X Y`
+to inspect several points in the last complete active window. If the run
+has only partial frames, a point must lie within the observed portion.
+A program frame number is the machine's absolute beam frame.
+`dis --run` attaches the selected points to the instructions supplying
+them and prints their fetch details on standard error. SID call analysis
+has no continuous program raster.
+
+Use `why IMAGE pixel:X,Y` for the fetched addresses, values, CPU stores
+and cycles, including final palette and sprite selection. `why IMAGE ADDR`
+includes an example pixel per role and writer. `why IMAGE pc:ADDR`
+identifies the displayed bytes supplied by the instruction. A program
+snapshot saved by `--save` retains this evidence for offline queries.
+
 ## Display a VIC-II frame
 
 ```sh
@@ -909,8 +972,7 @@ frame one. `--frames N` selects the last of N complete frames. The PNG shows
 the 320 by 200 active window using the default x64sc PAL palette.
 
 The report groups screen, character, bitmap and sprite regions by their
-raster lines and visible horizontal intervals. This is a separate timeline
-from the snapshot labels in `dis --run` and `why`. Screen bytes latch on
+raster lines and visible horizontal intervals. Screen bytes latch on
 bad lines and can remain on display after the program switches VIC banks.
 The region size is the size of the selected layout. `--pixel X Y` identifies
 the specific bytes used at that point, including a sprite's pointer and the

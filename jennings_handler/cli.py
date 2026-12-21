@@ -19,7 +19,7 @@ import dejennings
 from dejennings.cli import FrontEnd
 from dejennings.cli import main as dejennings_main
 
-from . import display
+from . import display, live, scanout
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
 from . import remote, inspection
@@ -40,6 +40,9 @@ class Front(FrontEnd):
 
     def options(self, group):
         debug.file_option(group)
+        group.add_argument(
+            "--annotations", metavar="FILE", help="apply debugger RAM labels, comments and regions"
+        )
         group.add_argument(
             "--identify",
             action="store_true",
@@ -86,6 +89,15 @@ class Front(FrontEnd):
             "in this HVSC Songlengths.md5 (needs the sid extra); an unlisted song, and every "
             "song without this option, is certified forever",
         )
+        group.add_argument(
+            "--pixel",
+            nargs=2,
+            type=int,
+            action="append",
+            default=[],
+            metavar=("X", "Y"),
+            help="explain an active-window pixel in dis or info --run",
+        )
         group.add_argument("--save", metavar="DIR", help="save a run snapshot")
         group.add_argument("--synth", action="store_true", help="include synthetic play facts")
         workers.options(group)
@@ -105,6 +117,15 @@ class Front(FrontEnd):
         if img.kind == media.CRT and args.command == "info" and not args.json:
             print("\n".join(media.cart_lines(img)))
         return img
+
+    def names(self, args, img):
+        if not args.annotations:
+            return {}
+        if img.space != "c64" or img.kind == media.CRT:
+            raise dejennings.LoadError("--annotations needs a C64 RAM image")
+        names, args.ram_notes, spans = live.ram_annotations(args.annotations)
+        img.extents.extend(spans)
+        return names
 
     def facts(self, args, img):
         if not args.run:
@@ -137,6 +158,8 @@ class Front(FrontEnd):
             run.settle(img, state)
             observed = dejennings.end_facts(_spaces(args, img, state, staged))
             rows = run.observed_extents(observed, img.mem, facts, state)
+            if hasattr(args, "raster"):
+                rows = list(args.raster.classify(rows))
             if args.save:
                 args.analysis.observed = facts
                 args.analysis.rows = rows
@@ -173,6 +196,11 @@ class Front(FrontEnd):
         return getattr(args, "run_spaces", None) or media.cart_spaces(img)
 
     def section_notes(self, args, img):
+        if getattr(args, "ram_notes", None) and getattr(args, "roms", False):
+            roots = [f"stage{s.index}" for s in args.stages] or [img.space]
+            facts = getattr(args, "run_facts", None)
+            beams = run.beams(facts) if facts else {}
+            return {key + ".rom": beams for key in roots}
         return getattr(args, "bank_notes", {})
 
     def notes(self, args, img):
@@ -180,12 +208,27 @@ class Front(FrontEnd):
             return args.bank_notes[img.space]
         facts = getattr(args, "run_facts", None)
         notes = {} if facts is None else run.beams(facts)
+        if hasattr(args, "raster"):
+            for site, messages in args.raster.notes().items():
+                notes.setdefault(site, []).extend(messages)
+            for pixel in args.pixels:
+                if getattr(args, "html", False) and img.entries and not args.staged:
+                    notes.setdefault(next(iter(img.entries)), []).extend(scanout.pixel_lines(pixel))
+                for role, src in pixel["sources"].items():
+                    writer = src["writer"]
+                    if writer and writer["kind"] == scanout.CPU:
+                        notes.setdefault(writer["pc"], []).append(
+                            f"pixel ({pixel['x']},{pixel['y']}) {role} ${src['address']:04X} "
+                            f"at cycle {src['cycle']}"
+                        )
         if getattr(args, "command", None) == "dis":
             for hit in img.header.get("identification", ()):
                 notes.setdefault(hit["address"], []).append(identify.describe(hit))
         if getattr(args, "synth", False):
             for pc, lines in args.analysis.notes.items():
                 notes.setdefault(pc, []).extend(lines)
+        for pc, lines in getattr(args, "ram_notes", {}).items():
+            notes.setdefault(pc, []).extend(lines)
         return notes
 
 
@@ -193,6 +236,7 @@ def _needs_run(args):
     """Refuse each option given that only ``--run`` takes."""
     needs = (
         ("save", "--save"),
+        ("pixel", "--pixel"),
         ("synth", "--synth"),
         ("songlengths", "--songlengths"),
         ("staged", "--stages"),
@@ -208,6 +252,8 @@ def _needs_run(args):
 
 
 def _prepare(args, img):
+    if args.pixel and (not run.program(img) or args.command not in ("dis", "info")):
+        raise run.RunError("--pixel needs dis or info --run on a program")
     if args.synth and run.program(img):
         raise run.RunError("--synth needs a .sid")
     if args.save and run.program(img):
@@ -251,7 +297,26 @@ def _resumed(img):
 def _staged(img, args, progress):
     """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
     stderr."""
-    got = run.stages(img, args.frames, progress, args.inputs, args.run_drives, end=True)
+    bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
+    got = run.stages(img, args.frames, progress, args.inputs, args.run_drives, end=True, bus=bus)
+    if bus is not None:
+        args.raster = bus.finish()
+        try:
+            args.pixels = [args.raster.pixel(x, y) for x, y in args.pixel]
+        except ValueError as e:
+            raise run.RunError(str(e)) from e
+        if args.save:
+            args.analysis.raster = args.raster
+        if args.command == "info":
+            img.header["raster"] = {"regions": args.raster.regions, "pixels": args.pixels}
+            if not args.json:
+                for region in args.raster.regions:
+                    print(scanout.describe(region))
+                for pixel in args.pixels:
+                    print(*scanout.pixel_lines(pixel), sep="\n")
+        elif args.command == "dis":
+            for pixel in args.pixels:
+                print(*scanout.pixel_lines(pixel), sep="\n", file=sys.stderr)
     staged, state = got[0], got[1]
     print(run.describe(state), file=sys.stderr)
     return staged, state
