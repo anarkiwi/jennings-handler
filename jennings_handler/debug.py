@@ -635,7 +635,7 @@ HELP = {
     "region [LO-HI TYPE [NAME]]": "list visible regions or mark %s" % "|".join(live.KINDS),
     "unregion ADDR": "remove the region containing ADDR, keeping its label",
     "symbols [FILE]": "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
-    "export FILE [vice|acme|kickass|extents]": "write visible labels or typed extents (default vice)",
+    "export FILE [vice|acme|kickass|extents]": "write labels or typed extents (default vice)",
     "save FILE": "write labels, regions and comments to JSON",
     "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",

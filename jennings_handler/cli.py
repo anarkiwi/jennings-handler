@@ -196,6 +196,11 @@ class Front(FrontEnd):
         return getattr(args, "run_spaces", None) or media.cart_spaces(img)
 
     def section_notes(self, args, img):
+        if getattr(args, "ram_notes", None) and getattr(args, "roms", False):
+            roots = [f"stage{s.index}" for s in args.stages] or [img.space]
+            facts = getattr(args, "run_facts", None)
+            beams = run.beams(facts) if facts else {}
+            return {key + ".rom": beams for key in roots}
         return getattr(args, "bank_notes", {})
 
     def notes(self, args, img):
@@ -207,6 +212,8 @@ class Front(FrontEnd):
             for site, messages in args.raster.notes().items():
                 notes.setdefault(site, []).extend(messages)
             for pixel in args.pixels:
+                if getattr(args, "html", False) and img.entries and not args.staged:
+                    notes.setdefault(next(iter(img.entries)), []).extend(scanout.pixel_lines(pixel))
                 for role, src in pixel["sources"].items():
                     writer = src["writer"]
                     if writer and writer["kind"] == scanout.CPU:

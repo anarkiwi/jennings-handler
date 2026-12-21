@@ -157,6 +157,10 @@ def test_raster_roles(capsys, write, tmp_path):
     assert status == 0, err
     assert "VIC charset ram $2000" in out and "VIC bitmap ram $2000" in out
     assert "pixel (0,0) bitmap $2000" in out
+    status, page, err = run_main(capsys, "dis", *options, "--run", "--pixel", "0", "0", "--html")
+    assert status == 0, err
+    site = f"s0-{labels['pattern']:04X}"
+    assert f'written by <a href="#{site}">' in page and f'id="{site}" class="run"' in page
     status, out, err = run_main(capsys, "info", *options, "--run", "--pixel", "0", "0", "--json")
     assert status == 0, err
     record = json.loads(out)["header"]["raster"]
