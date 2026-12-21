@@ -738,14 +738,21 @@ def parser(prog):
     return ap
 
 
-def open_session(args):
-    """The :class:`Session` of parsed ``args``."""
+def session_image(args):
+    """Load the selected image and apply an explicit entry point."""
     base = None if args.base is None else _addr(args.base)
     img = load(args.image, base, args.kind, args.file, tapes=False)
     if args.entry is not None:
         if img.kind in (CRT, TAP):
             raise CommandError("--entry: a cartridge starts at its reset, a tape at READY")
         img.entry(_addr(args.entry), "entry")
+    return img
+
+
+def open_session(args, img=None):
+    """The :class:`Session` of parsed ``args``."""
+    if img is None:
+        img = session_image(args)
     return Session.from_image(
         img,
         stub=args.stub,

@@ -12,7 +12,7 @@ from vagrant_moses.smc import WRITERS
 from vagrant_moses.video import render
 from vice_driver.display import write_png
 
-from . import debug, drives, inputs
+from . import debug, drives, inputs, run
 
 # x64sc 3.10 PALETTE_GET, default PAL settings.
 PALETTE = np.frombuffer(
@@ -26,14 +26,18 @@ PALETTE = np.frombuffer(
 
 def report(args):
     """Run an image and return the selected display frame's evidence."""
-    session = debug.open_session(args)
-    with tqdm(total=args.frames, unit="frame", disable=None) as progress:
-        raster = capture(
-            session.m,
-            args.frames,
-            session.roms.get(0xD000),
-            lambda n, _: progress.update(n - progress.n),
-        )
+    img = debug.session_image(args)
+    with tqdm(total=args.frames, unit="frame", disable=None) as meter:
+
+        def progress(n, _):
+            meter.update(n - meter.n)
+
+        if args.stub or not run.program(img):
+            session = debug.open_session(args, img)
+            raster = capture(session.m, args.frames, session.roms.get(0xD000), progress)
+        else:
+            devices = drives.chosen(img, args.drives, args.no_drive)
+            raster = run.capture_frame(img, args.frames, progress, args.inputs, devices)
     frame = render(raster)
     pixels = [frame.pixel(x, y) for x, y in args.pixel]
     if args.png:
