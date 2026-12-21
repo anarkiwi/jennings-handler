@@ -88,6 +88,9 @@ def test_dispatch(write):
     assert "targets $1014" in out and "index range 0" in out
     assert "store $1007 of $1011" in out
     assert "entry 0" in _why(path, "1022")[1]
+    result = json.loads(_why(path, "range:1022-1023", "--json")[1])
+    assert result["groups"][0]["dispatch"][0]["operand"] == 0x1011
+    assert "dispatch $1010" in result["chain"][1]
 
 
 def test_synthetic(write):
@@ -99,9 +102,68 @@ def test_synthetic(write):
     assert code == 0, err
     assert "side $1006 closed" in listing and "1006  8D 00 D4" in listing
     assert "synthetic run 0" in _why(path, "pc:1006")[1]
+    result = json.loads(_why(path, "range:d400-d414", "--stride", "7", "--json")[1])
+    assert result["origin"] == "synthetic"
+    assert result["groups"][0]["origins"]["synthetic"] == [0xD400]
 
 
 def test_program(write):
     path = write("t.prg", prg(0x801, BASIC))
     assert "executed $080D" in _why(path, "pc:80d", "--frames", "1")[1]
     assert "store $080D" in _why(path, "d020", "--frames", "1")[1]
+
+
+def test_program_range(write, tmp_path):
+    loop = bytes.fromhex("a2 0e bd 00 20 9d 00 04 ca 10 f7 60")
+    path = write("fill.prg", prg(0x801, BASIC[:12] + loop))
+    query = "range:0400-0415"
+    flags = "--writes", "--stride", "7", "--expect", "observed"
+    code, out, err = _why(path, query, *flags)
+    assert code == 0, err
+    assert "stride 7" in out and "store $0812 3/4 $0400-$040E (observed)" in out
+    assert _why(path, query, "--reads")[0] == 2
+    assert "load $080F 15/15" in _why(path, "range:2000-200e", "--reads")[1]
+    dest = str(tmp_path / "saved")
+    code, _, err = run_cli("dis", path, "--run", "--frames", "1", "--save", dest)
+    assert code == 0, err
+    assert _why(dest, query, *flags)[1] == out
+
+
+def test_song_range(write, tmp_path):
+    path = write("player.sid", sid())
+    query = "range:$1020-$1027"
+    code, out, err = _why(path, query, "--reads", "--json")
+    assert code == 0, err
+    result = json.loads(out)
+    (group,) = result["groups"]
+    assert result["origin"] == "song" and result["selected"] == 8
+    assert group["pc"] == 0x100D and group["store"] is False
+    assert group["addresses"] == group["origins"]["song"] == list(range(0x1020, 0x1028))
+    assert group["origins"]["observed"] == [0x1020]
+    dest = str(tmp_path / "saved")
+    assert run_cli("dis", path, "--run", "--frames", "1", "--save", dest)[0] == 0
+    assert json.loads(_why(dest, query, "--reads", "--json")[1]) == result
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("range:ffff-0000",),
+        ("range:0000-10000",),
+        ("range:0400",),
+        ("range:1-2", "--stride", "0"),
+        ("range:1-2", "--stride", "-1"),
+        ("0400", "--stride", "1"),
+        ("pc:080d", "--writes"),
+    ],
+)
+def test_bad_range(write, args):
+    assert _why(write("game.prg", prg(0x801, BASIC)), *args)[0] == 2
+
+
+def test_unproven_range_store(write):
+    body = bytes.fromhex("60 ad1010 f003 8d00c0 60")
+    path = write("alt.sid", sid(play=0x1001, image=body))
+    result = json.loads(_why(path, "range:c000-c0ff", "--writes", "--json")[1])
+    assert result["groups"][0]["left_out"] == [0xC000]
+    assert "unproven stores" in result["chain"][1]

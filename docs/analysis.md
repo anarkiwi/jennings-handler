@@ -40,6 +40,34 @@ ended it where that differs from the outcome (`side $100C open (unread)`). A que
 chain, origin and scope. `--expect song|synthetic|observed|none` returns 1 for an unexpected
 origin. An unanswered query returns 2.
 
+### Which instructions touch a range?
+
+```sh
+jennings-handler why game.prg range:0400-07e7
+jennings-handler why game.prg range:2000-3fff --writes
+jennings-handler why tune.sid range:d400-d414 --stride 7
+jennings-handler why runs/a range:1020-10ff --reads --json
+```
+
+Both endpoints are inclusive hexadecimal addresses. A positive decimal
+`--stride` selects every Nth byte starting at the lower endpoint. For
+example, stride 7 above selects the frequency low bytes of all three SID
+voices, `$D400`, `$D407` and `$D40E`. Use either `--reads` or `--writes`
+to filter the default of both directions.
+
+Each line groups one instruction's loads or stores. Coverage such as
+`2/3` counts distinct selected addresses reached during the run. A printed
+span uses the selected stride. Loads from a dispatch table also name the
+entry, operand and dispatch site. No matching access gives exit status 2.
+
+JSON reports the number of bytes `selected` and a list of `groups` ordered
+by PC and direction. Each group gives `pc`, `store`, `addresses`, matching
+`dispatch` rows, and addresses by evidence type in `origins`. A byte can
+have multiple origins. The result's `origin` for `--expect` prioritises
+certified song evidence, then synthetic, then observed. Synthetic stores
+excluded from the proof join remain visible in `left_out`. Saved runs
+answer the same queries from their retained facts without replay.
+
 ## Interrupt-driven SID analysis
 
 With the `sid` extra, a non-BASIC SID without a play address runs under
