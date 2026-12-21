@@ -5,6 +5,7 @@ import json
 from asm import assemble
 from test_run import needs_roms
 
+from jennings_handler import load, run
 from jennings_handler.cli import main
 
 
@@ -80,3 +81,37 @@ def test_display_and_why_share_launch_and_pixel_history(capsys, write):
         assert why["colour"] == 11
         assert why["sources"]["charset"]["writer"]["pc"] == 0x1017
         assert display["changes"][0]["cycle"] < display["cycle"]
+
+
+@needs_roms
+def test_replay_across_commands(write, tmp_path, capsys):
+    program = bytes.fromhex("78 a9 0f 8d 18 d4 8d 21 d0 4c 09 10")
+    path = write("sync.prg", b"\x00\x10" + program)
+    args = [path, "--entry", "1000", "--frames", "2"]
+    dest = str(tmp_path / "snapshot")
+    assert main(["dis", *args, "--run", "--pixel", "0", "0", "--save", dest]) == 0
+    listing = capsys.readouterr().out
+    assert "STA SID_MODE_VOL" in listing and "STA VIC_BGCOL0" in listing
+    assert main(["display", *args, "--pixel", "0", "0", "--json"]) == 0
+    frame = json.loads(capsys.readouterr().out)
+    assert main(["why", dest, "pixel:0,0", "--json"]) == 0
+    pixel = json.loads(capsys.readouterr().out)["pixel"]
+    assert pixel == dict(frame["pixels"][0], frame=frame["frame"])
+    assert pixel["colour"] == 15
+    img = load(path)
+    img.entry(0x1000, "entry")
+    writes = []
+    run.stages(img, 2, bus=lambda _, rows: writes.extend(rows[rows["target"] != 0]))
+    assert len(writes) == 2
+    sid, vic = writes[0], writes[1]
+    (change,) = frame["changes"]
+    assert all(vic[key] == change[key] for key in ("cycle", "addr", "pc", "value"))
+    init, _ = run.sid_writes(img, 1, frame_pc=0x1009, absolute=True, detail=True, include_init=True)
+    ((clock, reg, value, pc, _),) = init
+    # The SID clock is the PHI1 following the PHI2 bus transfer.
+    assert (clock, 0xD400 + reg, value, pc) == (
+        sid["cycle"] + 1,
+        sid["addr"],
+        sid["value"],
+        sid["pc"],
+    )
