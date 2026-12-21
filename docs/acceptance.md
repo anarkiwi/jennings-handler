@@ -15,13 +15,12 @@ tests build them with jennings' ACME (`tests/c64prot.py`), each after the BASIC 
 | `drive_mw.a` | opens drive 8's command channel and sends `M-W`, putting drive code at `$0500` that stores a marker at `$0510`, then `M-E` `$0500` | inside a D64, run with its drive 8 |
 | `inputs.a` | KERNAL `GETIN` stores a typed key at `$C000`, joystick 2 fire stores at `$C001`, and its NMI through `$0318` (RESTORE) counts at `$C002` | as is |
 
-## Expected failures
+## Starfall
 
-An assertion a gap still blocks is marked
-`pytest.mark.xfail(strict=True, raises=AssertionError, reason="P<n>: ...")` (`gap` in the test
-module), with the gap id from [gaps.md](gaps.md). When the library release that closes the gap
-is adopted, the test passes, strict mode fails the run, and the mark is removed in the same
-change. No assertion is expected to fail now.
+[Starfall](starfall.md) exercises live unpacking, byte-exact ACME recovery,
+sprite movement, undocumented opcodes and a self-modifying SID player in
+`tests/test_starfall.py`. All acceptance assertions are expected to pass with
+the dependencies below.
 
 ## Requirements
 
