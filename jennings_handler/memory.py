@@ -64,7 +64,8 @@ def _shared_indices(layout, row, voices):
             ]
 
 
-def _sites(layout, span):
+def sites(layout, span=range(65536), target=None):
+    """Certified data access sites selected by address and optional instruction PC."""
     facts = layout.P.f
     flat = facts.banks is None
     sinks = _sinks(layout, span) if flat else {}
@@ -72,6 +73,8 @@ def _sites(layout, span):
     accesses = facts.accesses if flat else facts.bank_accesses
     for key, touched in sorted(accesses.items()):
         pc, store = key[:2]
+        if target is not None and pc != target:
+            continue
         bank = None if flat else key[2]
         addresses = sorted(a for a in touched if a in span)
         if not addresses:
@@ -107,8 +110,8 @@ def evidence(layout, span=range(65536)):
     """Return JSON-ready site and table evidence for certified play accesses in span."""
     if span.step != 1:
         raise ValueError("memory selection requires a contiguous range")
-    sites = list(_sites(layout, span))
-    selected = {(s["pc"], s["store"]) for s in sites}
+    rows = list(sites(layout, span))
+    selected = {(s["pc"], s["store"]) for s in rows}
     splits, pointers = [], []
     if layout.P.f.banks is None:
         for lo, hi, count in layout.splits():
@@ -117,7 +120,7 @@ def evidence(layout, span=range(65536)):
         pointers = [p for p in layout.pointers() if (p["pc"], p["store"]) in selected]
     scratch = layout.P.f.scratch
     return {
-        "sites": sites,
+        "sites": rows,
         "splits": splits,
         "pointers": pointers,
         "scratch": None if scratch is None else sorted(a for a in scratch if a in span),
@@ -141,14 +144,14 @@ def _lines(report):
         for reg in row["registers"]:
             index = "" if reg["index"] is None else f'({reg["index"]})'
             yield f'  ${reg["address"]:04X} {reg["name"]}{index}'
-    if report["scratch"]:
+    if report.get("scratch"):
         yield "scratch " + ", ".join(links.address_ranges(report["scratch"], 1))
-    for patch in report["patches"]:
+    for patch in report.get("patches", ()):
         role = "opcode" if not patch["offset"] else f'operand +{patch["offset"]}'
         yield f'written ${patch["address"]:04X} is {role} of ${patch["pc"]:04X}'
-    for pair in report["splits"]:
+    for pair in report.get("splits", ()):
         yield f'split ${pair["low"]:04X}/${pair["high"]:04X} ({pair["entries"]} entries)'
-    for ptr in report["pointers"]:
+    for ptr in report.get("pointers", ()):
         yield f'indirect ${ptr["pc"]:04X} targets ' + ", ".join(
             links.address_ranges(ptr["targets"], 1)
         )
@@ -157,3 +160,63 @@ def _lines(report):
 def explain(query, layout, counts, span):
     report = evidence(layout, span)
     return links.answer(query, list(_lines(report)), run.scope(counts), "song", "memory", **report)
+
+
+def _slot(number, addresses, bases):
+    at = sorted(addresses)
+    start, end = at[0], at[-1] + 1
+    return {
+        "slot": number,
+        "addresses": at,
+        "bases": [{"base": base, "index": index} for base, index in sorted(bases)],
+        "start": start,
+        "end": end,
+        "gap_bytes": end - start - len(at),
+        "gaps": [[a + 1, b] for a, b in zip(at, at[1:]) if b > a + 1],
+    }
+
+
+def _slots(facts, pc):
+    addresses, bases = defaultdict(set), defaultdict(set)
+    if facts.banks is None:
+        for key, values in (facts.slots or {}).items():
+            if key[0] == pc:
+                _, store, i = key
+                addresses[store, None, i].update(values)
+                bases[store, None, i].update((facts.bases or {}).get(key, ()))
+    else:
+        for key in facts.bank_values or {}:
+            if key[0] == pc:
+                _, store, bank, i, address = key
+                addresses[store, bank, i].add(address)
+                bases[store, bank, i].update((facts.bank_bases or {}).get(key, ()))
+    grouped = defaultdict(list)
+    for key, at in sorted(addresses.items()):
+        store, bank, i = key
+        grouped[store, bank].append(_slot(i, at, bases[key]))
+    return grouped
+
+
+def access(query, layout, counts, pc):
+    """Explain data accesses without merging distinct pointer slots into one interval."""
+    rows = list(sites(layout, target=pc))
+    slots = _slots(layout.P.f, pc)
+    lines = []
+    for row in rows:
+        lines.extend(_lines({"sites": [row]}))
+        parts = slots[row["store"], row.get("bank")]
+        if {a for part in parts for a in part["addresses"]} != set(row["addresses"]):
+            parts = [_slot(None, row["addresses"], ())]
+        row["slots"] = parts
+        for part in parts:
+            label = "combined" if part["slot"] is None else f'slot {part["slot"]}'
+            lines.append(
+                f'  {label} hull {part["end"]-part["start"]} bytes, '
+                f'accessed {len(part["addresses"])}, gaps {part["gap_bytes"]}'
+            )
+            by_base = defaultdict(list)
+            for pair in part["bases"]:
+                by_base[pair["base"]].append(pair["index"])
+            for base, values in by_base.items():
+                lines.append(f"    ${base:04X} index " + ", ".join(map(str, values)))
+    return links.answer(query, lines, run.scope(counts), "song", "access", pc=pc, sites=rows)

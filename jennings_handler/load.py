@@ -124,6 +124,9 @@ def _disks(name, data, on_error, tapes=True):
     for path, inner in found:
         if path in streams:
             continue
+        if inner[:4] in (PSID_MAGIC, RSID_MAGIC):
+            leaves.append((path, inner))
+            continue
         kind = disk_kind(inner)
         if kind is not None or len(inner) in GEOMETRY_BY_SIZE or path.lower().endswith(EXTS):
             images.append((path, kind, inner))

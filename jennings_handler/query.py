@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey, scanout, history, memory
+from . import survey, scanout, history, memory, voices
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
@@ -200,7 +200,8 @@ def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
     ap.description = (
-        "Explain a byte, range:LO-HI, memory[:LO-HI], history:PC, pixel:X,Y, side, cell or repeat."
+        "Explain a byte, range:LO-HI, memory[:LO-HI], access:PC, voices, "
+        "history:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
@@ -347,9 +348,14 @@ def _interrupt_why(img, query, frames, want, calls, inputs, drives, analysis, sp
 
 def _memory_why(query, img, want, calls, workers, analysis):
     if run.program(img) or run.interrupt_driven(img):
-        raise run.RunError("memory needs a SID with play")
-    lo, hi = parse_range(query[7:]) if query != "memory" else (0, 65535)
-    selection = range(lo, (lo if hi is None else hi) + 1)
+        raise run.RunError(f"{query.partition(':')[0]} needs a SID with play")
+    kind, _, value = query.partition(":")
+    selection = None
+    if kind == "access":
+        selection = addr(value)
+    elif kind == "memory":
+        lo, hi = parse_range(value) if query != "memory" else (0, 65535)
+        selection = range(lo, (lo if hi is None else hi) + 1)
     if analysis is None:
         counts = [
             (s, calls if isinstance(calls, int) else (calls or {}).get(s))
@@ -358,6 +364,10 @@ def _memory_why(query, img, want, calls, workers, analysis):
         layout = run.certified_layout(img, counts, workers)
     else:
         layout, counts = analysis.lay, analysis.counts
+    if kind == "voices":
+        return voices.explain(query, layout, counts)
+    if kind == "access":
+        return memory.access(query, layout, counts, selection)
     return memory.explain(query, layout, counts, selection)
 
 
@@ -380,7 +390,7 @@ def why(
     span = _span(query, stride, store)
     if query.startswith("history:"):
         return _history(img, query, frames, inputs, drives, analysis)
-    if query == "memory" or query.startswith("memory:"):
+    if query in ("memory", "voices") or query.startswith(("memory:", "access:")):
         return _memory_why(query, img, want, calls, workers, analysis)
     if run.interrupt_driven(img):
         return _interrupt_why(
