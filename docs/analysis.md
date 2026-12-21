@@ -68,6 +68,27 @@ certified song evidence, then synthetic, then observed. Synthetic stores
 excluded from the proof join remain visible in `left_out`. Saved runs
 answer the same queries from their retained facts without replay.
 
+## Instruction history
+
+```sh
+jennings-handler why demo.prg history:00d5 --frames 100
+jennings-handler dis demo.prg --run --frames 100 --save build/demo
+jennings-handler why build/demo history:00d5 --json
+```
+
+For a program, each generation begins when the instruction bytes or CPU mapping
+at that PC differ from its previous execution. An operand edit, a bank switch
+and a return to earlier code each start a generation. Writes that are overwritten
+before execution do not. The cycle bounds and count cover executions at this PC.
+`next` is the next observed PC after the first execution, which can be an
+interrupt handler.
+
+Each RAM byte can name its last value-changing writer before the first fetch
+of that generation. ROM fetches exclude writes to underlying RAM. The readers
+and overlapping instruction starts describe address reuse across the entire
+run, including other mappings. Saved program runs include this evidence.
+Recreate older snapshots to query instruction history.
+
 ## Interrupt-driven SID analysis
 
 With the `sid` extra, a non-BASIC SID without a play address runs under
