@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jennings-handler"
-version = "0.33.0"
+version = "0.33.1"
 description = "The C64 reverse-engineering app: load any C64 file (PRG, VICE snapshot, .sid, disk and tape images, archives), run it for facts, disassemble it with dejennings and debug it on vagrant-moses."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.75.0", "zstandard"]
+sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.77.0", "zstandard"]
 dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
 
 [project.scripts]

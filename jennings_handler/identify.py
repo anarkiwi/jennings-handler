@@ -11,20 +11,16 @@ _SFX = re.compile(rb"\xba\xbd..\x9d\xfc\x00\xca\xd0\xf7", re.S)
 
 def _players(body, load):
     try:
-        from pysidtracker.sidid import default_signatures  # pylint: disable=import-outside-toplevel
+        from pysidtracker.sidid import matches  # pylint: disable=import-outside-toplevel
     except ImportError as exc:
         raise dejennings.LoadError("SID identification needs jennings-handler[sid]") from exc
-    for name, signatures in default_signatures():
-        for index, pattern in enumerate(signatures, 1):
-            match = pattern.search(body)
-            if match:
-                yield {
-                    "family": name,
-                    "evidence": f"SIDId signature {index}",
-                    "address": (load + match.start()) & 0xFFFF,
-                    "length": match.end() - match.start(),
-                }
-                break
+    for match in matches(body):
+        yield {
+            "family": match.name,
+            "evidence": f"SIDId signature {match.signature}",
+            "address": (load + match.offset) & 0xFFFF,
+            "length": match.length,
+        }
 
 
 def _packed(img, body, load):

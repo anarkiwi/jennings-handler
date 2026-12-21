@@ -24,6 +24,7 @@ def test_sid_candidates(write, capsys):
         ("128bytes_tiny", 0x1000, len(tiny)),
         ("256bytes/Agemixer", 0x1000 + len(tiny), len(raster)),
     ]
+    assert [h["evidence"] for h in hits] == ["SIDId signature 1", "SIDId signature 1"]
     assert not identify(load_bytes(sid(image=tiny[:-1])))
 
 
