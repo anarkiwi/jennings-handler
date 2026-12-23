@@ -10,9 +10,13 @@ from pathlib import Path
 import dejennings
 import numpy as np
 from cloudchaymber.flow.graph import LEN
+from dejennings.decode import operand_text
 from dejennings.space import space as address_space
 from dejennings.debug_symbols import read_names
 from dejennings.labels import symbol_names
+from vagrant_moses.kernal import JUMP_TABLE
+from vagrant_moses.memmap import RAM_VECTORS
+from vagrant_moses.roms import BASIC_ROUTINES, KERNAL_ROUTINES
 
 from .drives import UNITS
 from .expansion import SessionError
@@ -21,6 +25,19 @@ KINDS = ("bytes", "words", "code", "rts", "vector")
 _START = attrgetter("start")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 _MAPPING = re.compile(r"ram|rom|port|io|cart:\d+")
+
+RAM_NAMES = {
+    addr + offset: name + suffix
+    for name, addr in RAM_VECTORS.items()
+    for offset, suffix in enumerate(("", "_HI"))
+}
+_SYSTEM = {
+    **{(None, "ram", a): n for a, n in RAM_NAMES.items()},
+    **{(None, "rom", a): f"BASIC_{n}" for a, n in BASIC_ROUTINES.items()},
+    **{(None, "rom", a): f"KERNAL_{n}" for a, n in KERNAL_ROUTINES.items()},
+    **{(None, "rom", a): n for n, a in JUMP_TABLE.items()},
+}
+_SYSTEM_KEYS = {name: key for key, name in _SYSTEM.items()}
 
 
 class Notes:
@@ -94,7 +111,8 @@ class Notes:
                     yield replace(span, name=self.name(key))
 
     def lookup(self, name):
-        return self.symbols.get((self.session.cpu, name))
+        unit = self.session.cpu
+        return self.symbols.get((unit, name)) or (_SYSTEM_KEYS.get(name) if unit is None else None)
 
     def expand(self, expr):
         """Resolve explicit @name references when a command is issued."""
@@ -118,9 +136,18 @@ class Notes:
             self._labels = {v: k[1] for k, v in self.symbols.items()}
         return self._labels.get(key)
 
-    def get(self, addr):
-        """dejennings operand lookup, retaining a drive's built-in names."""
-        return self.name(self.key(addr)) or (self.session.labels() or {}).get(addr)
+    def display_name(self, key, *, routine=True):
+        """Use ROM routine names for control transfers and visible memory."""
+        label = self.name(key)
+        if label or (key[1] == "rom" and not routine):
+            return label
+        name = _SYSTEM.get(key)
+        return name if (None, name) not in self.symbols else None
+
+    def get(self, addr, *, routine=True):
+        return self.display_name(self.key(addr), routine=routine) or (
+            self.session.labels() or {}
+        ).get(addr)
 
     def read(self, path):
         try:
@@ -238,12 +265,12 @@ def listing(notes, at, count, *, live=False, mark=True):
     win = np.zeros(65536, np.uint8)
     if live:
         for row in s.recent(s.cpu)[-count:]:
-            yield _instruction(win, row.pc, row.bytes, {}, "<") + "  ; cycle %d" % row.cycle
+            yield _instruction(win, row.pc, row.bytes, None, "<") + "  ; cycle %d" % row.cycle
     for _ in range(count):
         key = notes.key(at)
         marker = ">" if mark and at == s.pc else " "
         size, line = _row(win, notes, key, marker)
-        label = notes.name(key)
+        label = notes.display_name(key)
         comment = notes.comments.get(key)
         if label:
             line += "  " + label + ":"
@@ -290,8 +317,14 @@ def _instruction(win, pc, raw, names, marker):
     else:
         for offset, value in enumerate(raw):
             win[(pc + offset) & 65535] = value
-        size, text = dejennings.insn_text(win, pc, names, upper=True)
-        raw = raw[:size]
+        insn = dejennings.decode(win, pc)
+
+        def operand(addr):
+            return names.get(addr, routine=insn.target is not None)
+
+        arg = operand_text(insn, operand if names else None)
+        text = insn.mn + (" " + arg if arg else "")
+        raw = raw[: insn.size]
     return _line(marker, pc, raw, text)
 
 

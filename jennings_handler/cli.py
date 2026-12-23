@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import dejennings
@@ -22,7 +23,7 @@ from dejennings.cli import main as dejennings_main
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
-from . import remote, inspection
+from . import remote, inspection, extract
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -40,6 +41,10 @@ class Front(FrontEnd):
 
     def options(self, group):
         debug.file_option(group)
+        group.add_argument(
+            "--extract", metavar="DIR", help="export dis --run --stages images and manifest"
+        )
+        group.add_argument("--ram-vectors", action="store_true", help="name C64 RAM vectors")
         group.add_argument("--reu", metavar="FILE", help="raw REU dump for static bank listings")
         group.add_argument(
             "--reu-bank",
@@ -136,15 +141,20 @@ class Front(FrontEnd):
         return img
 
     def names(self, args, img):
+        if args.ram_vectors and (img.space != "c64" or img.kind == media.CRT):
+            raise dejennings.LoadError("--ram-vectors needs a C64 RAM image")
+        defaults = live.RAM_NAMES if args.ram_vectors else {}
         if not args.annotations:
-            return {}
+            return defaults
         if img.space != "c64" or img.kind == media.CRT:
             raise dejennings.LoadError("--annotations needs a C64 RAM image")
         names, args.ram_notes, spans = live.ram_annotations(args.annotations)
         img.extents.extend(spans)
-        return names
+        return defaults | names
 
     def facts(self, args, img):
+        if args.extract is not None and not (args.command == "dis" and args.run and args.staged):
+            raise run.RunError("--extract needs dis --run --stages")
         if not args.run:
             _needs_run(args)
             return None, []
@@ -155,16 +165,7 @@ class Front(FrontEnd):
         _resumed(img)
         _prepare(args, img)
         if args.staged:
-            if args.facts:
-                raise run.RunError("the run gives the facts: drop --facts")
-            args.run_stages, state = _staged(img, args, progress)
-            args.run_facts = run.joined(args.run_stages)
-            args.run_stages = run.observed_stages(
-                _spaces(args, img, state, args.run_stages), args.run_facts, args.run_stages
-            )
-            if args.save:
-                args.analysis.observed = args.run_facts
-                args.analysis.stage_rows = [s.extents for s in args.run_stages]
+            _stage_facts(args, img, progress)
             return None, []
         frames, calls = args.frames, None
         if args.songlengths and img.kind in ("psid", "rsid"):
@@ -278,7 +279,8 @@ def _prepare(args, img):
         writers = run.who_writes(
             img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=args.run_drives
         )
-        args.analysis = SimpleNamespace(writers=writers, frames=args.frames)
+        initial = replace(img, mem=img.mem.copy(), entries=dict(img.entries))
+        args.analysis = SimpleNamespace(writers=writers, frames=args.frames, initial=initial)
 
 
 def _sid_facts(args, img, frames, progress):
@@ -310,6 +312,21 @@ def _resumed(img):
             "registers",
             file=sys.stderr,
         )
+
+
+def _stage_facts(args, img, progress):
+    if args.facts:
+        raise run.RunError("the run gives the facts: drop --facts")
+    args.run_stages, state = _staged(img, args, progress)
+    if args.extract is not None:
+        extract.write(args.extract, img, args.run_stages)
+    args.run_facts = run.joined(args.run_stages)
+    args.run_stages = run.observed_stages(
+        _spaces(args, img, state, args.run_stages), args.run_facts, args.run_stages
+    )
+    if args.save:
+        args.analysis.observed = args.run_facts
+        args.analysis.stage_rows = [s.extents for s in args.run_stages]
 
 
 def _staged(img, args, progress):

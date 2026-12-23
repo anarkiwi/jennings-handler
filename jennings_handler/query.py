@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey, scanout, history, memory, voices
+from . import survey, scanout, history, memory, voices, control, media
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
@@ -201,7 +201,7 @@ def _why_parser(prog):
     _common(ap, "a program, .sid or saved run")
     ap.description = (
         "Explain a byte, range:LO-HI, memory[:LO-HI], access:PC, voices, "
-        "history:PC, pixel:X,Y, side, cell or repeat."
+        "history:PC, unreachable:TARGET, indirect:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
     ap.add_argument("--song", type=int, action="append", default=[])
@@ -318,7 +318,18 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
     return links.answer(query, chain, f"observed {frames} frames")
 
 
-def _history(img, query, frames, inputs, drives, analysis):
+def _execution(img, query, frames, inputs, drives, analysis):
+    if query.startswith(("unreachable:", "indirect:")):
+        address = addr(query.split(":", 1)[1])
+        if not run.program(img) or img.kind in (media.CRT, media.TAP):
+            raise run.RunError("control flow needs a C64 RAM program")
+        if analysis is None:
+            facts = run.observe(img, frames, progress=_tty(), inputs=inputs, drives=drives)
+        else:
+            if not hasattr(analysis, "initial"):
+                raise run.RunError("saved run lacks the initial image")
+            img, facts, frames = analysis.initial, analysis.observed, analysis.frames
+        return control.explain(img, query, address, facts, frames, _tty())
     if not run.program(img):
         raise run.RunError("history needs a program")
     pc = addr(query[8:])
@@ -388,8 +399,8 @@ def why(
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
     span = _span(query, stride, store)
-    if query.startswith("history:"):
-        return _history(img, query, frames, inputs, drives, analysis)
+    if query.startswith(("history:", "unreachable:", "indirect:")):
+        return _execution(img, query, frames, inputs, drives, analysis)
     if query in ("memory", "voices") or query.startswith(("memory:", "access:")):
         return _memory_why(query, img, want, calls, workers, analysis)
     if run.interrupt_driven(img):
