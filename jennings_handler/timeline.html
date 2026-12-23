@@ -27,18 +27,37 @@ caption{padding:.6rem;text-align:left;font-weight:bold}
 #pages{display:grid;grid-template-columns:repeat(16,1fr);gap:2px}
 #pages button{font:12px monospace;padding:.25rem}
 #note{flex:1}
+#screen{width:min(100%,640px);image-rendering:pixelated;cursor:crosshair;background:#cfd9de}
+#inspect{max-height:34rem}
+#inspect article>div{flex:1;min-width:17rem}
+#sid canvas{width:100%;cursor:crosshair}
+#graph aside{border-left:3px solid #36a69d;padding-left:.6rem}
+#graph strong{padding:.45rem;background:#e5f2f2}
+td{height:1.6rem}
+tr.changed{box-shadow:inset 4px 0 #cc712b}
+tr[aria-selected=true]{background:#ffefd6;outline:1px solid #d38c26}
+[hidden]{display:none!important}
 </style>
 <header><h1>6510 · Execution workspace</h1><output id="total"></output></header>
 <nav>
-<input id="filter" type="search" aria-label="Filter events" placeholder="PC, instruction, chip or role">
+<input id="filter" type="search" aria-label="Filter events" placeholder="pc:1000, addr:d400, label">
 <select id="direction" aria-label="Event"><option value="">All events</option><option>Read</option><option>Write</option><option>Fetch</option><option>SID</option></select>
 <button id="reset">Clear filters</button><button id="prev">Previous</button><button id="next">Next</button>
 </nav>
+<aside>
+<form id="seek"><label>Run A cycle <input id="cycle" required type="number" min="0"></label> <button>Go</button></form>
+<span id="align" hidden><label>Run B offset <input id="offset" type="number" value="0"></label>
+<button id="rejoin" hidden>Align at rejoin</button> <label><input type="checkbox" id="diff"> Differences only</label></span>
+</aside>
+<details id="inspect" hidden><summary>Screen and sprites</summary>
+<article><canvas id="screen" width="320" height="200" aria-label="Inspect a pixel"></canvas>
+<div><nav id="sprites"></nav><div id="pixel"></div></div></article></details>
+<details id="sid" hidden><summary>SID writes · select a register and cycle</summary></details>
 <details><summary>Memory activity · address pages</summary><div id="pages"></div></details>
-<details><summary>Routine calls · entry / mapping / generation</summary><div id="calls"></div></details>
-<details id="evidence"><summary>Pixel sources and value origins</summary><div id="sources"></div></details>
+<details><summary>Routine calls · entry / mapping / generation / body</summary><div id="calls"></div></details>
+<details id="evidence"><summary>Pixel sources and value origins</summary><div id="sources"></div><div id="graph"></div></details>
 <pre id="detail">Select a cycle to inspect its instruction. Select a PC to show that site.</pre>
-<nav><label for="note">Cycle note</label><input id="note" disabled><button id="save" disabled>Save locally</button><span id="status"></span></nav>
+<nav><label for="label">PC label</label><input id="label" disabled><label for="note">Cycle note</label><input id="note" disabled><button id="save" disabled>Save locally</button><span id="status"></span></nav>
 <article id="panels"></article>
 <script type="application/json" id="context">CONTEXT</script>
 <script type="application/json" id="data">DATA</script>
@@ -48,91 +67,255 @@ const el=id=>document.getElementById(id), read=id=>JSON.parse(el(id).textContent
 const ctx=read("context"), data=read("data"), other=read("other")
 const hex=(n,width=4)=>n==null?"—":"$"+n.toString(16).padStart(width,"0").toUpperCase()
 const action=r=>r.kind==="fetch"?"Fetch":r.write?"Write":"Read"
-const fields=r=>[r.cycle,r.unit||"C64",r.frame,hex(r.pc),r.instruction,r.generation,action(r)+(r.dummy?" dummy":""),r.chip,hex(r.addr),hex(r.value,2),r.roles.join(", ")]
-const size=50, panels=[]
-let page=0, predicate=null, key
+const size=50, panels=[], index=new Map(), labels=new Map()
+let page=0, key, site, pairs=[], hits=[], selected=null, offset=0, all=[]
+const locationKey="6510:"+location.pathname
+const labelKey=r=>[r.unit,r.mapping,r.pc].join("/")
+try{for(const [k,v] of JSON.parse(localStorage.getItem(locationKey)||"[]"))labels.set(k,v)}
+catch{el("status").textContent="Local storage unavailable"}
+const fields=r=>[r.cycle,r.unit||"C64",r.frame,hex(r.pc),labels.get(labelKey(r)),r.instruction,r.generation,action(r)+(r.dummy?" dummy":""),r.chip,hex(r.addr),hex(r.value,2),r.roles.join(", ")]
 function button(node,text,fn){
- const b=document.createElement("button"); b.textContent=text;b.onclick=fn;node.append(b)
+ const b=document.createElement("button");b.textContent=text;b.onclick=fn;node.append(b);return b
 }
 function panel(rows,title){
  const section=document.createElement("section"),table=document.createElement("table")
  el("panels").append(section);section.append(table)
- const caption=table.createCaption(), head=table.createTHead().insertRow()
- for(const name of ["Cycle","CPU","Frame","PC","Instruction","Gen","Bus","Chip","Address","Value","Roles"]){
-  const th=document.createElement("th"); th.textContent=name;head.append(th)
+ const caption=table.createCaption(),head=table.createTHead().insertRow()
+ for(const name of ["Cycle","CPU","Frame","PC","Label","Instruction","Gen","Bus","Chip","Address","Value","Roles"]){
+  const th=document.createElement("th");th.textContent=name;head.append(th)
  }
- panels.push({rows,title,caption,body:table.createTBody()})
+ section.onscroll=()=>{for(const p of panels)if(p.section!==section)p.section.scrollTop=section.scrollTop}
+ panels.push({rows,title,caption,section,body:table.createTBody()})
 }
-panel(data,"Run A");if(other.length)panel(other,"Run B")
-function focusRows(fn){
- el("filter").value=el("direction").value="";predicate=fn;select()
+panel(data,"Run A")
+if(ctx.zero.length===2){panel(other,"Run B");el("align").hidden=false}
+const time=(r,i)=>r?r.cycle-ctx.zero[i]-(i?offset:0):Infinity
+const tick=pair=>time(pair[0],0)===Infinity?time(pair[1],1):time(pair[0],0)
+function add(k,i){
+ if(!index.has(k))index.set(k,[])
+ const list=index.get(k)
+ if(list.at(-1)!==i)list.push(i)
 }
-function inspect(r,title,tr){
- for(const row of document.querySelectorAll("tbody tr")) row.setAttribute("aria-selected",row===tr)
+function align(){
+ offset=Number(el("offset").value);pairs=[];index.clear();selected=null
+ let a=0,b=0
+ while(a<data.length||b<other.length){
+  const x=time(data[a],0),y=time(other[b],1)
+  const pair=[x<=y?data[a++]:null,y<=x?other[b++]:null]
+  const i=pairs.push(pair)-1
+  for(const r of pair)if(r){
+   add("frame:"+r.frame,i);add(action(r),i)
+   if(r.chip==="sid")add("SID",i)
+   if(r.pc!=null)add("pc:"+r.pc.toString(16),i)
+   if(r.addr!=null)add("addr:"+r.addr.toString(16),i)
+   if(r.kind!=="fetch")add("page:"+(r.addr>>8),i)
+  }
+ }
+ all=Uint32Array.from(pairs.keys());select()
+}
+const differs=([a,b])=>!a||!b||["unit","kind","pc","bytes","mapping","chip","addr","write","value","dummy"].some(k=>a[k]!==b[k])
+function inspect(i,n){
+ selected=i
+ for(const row of document.querySelectorAll("tbody tr"))row.setAttribute("aria-selected",Number(row.dataset.id)===i)
+ const r=pairs[i][n],title=panels[n].title
  const query=r.origin??(r.kind==="fetch"?["history:"+hex(r.pc).slice(1)]:["access:"+hex(r.addr).slice(1)])
  el("detail").textContent=title+" · cycle "+r.cycle+" · local "+r.local+" · line "+r.line+" · column "+r.column+
  " · mapping "+hex(r.mapping)+" · "+(r.bytes??"")+" "+(r.instruction??"")+
  (r.unit?"":"\njennings-handler why SAVED "+query.join(" "))
- key=JSON.stringify([location.pathname,title,r.cycle,r.unit,r.kind,r.addr,r.pc,r.value])
+ site=labelKey(r);key=JSON.stringify([locationKey,title,r.cycle,r.unit,r.kind,r.addr,r.pc,r.value])
+ el("label").value=labels.get(site)||"";el("label").disabled=r.mapping==null
  el("note").disabled=el("save").disabled=false;el("status").textContent=""
  try{el("note").value=localStorage.getItem(key)??""}catch{el("note").value="";el("status").textContent="Local storage unavailable"}
 }
 el("save").onclick=()=>{
- try{localStorage.setItem(key,el("note").value);el("status").textContent="Saved"}
- catch{el("status").textContent="Local storage unavailable"}
+ try{
+  const label=el("label").value.trim()
+  if(label)labels.set(site,label);else labels.delete(site)
+  localStorage.setItem(locationKey,JSON.stringify([...labels]))
+  localStorage.setItem(key,el("note").value);el("status").textContent="Saved";show()
+ }catch{el("status").textContent="Local storage unavailable"}
 }
 function show(){
- const start=page*size, n=Math.max(...panels.map(p=>p.matches.length))
+ const start=page*size,n=hits.length
  el("prev").disabled=!page;el("next").disabled=start+size>=n
- el("total").textContent=n?"Page "+(page+1)+" of "+Math.ceil(n/size):"No events"
- for(const p of panels){
-  p.body.replaceChildren();p.caption.textContent=p.title+" · "+p.matches.length+" events"
-  for(const r of p.matches.slice(start,start+size)){
-   const tr=p.body.insertRow()
-   fields(r).forEach((text,i)=>{
+ el("total").textContent=n?"Page "+(page+1)+" of "+Math.ceil(n/size)+" · "+n+" rows":"No matching events"
+ panels.forEach((p,k)=>{
+  p.body.replaceChildren();p.caption.textContent=p.title+" · "+p.rows.length+" exported events"
+  for(const i of hits.slice(start,start+size)){
+   const tr=p.body.insertRow(),r=pairs[i][k];tr.dataset.id=i
+   tr.setAttribute("aria-selected",i===selected)
+   if(panels.length===2&&differs(pairs[i]))tr.className="changed"
+   if(!r){tr.insertCell().textContent="—";continue}
+   fields(r).forEach((text,j)=>{
     const cell=tr.insertCell()
-    if(i===0)button(cell,text,()=>inspect(r,p.title,tr))
-    else if(i===3)button(cell,text,()=>focusRows(x=>x.pc===r.pc&&x.unit===r.unit))
+    if(j===0)button(cell,text,()=>inspect(i,k))
+    else if(j===3&&r.pc!=null)button(cell,text,()=>filter("pc:"+hex(r.pc)))
     else cell.textContent=text??"—"
    })
   }
- }
+  p.section.scrollTop=0
+ })
 }
-function select(){
+function select(predicate=null){
  page=0
  const term=el("filter").value.toLowerCase().trim(),dir=el("direction").value
- for(const p of panels)p.matches=p.rows.filter(r=>(!predicate||predicate(r))&&
- (!dir||action(r)===dir||(dir==="SID"&&r.chip==="sid"))&&(!term||fields(r).join(" ").toLowerCase().includes(term)))
+ const exact=term.match(/^(pc|addr|frame|page):\$?([0-9a-f]+)$/)
+ const isHex=exact&&["pc","addr"].includes(exact[1])
+ const value=exact&&(isHex?parseInt(exact[2],16):Number(exact[2]))
+ const field=exact?exact[1]+":"+value.toString(isHex?16:10):dir
+ const differences=el("diff").checked
+ if(!predicate&&!term&&!dir&&!differences){hits=all;show();return}
+ const matches=r=>exact?(exact[1]==="page"?r.kind!=="fetch"&&(r.addr>>8)===value:r[exact[1]]===value):!term||fields(r).join(" ").toLowerCase().includes(term)
+ const ids=field?index.get(field)||[]:pairs.keys()
+ hits=[]
+ for(const i of ids){
+  const pair=pairs[i]
+  if(differences&&!differs(pair))continue
+  if(pair.some(r=>r&&(!predicate||predicate(r))&&
+   (!dir||action(r)===dir||(dir==="SID"&&r.chip==="sid"))&&
+   matches(r)))hits.push(i)
+ }
  show()
 }
+function filter(text="",predicate=null){
+ el("filter").value=text;el("direction").value="";select(predicate)
+}
+function lower(list,value,at){
+ let lo=0,hi=list.length
+ while(lo<hi){const mid=(lo+hi)>>>1;if(at(list[mid])<value)lo=mid+1;else hi=mid}
+ return lo
+}
+function jump(cycle,n=0){
+ const t=time({cycle},n)
+ let i=lower(pairs,t,tick)
+ if(i===pairs.length){el("status").textContent="Cycle beyond export";return}
+ while(i+1<pairs.length&&tick(pairs[i+1])===t&&!pairs[i][n])i++
+ el("diff").checked=false;el("filter").value=el("direction").value="";hits=all
+ page=Math.floor(i/size);show();inspect(i,pairs[i][n]?n:1-n)
+ panels[0].body.querySelector('[aria-selected="true"]').scrollIntoView({block:"nearest"})
+ if(tick(pairs[i])!==t)el("status").textContent="Next exported cycle"
+}
+el("seek").onsubmit=e=>{e.preventDefault();jump(Number(el("cycle").value))}
+el("diff").onchange=el("filter").oninput=el("direction").onchange=()=>select()
+el("offset").onchange=align
+if(ctx.anchor){
+ el("rejoin").hidden=false
+ el("rejoin").onclick=()=>{
+  const [a,b]=ctx.anchor
+  el("offset").value=(b-ctx.zero[1])-(a-ctx.zero[0])
+  align();jump(a)
+ }
+}
+el("reset").onclick=()=>{el("diff").checked=false;filter()}
+el("prev").onclick=()=>{page--;show()};el("next").onclick=()=>{page++;show()}
+align()
 const counts=new Uint32Array(256)
 for(const r of data)if(r.kind!=="fetch")counts[r.addr>>8]++
 const peak=Math.log1p(Math.max(1,...counts))
 counts.forEach((count,i)=>{
- button(el("pages"),hex(i,2),()=>focusRows(r=>r.kind!=="fetch"&&(r.addr>>8)===i))
- const b=el("pages").lastChild;b.disabled=!count;b.title=count+" accesses"
- b.style.background="rgba(20,165,155,"+(.48*Math.log1p(count)/peak)+")"
+ const b=button(el("pages"),hex(i,2),()=>filter("page:"+i))
+ b.disabled=!count;b.title=count+" accesses";b.style.background="rgba(20,165,155,"+(.48*Math.log1p(count)/peak)+")"
 })
 for(const [from,to,kind,n] of ctx.edges){
  const row=document.createElement("aside");el("calls").append(row)
  for(const v of [from,to]){
   if(v===to)row.append(" → "+kind+" × "+n+" → ")
-  button(row,[hex(v[0]),...v.slice(1)].join(" / "),()=>focusRows(r=>!r.unit&&r.pc===v[0]&&r.mapping===v[1]&&r.generation===v[2]))
+  button(row,[hex(v[0]),...v.slice(1)].join(" / "),()=>filter("pc:"+hex(v[0]),r=>!r.unit&&r.mapping===v[1]&&r.generation===v[2]))
  }
 }
-function source(label,cycle){
- const row=document.createElement("aside");el("sources").append(row);row.append(label)
- if(cycle!=null)button(row,"Cycle "+cycle,()=>focusRows(r=>r.cycle===cycle||r.start===cycle))
+function line(parent,label){
+ const row=document.createElement("aside");parent.append(row);row.append(label);return row
+}
+function source(node,label,cycle){
+ const row=line(node,label)
+ if(cycle!=null)button(row,"Cycle "+cycle,()=>jump(cycle))
 }
 for(const p of ctx.pixels)for(const [role,s] of Object.entries(p.sources))
- source("Frame "+p.frame+" ("+p.x+","+p.y+") · "+role+" "+hex(s.address)+" = "+hex(s.value,2),s.writer?.cycle)
-for(const o of ctx.origins){
- source("Store "+hex(o.store.addr),o.store.cycle)
- for(const d of o.definitions)source("#"+d.id+" "+hex(d.pc)+" "+d.instruction+" ← "+d.inputs.map(i=>i.definition==null?(i.boundary??i.source):"#"+i.definition).join(", "),d.cycle)
+ source(el("sources"),"Frame "+p.frame+" ("+p.x+","+p.y+") · "+role+" "+hex(s.address)+" = "+hex(s.value,2),s.writer?.cycle)
+function graph(origin){
+ const nodes=origin.definitions,users=nodes.map(()=>new Set())
+ for(const d of nodes)for(const i of d.inputs)if(i.definition!=null)users[i.definition].add(d.id)
+ const title=d=>"#"+d.id+" "+hex(d.pc)+" "+d.instruction
+ function visit(id){
+  const box=el("graph"),d=nodes[id];box.replaceChildren()
+  for(const part of d.inputs){
+   const row=line(box,String(part.source)+" ← ")
+   if(part.definition!=null)button(row,title(nodes[part.definition]),()=>visit(part.definition))
+   else row.append(part.boundary??"input")
+   if(part.read)button(row,hex(part.read.addr)+" = "+hex(part.read.value,2),()=>jump(part.read.cycle))
+   if(part.operand)row.append(hex(part.operand.address)+" = "+hex(part.operand.value,2))
+  }
+  const focus=line(box,""),label=document.createElement("strong")
+  label.textContent=title(d)+" → "+d.output;focus.append(label)
+  button(focus,"Cycle "+d.cycle,()=>jump(d.cycle))
+  for(const next of users[id])button(line(box,"Used by → "),title(nodes[next]),()=>visit(next))
+ }
+ if(nodes.length)button(el("sources"),"Trace "+hex(origin.store.addr)+" at "+origin.store.cycle,()=>visit(0))
 }
+for(const o of ctx.origins)graph(o)
 el("evidence").hidden=!el("sources").children.length
-el("filter").oninput=el("direction").onchange=()=>{predicate=null;select()}
-el("reset").onclick=()=>focusRows(null)
-el("prev").onclick=()=>{page--;show()};el("next").onclick=()=>{page++;show()}
-select()
+if(ctx.screen){
+ const {frame,pixels,palette,sources}=ctx.screen
+ const canvas=el("screen"),paint=canvas.getContext("2d"),image=paint.createImageData(320,200)
+ const colors=Uint8Array.from(pixels.match(/../g),x=>parseInt(x,16))
+ el("inspect").hidden=false
+ el("inspect").querySelector("summary").append(" · frame "+frame)
+ const lookup=(runs,i)=>runs[lower(runs,i+1,r=>r[0])-1]
+ function draw(owner=null){
+  let first=-1
+  for(let i=0;i<colors.length;i++){
+   if(colors[i]===255)continue
+   const active=owner===null||lookup(sources.sprite_x,i)[2]===owner
+   if(active&&first<0)first=i
+   image.data.set(palette[colors[i]],4*i);image.data[4*i+3]=active?255:40
+  }
+  paint.putImageData(image,0,0)
+  if(first>=0)pixel(first)
+ }
+ function pixel(i){
+  const box=el("pixel");box.replaceChildren()
+  line(box,"("+i%320+", "+Math.floor(i/320)+") · "+(colors[i]===255?"outside capture":"colour "+colors[i]))
+  for(const [name,runs] of Object.entries(sources)){
+   const [,device,address,value,cycle,writer,pc]=lookup(runs,i)
+   if(!device)continue
+   source(box,name+" · "+device+" "+hex(address)+" = "+hex(value,2)+" · "+
+    (writer==="cpu"?hex(pc):writer??"initial"),cycle)
+  }
+ }
+ button(el("sprites"),"All pixels",()=>draw())
+ for(const addr of new Set((sources.sprite_x||[]).map(r=>r[2]).filter(Number.isInteger)))
+  button(el("sprites"),"Sprite "+((addr-0xd000)>>1),()=>draw(addr))
+ canvas.onclick=e=>pixel(Math.floor(e.offsetX*320/canvas.clientWidth)+320*Math.floor(e.offsetY*200/canvas.clientHeight))
+ draw()
+}
+panels.forEach((p,n)=>{
+ const lanes=new Map()
+ for(const r of p.rows)if(r.chip==="sid"&&r.write&&!r.dummy){
+  const reg=r.addr&31
+  if(!lanes.has(reg))lanes.set(reg,[])
+  lanes.get(reg).push(r)
+ }
+ if(!lanes.size)return
+ const sid=el("sid"),canvas=document.createElement("canvas"),g=canvas.getContext("2d")
+ const keys=[...lanes.keys()].sort((a,b)=>a-b)
+ const lo=p.rows[0].cycle,hi=p.rows.at(-1).cycle,span=hi-lo||1
+ sid.hidden=false;line(sid,p.title+" · cycles "+lo+" – "+hi);sid.append(canvas)
+ canvas.width=1024;canvas.height=28*keys.length
+ g.font="13px monospace"
+ keys.forEach((reg,i)=>{
+  const y=28*i
+  g.fillStyle=i%2?"#f2f6fb":"#e8eff7";g.fillRect(0,y,1024,27)
+  g.fillStyle="#194961";g.fillText(hex(0xd400+reg)+" "+(ctx.sid[reg]||""),4,y+18)
+  g.fillStyle="#007673"
+  for(const r of lanes.get(reg))g.fillRect(220+800*(r.cycle-lo)/span,y+23-21*r.value/255,3,3)
+ })
+ canvas.onclick=e=>{
+  const x=e.offsetX*canvas.width/canvas.clientWidth
+  const reg=keys[Math.floor(e.offsetY*keys.length/canvas.clientHeight)]
+  if(x<220){filter("",r=>r.chip==="sid"&&r.write&&!r.dummy&&(r.addr&31)===reg);return}
+  const rows=lanes.get(reg),cycle=lo+(x-220)*span/800
+  const j=lower(rows,cycle,r=>r.cycle)
+  jump((!j||j<rows.length&&rows[j].cycle-cycle<cycle-rows[j-1].cycle?rows[j]:rows[j-1]).cycle,n)
+ }
+})
 </script></html>

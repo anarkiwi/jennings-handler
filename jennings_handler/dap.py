@@ -103,7 +103,7 @@ class _Target:
         self.sources = dap_source.Sources(args, self.s)
         self.groups = {}
         if args.get("resume"):
-            debug_replay.resume(self.s, args["resume"])
+            self.groups = debug_replay.resume(self.s, args["resume"])
         self.entry_thread = self.s.cpu or 1
 
     def select(self, thread):
@@ -173,7 +173,7 @@ class _Target:
             "setBreakpoints": self.source_breaks,
             "breakpointLocations": self.locations,
             "loadedSources": lambda _: self.sources.loaded(),
-            "jennings/checkpoint": lambda a: debug_replay.save(self.s, a["path"]),
+            "jennings/checkpoint": lambda a: debug_replay.save(self.s, a["path"], self.groups),
             "evaluate": self.evaluate,
             "readMemory": self.memory,
             "disassemble": self.disassemble,

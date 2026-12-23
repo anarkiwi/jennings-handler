@@ -19,6 +19,8 @@ The test assembles an ACME fixture with Jennings and launches it under the
 stub ROMs. It checks language selection, stops at entry and waits for
 VS Code's stack request before continuing. A conditional source breakpoint
 must stop in the second call. The test verifies both source frames, reads
-the stored byte, evaluates X and steps back to the caller. A successful
+the stored byte and evaluates X. It saves a native `demo.jhs` checkpoint,
+closes the session and starts a new one using `resume`. It checks both
+frames, memory and X again, then steps back to the caller. A successful
 run prints the VS Code version from the extension host. The runner fails
 if the host exits before writing its completion marker.

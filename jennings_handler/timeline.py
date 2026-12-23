@@ -12,10 +12,10 @@ from tempfile import TemporaryDirectory
 import dejennings
 import numpy as np
 from tqdm import tqdm
-from vagrant_moses import smc
+from vagrant_moses import raster, regnames, smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import activation, query, run, snapshot, temporal
+from . import activation, alignment, display, query, run, snapshot, temporal
 from .debug import _count as count
 from .history import _groups as groups
 from .temporal import _describe as describe
@@ -251,6 +251,55 @@ def _results(args):
             yield row
 
 
+def _source_runs(trace, addresses, cycles, visible):
+    """Pixel intervals with one physical address and reaching writer."""
+    addr = np.where(visible, addresses, -1).ravel()
+    if not np.any(addr >= 0):
+        return []
+    values, writers = trace.read(np.maximum(addr, 0), cycles.ravel())
+    writers[addr < 0] = -1
+    starts = np.flatnonzero(np.r_[True, (np.diff(addr) != 0) | (np.diff(writers) != 0)])
+    bases = np.array([0, raster.VIC, raster.COLOUR, raster.CIA, raster.ROM])
+    devices = ("ram", "vic", "colour", "cia2", "chargen")
+    offsets = np.array([0, 0xD000, 0xD800, 0xDD00, 0x1000]) - bases
+    regions = bases.searchsorted(addr[starts], "right") - 1
+    rows = []
+    for i, region in zip(starts.tolist(), regions.tolist()):
+        if addr[i] < 0:
+            rows.append([i])
+            continue
+        row = [i, devices[region], int(addr[i] + offsets[region]), int(values[i])]
+        if writers[i] >= 0:
+            writer = trace.log[writers[i]]
+            row.extend((int(writer["cycle"]), smc.WRITERS[writer["kind"]], int(writer["pc"])))
+        rows.append(row)
+    return rows
+
+
+def screen(evidence):
+    """Encode observed scanout and source runs for offline pixel inspection."""
+    if evidence is None:
+        return None
+    trace = evidence.last or evidence.partial
+    if trace is None:
+        return None
+    frame = video.render(trace)
+    y, x = np.ogrid[:200, :320]
+    clock = trace.start + (y + 51) * trace.timing.cycles_per_line + 16 + x // 8
+    visible = (clock >= evidence.start) & (clock < evidence.end)
+    sources = {}
+    for name, (addresses, cycles) in frame.sources.items():
+        runs = _source_runs(trace, addresses, cycles, visible)
+        if runs:
+            sources[name] = runs
+    return {
+        "frame": int(trace.frame),
+        "palette": display.PALETTE.tolist(),
+        "pixels": np.where(visible, frame.pixels, 255).astype(np.uint8).tobytes().hex(),
+        "sources": sources,
+    }
+
+
 def _context(args):
     _, data = snapshot.restore(args.saved)
     trace = getattr(data, "transfers", None)
@@ -259,6 +308,15 @@ def _context(args):
     calls = activation.collect(trace) if len(trace.history) else []
     edges = Counter((calls[c.parent].key, c.key, c.kind) for c in calls if c.parent >= 0)
     info = {"edges": [(*edge, n) for edge, n in edges.items()], "pixels": [], "origins": []}
+    info["screen"] = screen(getattr(data, "raster", None))
+    info["zero"] = [int(trace.zero)]
+    if args.against:
+        _, other = snapshot.restore(args.against)
+        if getattr(other, "transfers", None) is None:
+            raise run.RunError("second saved run lacks --access-log")
+        info["zero"].append(int(other.transfers.zero))
+        info["anchor"] = alignment.anchor(trace.history, other.transfers.history, _BATCH)
+    info["sid"] = {i: r.name for i in range(32) if (r := regnames.lookup(0xD400 + i))}
     for coords in args.pixel:
         if not getattr(data, "raster", None):
             raise run.RunError("saved run lacks raster evidence")

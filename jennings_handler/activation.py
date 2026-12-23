@@ -23,15 +23,22 @@ class Call:  # pylint: disable=too-many-instance-attributes
     stop: int = 0
     returned: bool = False
     generation: int = 0
+    body: int = 1
+    sites: list = field(default_factory=list)
     raw: str = ""
     trigger: object = None
 
     @property
     def key(self):
-        return self.entry, self.mapping, self.generation
+        return self.entry, self.mapping, self.generation, self.body
 
     def identity(self):
-        return {"entry": self.entry, "mapping": self.mapping, "generation": self.generation}
+        return {
+            "entry": self.entry,
+            "mapping": self.mapping,
+            "generation": self.generation,
+            "body": self.body,
+        }
 
 
 def _variants(history, calls):
@@ -141,6 +148,7 @@ def collect(trace):
     while stack:
         close(len(pc), False)
     _assign(rows, calls)
+    _bodies(rows, calls)
     return calls
 
 
@@ -199,4 +207,54 @@ def signature(history, evidence, indices):
 
 
 def identity(call):
-    return {**call.identity(), "storage": storage(call.entry, call.mapping), "bytes": call.raw}
+    return {
+        **call.identity(),
+        "storage": storage(call.entry, call.mapping),
+        "bytes": call.raw,
+        "body_sites": call.sites,
+    }
+
+
+def _bodies(history, calls):
+    """Partition entry generations by fetched versions at mutable direct sites."""
+    if not calls:
+        return
+    pc = history["pc"]
+    op, low, high = history["bytes"].T
+    size = np.array([r.len for r in roles()])[op]
+    code = history["mapping"].astype(np.uint64) << 24
+    code |= op
+    code |= (low.astype(np.uint64) << 8) * (size >= 2)
+    code |= (high.astype(np.uint64) << 16) * (size == 3)
+    first = np.zeros(65536, np.uint64)
+    first[pc] = code
+    varying = np.zeros_like(first, bool)
+    varying[pc[code != first[pc]]] = True
+    where = np.flatnonzero(varying[pc])
+    if not where.size:
+        return
+    starts, owners = np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+    fetched = {}
+    versions = {}
+    for pos, owner in zip(where.tolist(), owners[starts.searchsorted(where, "right") - 1].tolist()):
+        site, value = int(pc[pos]), int(code[pos])
+        group = calls[owner].key
+        versions.setdefault((group, site), set()).add(value)
+        fetched.setdefault(owner, {}).setdefault((site, value), pos)
+    groups = {}
+    for owner, call in enumerate(calls):
+        key = call.key
+        sites = fetched.get(owner, {})
+        fingerprint = tuple(sorted(k for k in sites if len(versions[key, k[0]]) > 1))
+        known = groups.setdefault(key, {})
+        call.body = known.setdefault(fingerprint, len(known) + 1)
+        for site, value in fingerprint:
+            i = sites[site, value]
+            call.sites.append(
+                {
+                    "pc": site,
+                    "mapping": value >> 24,
+                    "cycle": int(history["cycle"][i]),
+                    "bytes": history["bytes"][i, : size[i]].tobytes().hex(),
+                }
+            )

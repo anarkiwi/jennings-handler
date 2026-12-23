@@ -85,10 +85,10 @@ def _header(prg, load):
             and limit == 1 << (width - 1)
             and end + 256 - load == len(prg) - 16 - count
         ):
-            yield "-c0", 16, count, start, esc, bits, width, extra
+            yield "-c0", 16, count, start, esc, bits, width, extra, word(13)
     if load != 0x801:
         return
-    for name, n, digest, mask, offsets in SIGNATURES:
+    for name, n, digest, mask, offsets, entry in SIGNATURES:
         if n >= len(prg):
             continue
         code = bytearray(prg[:n])
@@ -97,11 +97,13 @@ def _header(prg, load):
         if sha256(code).hexdigest() == digest:
             size, end, source, esc, start, bits, width, extra = offsets
             count = ((word(size) - word(end) + word(source) - load + 2) & 65535) - n
-            yield name, n, count, word(start), prg[esc], prg[bits], prg[width], prg[extra]
+            yield name, n, count, word(start), prg[esc], prg[bits], prg[width], prg[extra], (
+                word(entry) if entry is not None else None
+            )
 
 
 def recover(prg, load):
-    for name, n, count, start, esc, bits, width, extra in _header(prg, load):
+    for name, n, count, start, esc, bits, width, extra, entry in _header(prg, load):
         if not (
             0 <= count <= 15
             and 0 <= bits <= 8
@@ -116,11 +118,14 @@ def recover(prg, load):
             )
         except (ValueError, IndexError):
             continue
-        yield {
+        hit = {
             "family": "Pucrunch",
             "variant": name,
             "address": load,
             "output_start": start,
             "output_length": len(data),
             "evidence": "validated header and decoded stream",
-        }, data
+        }
+        if entry not in (None, 0xFFFF):
+            hit["entry"] = entry
+        yield hit, data

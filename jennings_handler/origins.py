@@ -99,12 +99,15 @@ class Sources:
         pending = list(graph)
         while pending:
             key = pending.pop()
+            _, opcode = self._operand(key[0], 0)
+            if "writer" in opcode:
+                graph[key][("opcode", 0)] = None
             for source, parent in graph[key].items():
                 if not isinstance(source, tuple) or parent is not None:
                     continue
                 if source[0] == "read":
                     links[key, source] = self.read(source[1])
-                if source[0] != "O":
+                if source[0] not in ("O", "opcode"):
                     continue
                 k, info = self._operand(key[0], source[1])
                 links[key, source] = info

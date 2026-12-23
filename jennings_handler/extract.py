@@ -9,7 +9,7 @@ from cloudchaymber.flow.graph import LEN
 from tqdm import tqdm
 from vagrant_moses import cartridge
 
-from . import media, run
+from . import media, payload, run
 
 
 def _ranges(mask):
@@ -72,7 +72,7 @@ def _stage(root, index, stage, previous):
         path = root / f"{stem}-drive{unit}.bin"
         path.write_bytes(drive.ram.tobytes())
         drives[unit] = {"ram": path.name, "pc": drive.pc}
-    return {
+    row = {
         "entry": stage.pc,
         "cycle": stage.cycle,
         "end": stage.end,
@@ -87,6 +87,14 @@ def _stage(root, index, stage, previous):
         "copies": stage.facts.copies,
         "copies_dropped": stage.facts.copies_dropped,
     }
+    for start, end in row["executed_ram"]:
+        if start <= stage.pc < end:
+            hit = {"entry": stage.pc, "output_start": start, "output_length": end - start}
+            row["entry_code"] = payload.write(
+                root / f"{stem}.prg", hit, state.ram[start:end].tobytes()
+            )
+            break
+    return row
 
 
 def write(directory, img, stages):

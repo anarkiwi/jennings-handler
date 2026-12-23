@@ -42,7 +42,9 @@ def _loops(rows, calls, spans):
         ]
         edge = {"header": head, "latch": tail, "count": flow[tail, head]}
         edges.append(edge)
-        loops.append({"kind": "loop", **edge, "body": sorted(body), "exits": exits})
+        loops.append(
+            {"kind": "loop", "evidence": "observed", **edge, "body": sorted(body), "exits": exits}
+        )
     return edges, loops
 
 
@@ -102,10 +104,11 @@ def _profile(trace, calls):
     rows, effects = _effects(trace, spans)
     positions = _segments(starts, stops)
     loops, summaries = _loops(trace.history, calls, spans)
-    evidence, expressions = patterns.summarize(trace.history, rows, spans, positions)
+    evidence, expressions, conditions = patterns.summarize(trace.history, rows, spans, positions)
     return {
         "patterns": summaries + evidence,
         "expressions": expressions,
+        "conditions": conditions,
         "variables": variables.classify(trace.history, rows)[0],
         "effects": effects,
         "instructions": len(positions),
@@ -118,7 +121,7 @@ def _profile(trace, calls):
 def _summary(trace, calls, indices, evidence, edges):
     selected = [calls[i] for i in indices]
     first = selected[0]
-    signature = activation.signature(trace.history, evidence, indices)
+    signature = activation.signature(trace.history, evidence[0], indices)
     report = _profile(trace, selected)
     callers = Counter(int(trace.history["pc"][c.start - 1]) for c in selected if c.kind == "jsr")
     callees = Counter()
@@ -132,7 +135,7 @@ def _summary(trace, calls, indices, evidence, edges):
         "returns": sum(c.returned for c in selected),
         "depth": max(c.depth for c in selected),
         "first": int(trace.history["cycle"][first.start]),
-        "signature": signature,
+        "signature": {**signature, "memory": variables.interface(evidence[1], indices)},
         **{k: [r["register"] for r in v] for k, v in signature.items()},
         "callers": [{"pc": pc, "count": n} for pc, n in sorted(callers.items())],
         "callees": [
@@ -149,6 +152,8 @@ def _lines(report):
     )
     for name in ("inputs", "outputs", "clobbers"):
         yield f"register {name} {', '.join(report[name]) or 'none'}"
+        for row in report["signature"]["memory"][name]:
+            yield f"RAM {name} ${row['address']:04X} in {row['calls']} calls"
     for r in report["callers"]:
         yield f"called from ${r['pc']:04X} x{r['count']}"
     for edge in report["edges"]:
@@ -158,17 +163,22 @@ def _lines(report):
     for item in report["patterns"]:
         if item["kind"] != "loop":
             yield f"${item['pc']:04X} {item['kind']} at cycle {item['cycle']}"
+    for item in report["conditions"]:
+        yield (
+            f"${item['pc']:04X} {item['predicate']} taken {item['taken']} "
+            f"fallthrough {item['fallthrough']}"
+        )
     for item in report["expressions"]:
         yield f"${item['pc']:04X} {item['expression']}"
     for r in report["effects"]:
         yield f"{'write' if r['write'] else 'read'} {r['chip']} ${r['address']:04X} x{r['count']}"
 
 
-def _analyse(trace, address, mapping, generation):
+def _analyse(trace, address, mapping, generation, body=None):
     calls = activation.collect(trace)
     groups = defaultdict(list)
     for i, c in enumerate(calls):
-        if all(a is None or a == b for a, b in zip((address, mapping, generation), c.key)):
+        if all(a is None or a == b for a, b in zip((address, mapping, generation, body), c.key)):
             groups[c.key].append(i)
     if not groups:
         target = "" if address is None else f" at ${address:04X}"
@@ -176,18 +186,20 @@ def _analyse(trace, address, mapping, generation):
     edges = defaultdict(list)
     for (key, *_), edge in _edges(trace.history, calls).items():
         edges[key].append(edge)
-    evidence = activation.signatures(trace.history, calls)
+    evidence = activation.signatures(trace.history, calls), variables.interfaces(trace, calls)
     return groups, calls, evidence, edges
 
 
-def describe(trace, scope, address=None, *, mapping=None, generation=None):
-    groups, calls, evidence, edges = _analyse(trace, address, mapping, generation)
+def describe(trace, scope, address=None, *, mapping=None, generation=None, body=None):
+    groups, calls, evidence, edges = _analyse(trace, address, mapping, generation, body)
     reports, lines, data = [], [], []
     for key, indices in tqdm(sorted(groups.items()), desc="Describe routines", disable=None):
         identity = activation.identity(calls[indices[0]])
         report = _summary(trace, calls, indices, evidence, edges[key])
         reports.append({**identity, **report})
-        lines.append(f"mapping ${key[1]:02X} generation {key[2]} {identity['storage']}")
+        lines.append(
+            f"mapping ${key[1]:02X} generation {key[2]} body {key[3]} {identity['storage']}"
+        )
         lines.extend(_lines(report))
         data.extend({**calls[indices[0]].identity(), **item} for item in report["variables"])
     return links.answer(

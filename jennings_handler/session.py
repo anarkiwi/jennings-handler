@@ -22,7 +22,7 @@ from vagrant_moses.reu import SIZES
 from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
-from . import media, run
+from . import media, run, traps
 from .drivecpu import drive_names, drive_step, drop_all, entered, tag, unstep
 from .drivestops import STEP_BUDGET, DriveStops
 from .expansion import CART_CHIPS, Expansion, SessionError
@@ -447,17 +447,17 @@ class Session(Expansion, DriveStops):
         if self._armed is not m:
             self._armed, self._wids, self._bids = m, None, {}
         if self._wids is None:
-            _clear_watches(m, self.units)
-            self._wids = {(w.unit, _set_watch(m, w)): w for w in self.watches}
+            traps.clear_watches(m, self.units)
+            self._wids = {(w.unit, traps.set_watch(m, w)): w for w in self.watches}
         for key in set(self._bids) - pcs:
-            _clear_break(m, key[0], self._bids.pop(key))
+            traps.clear_break(m, key[0], self._bids.pop(key))
         for key in pcs - set(self._bids):
-            self._bids[key] = _set_break(m, *key)
+            self._bids[key] = traps.set_break(m, *key)
 
     def _disarm(self):
         """Clear the live machine's breakpoints and watchpoints; the next run sets them."""
         self._arm(set())
-        _clear_watches(self.m, self.units)
+        traps.clear_watches(self.m, self.units)
         self._armed = None
 
     # Checkpoints
@@ -870,6 +870,32 @@ class Session(Expansion, DriveStops):
         self.edits = None
         self.reset_history()
 
+    @property
+    def drive_stops(self):
+        return tuple(self._dstops)
+
+    def restore_native(self, current, saved, before, data):
+        """Install a decoded continuation on a newly launched debugger."""
+        stop = data["stop"]
+        self._disarm()
+        self.cps.machine = current
+        self.cps.saved[:] = saved
+        self._live = current
+        self._record(before)
+        self._dstops = list(map(tuple, data["drives"]))
+        self._controls = list(map(tuple, stop["controls"]["scheduled"]))
+        self._reversed_at = None if stop["controls"]["immediate"] else current.cycle
+        self.edits = data["edits"]
+        self.delete()
+        self.unwatch()
+        for b in data["breaks"]:
+            self.select(b["unit"])
+            self.break_at(b["pc"], b["cond"], mapping=b["mapping"])
+        for w in data["watches"]:
+            self.select(w["unit"])
+            self.watch(w["lo"], w["hi"], w["cond"], w["kind"], w["dummy"])
+        self.select(stop["cpu"])
+
     def reset_history(self):
         """Restart checkpoint and instruction histories after a host edit."""
         self._disarm()
@@ -879,31 +905,6 @@ class Session(Expansion, DriveStops):
         self._record({})
         if self.cps is not None:
             self.cps = self._checkpoints(self.m)
-
-
-def _set_watch(m, w):
-    if w.unit is None:
-        return m.watchpoint(w.lo, w.hi, w.kind, dummy=w.dummy)
-    return m.drive_watchpoint(w.unit, w.lo, w.hi, w.kind, dummy=w.dummy)
-
-
-def _clear_watches(m, units):
-    for w in m.watchpoints():
-        m.clear_watchpoint(w.id)
-    for unit in units:
-        for w in m.drive_watchpoints(unit):
-            m.drive_clear_watchpoint(unit, w.id)
-
-
-def _set_break(m, unit, pc):
-    return m.breakpoint(pc) if unit is None else m.drive_breakpoint(unit, pc)
-
-
-def _clear_break(m, unit, bid):
-    if unit is None:
-        m.clear_breakpoint(bid)
-    else:
-        m.drive_clear_breakpoint(unit, bid)
 
 
 def _recorder(m, spans, limit):

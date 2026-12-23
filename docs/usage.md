@@ -27,7 +27,8 @@ row at each matching address when present. Multiple matches remain separate.
   protocol `-P39`. The end marker must consume the final stream byte. For `sfx basic`,
   the SYS target must contain the stack-copy loop and bounded emulation must extract
   data. JSON reports the variant, evidence, address, output start and output length.
-  The SFX output range describes the largest contiguous block written during extraction.
+  SFX rows describe disjoint written regions outside the low-memory loader workspace.
+  See [recovery](recovery.md#exomizer) for the replay limits.
   Custom stubs and other protocols can go unrecognized.
 - [Unpack](recovery.md) decodes Pucrunch streams and recognizes C64
   self-extractors from Pucrunch, ByteBoozer 2 and TSCrunch. Supply an

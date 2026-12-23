@@ -241,6 +241,7 @@ def _describe_parser(prog):
     ap.add_argument("--routine", type=addr, metavar="PC")
     ap.add_argument("--mapping", type=addr)
     ap.add_argument("--generation", type=int)
+    ap.add_argument("--body", type=int, help="select a fetched routine body variant")
     ap.add_argument("--song", type=int, action="append", default=[])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--routines", action="store_true")
@@ -261,7 +262,7 @@ def _analysis(args):
 
 def _describe(args):
     img, analysis = _analysis(args)
-    selection = (args.routine, args.mapping, args.generation)
+    selection = (args.routine, args.mapping, args.generation, args.body)
     result = temporal.query_run(
         img,
         "describe",

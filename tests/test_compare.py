@@ -3,14 +3,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from vagrant_moses.machine import HISTORY_DTYPE
+from vagrant_moses import smc
+from vagrant_moses.machine import HISTORY_DTYPE, EXECUTION_DTYPE
 
 
 from conftest import run_cli
 from test_run import needs_roms
 from test_temporal import _program
 
-from jennings_handler.compare import _alignment, _first, _divergence
+from jennings_handler import alignment
+from jennings_handler.compare import _alignment, _auxiliary, _first, _divergence
 
 
 @needs_roms
@@ -67,3 +69,52 @@ def test_batch_boundaries_and_timing(monkeypatch):
     left = iter([(np.array([0, 1]), np.array([8, 9])), (np.array([5]), np.array([11]))])
     right = iter([(np.array([1]), np.array([8])), (np.array([3, 4]), np.array([9, 10]))])
     assert _divergence(left, right) == (5, 4)
+
+
+def test_rejoin_across_blocks():
+
+    def rows(pcs):
+        return np.array([(i, pc, 7, [0xEA, 0, i]) for i, pc in enumerate(pcs)], HISTORY_DTYPE)
+
+    a, b = rows([1, 2, 3, 4, 5, 6]), rows([11, 12, 13, 1, 2, 6])
+    assert alignment.find(a, b, 2) == (0, 3)
+    assert alignment.find(b, a, 8) == (3, 0)
+    assert alignment.anchor(a, b, 2) == [0, 3]
+    assert alignment.anchor(a, a, 2) is None
+    b["mapping"] = 6
+    assert alignment.anchor(a, b, 2) is None
+    assert alignment.find(a, b, 2) is None
+    assert alignment.find(a, b, 8) is None
+    assert alignment.find(a, a[:0], 2) is None
+
+
+@needs_roms
+def test_rejoin_and_timed_store(write):
+    a = write("a.prg", bytes.fromhex("00 10 78 a9 00 f0 03 8d 00 04 a9 01 8d 00 d4 4c 0d 10"))
+    b = write("b.prg", bytes.fromhex("00 10 78 a9 01 f0 03 8d 00 04 a9 01 8d 00 d4 4c 0d 10"))
+    status, out, err = run_cli("compare", a, b, "--entry", "1000", "--json", "--explain")
+    assert status == 1, err
+    result = json.loads(out)
+    assert result["behavior"]["sid"] == {"timing_only": True}
+    assert result["behavior"]["ram"]["first"][0] is None
+    assert result["fetch_alignment"]["rejoin"]["matched"] == 1
+
+
+def test_external_and_drive_clocks():
+    a = np.zeros(2, smc.WRITE_FIELDS)
+    a["kind"] = smc.WRITERS.index("reu_dma")
+    b = a.copy()
+    b["cycle"] += 3
+    b["value"][1] = 9
+    result = {}
+    _auxiliary(result, "external", [a, b])
+    assert result["external"][1]["writer"] == "reu_dma"
+    assert result["behavior"]["external"]["first"][1]["value"] == 9
+    left = np.zeros(2, EXECUTION_DTYPE)
+    left["bytes"][:, 0] = 0xEA
+    right = left.copy()
+    right["local"] += 1
+    right["bytes"][:, 1] = 3
+    _auxiliary(result, "drive8", [left, right], True)
+    assert result["drive8"][1]["code"] == "ea"
+    assert result["behavior"]["drive8"] == {"timing_only": True}

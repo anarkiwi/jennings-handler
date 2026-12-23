@@ -9,7 +9,7 @@ from darc_cyty import display
 from vagrant_moses import memmap, raster, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import links, origins, run, routine, variables
+from . import context, links, origins, run, routine, variables
 
 _RAM = ACCESS_CHIPS.index("ram")
 _COLOUR = ACCESS_CHIPS.index("colour")
@@ -59,12 +59,22 @@ class Recorder:
         self.batches = []
         self.calls = []
         self.hosted = ()
-        self.timing = self.zero = self.initial = None
+        self.scheduled = ()
+        self.clock = (None, None)
+        self.initial = None
+
+    @property
+    def timing(self):
+        return self.clock[0]
+
+    @property
+    def zero(self):
+        return self.clock[1]
 
     def __call__(self, machine, instructions, events, writes):
         if self.initial is None:
-            self.timing = memmap.video(machine.ntsc)
-            self.zero = machine.cycle_of(0, 0, 0)
+            self.scheduled = tuple(getattr(machine, "inputs", ()))
+            self.clock = memmap.video(machine.ntsc), machine.cycle_of(0, 0, 0)
             self.initial = b"".join(
                 map(bytes, (machine.ram, machine.vic.regs, machine.colour, machine.cia2.regs))
             )
@@ -108,6 +118,7 @@ class Recorder:
             timing=self.timing,
             zero=self.zero,
             calls=self.calls,
+            scheduled=self.scheduled,
             changed=np.concatenate(changes) if self.address is None else None,
         )
 
@@ -154,8 +165,7 @@ class Selection(NamedTuple):
     addressed: bool = False
     control: bool = False
 
-    def stores(self, trace, address):
-        events = trace.events
+    def bounds(self, trace, events):
         cycles = events["cycle"]
         lo, hi = 0, len(events)
         if self.cycle is not None:
@@ -172,6 +182,11 @@ class Selection(NamedTuple):
                 period = trace.timing.cycles_per_frame
                 start = trace.zero + self.frame * period
                 lo, hi = cycles.searchsorted([start, start + period])
+        return lo, hi
+
+    def stores(self, trace, address):
+        events = trace.events
+        lo, hi = self.bounds(trace, events)
         rows = events[lo:hi]
         return lo + np.flatnonzero(
             (rows["addr"] == address) & rows["write"] & ~rows["dummy"] & (rows["op"] < 256)
@@ -238,24 +253,57 @@ def origin(trace, k, selection=Selection()):
                 text += f" written at cycle {item['writer']['cycle']}"
             parent = item["definition"]
             lines.append(f"  {text}" + (f" from #{parent}" if parent is not None else ""))
-    return lines, {"store": target, "definitions": definitions}
+    evidence = context.evidence(trace, k, definitions)
+    for frame in evidence["interrupts"]:
+        lines.append(f'{frame["kind"]} handler ${frame["handler"]:04X} at cycle {frame["cycle"]}')
+    change = evidence["bank_change"]
+    if change:
+        lines.append(
+            f'mapping ${change["from"]:04X} to ${change["to"]:04X} at cycle {change["cycle"]}'
+        )
+    return lines, {"store": target, "definitions": definitions, **evidence}
+
+
+def _latest(trace, address, selection):
+    stores = selection.stores(trace, address)
+    lo, hi = selection.bounds(trace, trace.external)
+    external = trace.external[lo:hi]
+    matches = np.flatnonzero(external["addr"] == address)
+    if matches.size:
+        latest = external[matches[-1]]
+        cycle = int(latest["cycle"])
+        if not stores.size or cycle > trace.events["cycle"][stores[-1]]:
+            source = smc.WRITERS[latest["kind"]]
+            store = {
+                "cycle": cycle,
+                "addr": address,
+                "value": int(latest["value"]),
+                "chip": "ram",
+                "writer": source,
+            }
+            return [f'cycle {cycle} {source} RAM ${address:04X}=${store["value"]:02X}'], {
+                "store": store,
+                "definitions": [],
+            }
+    if not stores.size:
+        raise run.RunError(f"no observed CPU store to ${address:04X}")
+    return origin(trace, int(stores[-1]), selection)
 
 
 def explain(query, trace, address, scope, selection=Selection()):
     events = trace.events
     kind = query.split(":")[0]
     if kind == "describe":
-        pc, mapping, generation = address
-        return routine.describe(trace, scope, pc, mapping=mapping, generation=generation)
+        pc, mapping, generation, *body = address
+        return routine.describe(
+            trace, scope, pc, mapping=mapping, generation=generation, body=body[0] if body else None
+        )
     if kind == "variable":
         return variables.explain(query, trace, address, scope)
     if kind == "routine":
         return routine.explain(query, trace, address, scope)
     if kind == "origin":
-        stores = selection.stores(trace, address)
-        if not stores.size:
-            raise run.RunError(f"no observed CPU store to ${address:04X}")
-        lines, data = origin(trace, int(stores[-1]), selection)
+        lines, data = _latest(trace, address, selection)
     else:
         rows = [event(trace, k) for k in np.flatnonzero(events["addr"] == address).tolist()]
         lines, data = list(map(_describe, rows)), {"accesses": rows}

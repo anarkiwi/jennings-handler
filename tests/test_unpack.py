@@ -85,6 +85,10 @@ def test_reference_encoder(tool, options, tmp_path):
     status, _, err = run_cli("unpack", str(dest), "--kind", "prg", "--output", str(root))
     assert status == 0, err
     assert (root / "payload0.prg").read_bytes() == src.read_bytes()
+    hit = json.loads((root / "manifest.json").read_text())["payloads"][0]
+    if "-fbasic" not in options:
+        assert hit["entry"] == 0x2000
+        assert "brk" in (root / hit["source"]).read_text()
     for invalid in (dest.read_bytes()[:-1], dest.read_bytes() + b"x"):
         bad = tmp_path / "bad.prg"
         bad.write_bytes(invalid)

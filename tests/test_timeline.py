@@ -8,8 +8,9 @@ import numpy as np
 import pytest
 from conftest import run_cli
 from test_run import needs_roms
+from test_scanout import _scene as scene
 from test_temporal import _program
-from vagrant_moses import smc
+from vagrant_moses import raster, smc, video
 from vagrant_moses.machine import ACCESS_DTYPE, HISTORY_DTYPE
 
 from jennings_handler import timeline
@@ -120,6 +121,9 @@ def test_store_link(write, tmp_path):
     context = json.loads(text.split('id="context">')[1].split("</script>")[0])
     assert context["origins"][0]["store"]["pc"] == 0x1008
     assert context["pixels"][0]["frame"] >= 0
+    assert context["zero"][0] == context["zero"][1]
+    assert context["screen"]["frame"] == context["pixels"][0]["frame"]
+    assert int(context["screen"]["pixels"][:2], 16) == context["pixels"][0]["colour"]
     assert len(json.loads(text.split('id="other">')[1].split("</script>")[0])) == 1
     _, saved = timeline.snapshot.restore(path)
     assert isinstance(saved.transfers.events, np.memmap)
@@ -165,3 +169,48 @@ def test_simultaneous_dma_and_fetch(saved, capsys):
     dma, fetch = json.loads(capsys.readouterr().out)
     assert dma["kind"] == "dma" and dma["changed"] and "origin" not in dma
     assert fetch["instruction"] == "INC $0400" and fetch["generation"] == 1
+
+
+def test_screen_sources():
+    machine, _, labels = scene(False)
+    trace = raster.capture(machine)
+    frame = video.render(trace)
+    evidence = SimpleNamespace(
+        last=None, partial=trace, start=trace.start, end=trace.start + trace.timing.cycles_per_frame
+    )
+    context = timeline.screen(evidence)
+    pixels = bytes.fromhex(context["pixels"])
+    for x, y, site in ((16, 10, "first"), (56, 100, "second")):
+        pixel = frame.pixel(x, y)
+        offset = 320 * y + x
+        assert pixels[offset] == pixel["colour"]
+        for role, source in pixel["sources"].items():
+            runs = context["sources"][role]
+            row = next(r for r in reversed(runs) if r[0] <= offset)
+            assert row[1:4] == [source["device"], source["address"], source["value"]]
+            if role == "pointer":
+                assert row[4:] == [source["writer"]["cycle"], "cpu", labels[site]]
+    evidence.end = trace.start
+    hidden = timeline.screen(evidence)
+    assert not hidden["sources"] and bytes.fromhex(hidden["pixels"]) == bytes([255]) * 64000
+
+
+def test_workspace_clocks_and_sound(saved, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    _, data = timeline.snapshot.restore(saved)
+    data.transfers.zero = 8
+    _record(other, data)
+    output = tmp_path / "both.html"
+    assert timeline.main([saved, "--against", str(other), "--html", str(output)], "timeline") == 0
+    raw = output.read_text(encoding="utf8")
+    context = json.loads(raw.split('id="context">')[1].split("</script>")[0])
+    assert context["zero"] == [0, 8] and context["screen"] is None
+    assert context["sid"]["0"] == "SID_V_FREQ_LO"
+    _record(other, SimpleNamespace())
+    assert (
+        timeline.main(
+            [saved, "--against", str(other), "--html", str(tmp_path / "missing.html")], "timeline"
+        )
+        == 2
+    )

@@ -67,7 +67,7 @@ class _Reader:
         return n + 1, self.distance(n == 1, False) if n != 255 else 0
 
 
-def _widths(text):
+def parse_widths(text):
     if text is None:
         return _WIDTHS
     short, long = text.split(":")
@@ -82,7 +82,7 @@ def blocks(stream, start, doy=False, *, window=None, per_page=False, offset_leng
     """Yield decoded runs. Windowed streams retain only recent match history."""
     if window is not None and (window < 256 or window & (window - 1)):
         raise ValueError("window must be a power of two >= 256")
-    src = _Reader(stream, _widths(offset_lengths))
+    src = _Reader(stream, parse_widths(offset_lengths))
     history = bytearray()
     cursor = start
     while window or cursor <= 65536:
