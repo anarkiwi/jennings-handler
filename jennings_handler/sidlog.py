@@ -9,15 +9,20 @@ from vagrant_moses.machine import Machine, NativeSid
 
 
 def devices(img):
-    """SID bases and models in header order."""
-    return tuple(zip(img.header.get("sids", ["$D400"]), img.header.get("models", [0])))
+    """Numeric bases and playback models in header order, as in InterruptHost."""
+    if "sids" not in img.header:
+        return ((memmap.SID_BASE, "6581"),)
+    codes = img.header["models"]
+    models = {1: "6581", 2: "8580"}
+    primary = models.get(codes[0], "6581")
+    return tuple(
+        (int(base[1:], 16), models.get(code, primary))
+        for base, code in zip(img.header["sids"], codes, strict=True)
+    )
 
 
 def make_chips(configuration, log_pc):
-    return {
-        int(base[1:], 16): NativeSid("8580" if model == 2 else "6581", rows=False, source=log_pc)
-        for base, model in configuration
-    }
+    return {base: NativeSid(model, rows=False, source=log_pc) for base, model in configuration}
 
 
 def boot(ntsc, configuration, log_pc=False, media=None):
@@ -37,15 +42,20 @@ def boot(ntsc, configuration, log_pc=False, media=None):
 def _boot(img, ntsc, log_pc, media=None):
     machine, chips = boot(ntsc, devices(img), log_pc, media)
     if media and media.get("cartridge") is not None:
-        return machine, chips
+        return machine
     for chip in chips.values():
         chip.drain_writes()
     for lo, hi in img.merged():
         machine.ram[lo:hi] = img.mem[lo:hi].tobytes()
-    return machine, chips
+    return machine
 
 
-def writes_for_chip(base, chip):
+def drain_writes(machine):
+    """Merge per-chip writes in cycle order with register offsets relative to SID_BASE."""
+    return merge(*(_writes_for_chip(base, chip) for base, chip in machine.sids.items()))
+
+
+def _writes_for_chip(base, chip):
     for cycle, reg, value, *pc in chip.drain_writes():
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
 
@@ -73,7 +83,7 @@ def record(
     and ``tape_play``), its first frame from there."""
     ntsc = img.header.get("clock") == "NTSC"
     period = freerun.frame_cycles(ntsc)
-    machine, chips = _boot(img, ntsc, detail, media)
+    machine = _boot(img, ntsc, detail, media)
     peripherals.prepare(machine, inputs, drives)
     first = None if start is None else freerun.Call(start)
     repeat = None
@@ -105,7 +115,7 @@ def record(
     if capture is not None:
         capture.calls = [host.init, *marks] if repeat else []
         capture.hosted = host.hosted
-    writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
+    writes = drain_writes(machine)
     return group(writes, [host.init, *marks], frames, absolute)
 
 

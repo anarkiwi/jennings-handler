@@ -15,7 +15,7 @@ from .load import load_run
 
 
 def _write(row):
-    return "end" if row is None else f"${0xD400+row[1]:04X} ${row[2]:02X}"
+    return "end" if row is None else f"${memmap.SID_BASE+row[1]:04X} ${row[2]:02X}"
 
 
 def _compare(song, left, right):
@@ -61,7 +61,7 @@ def _capture(args):
         return 0
     frame, reg, expected, actual = diff
     print(
-        f"song {song} MISMATCH frame {frame} register ${0xD400+reg:04X}: "
+        f"song {song} MISMATCH frame {frame} register ${memmap.SID_BASE+reg:04X}: "
         f"capture ${expected:02X} render ${actual:02X}"
     )
     return 1
@@ -73,7 +73,7 @@ def _reglog(args, song, groups):
     except ImportError as exc:
         raise ValueError("register logs need jennings-handler[sid]") from exc
     writes = [reglog.RegWrite(*row) for group in groups for row in group]
-    if any(not 0 <= w.reg <= 0x18 for w in writes):
+    if any(not 0 <= w.reg < memmap.SID_REGS for w in writes):
         raise ValueError("register logs require writes in $D400-$D418")
     if args.export_reglog:
         with open(args.export_reglog, "x", encoding="utf-8") as output:
@@ -101,12 +101,11 @@ def replay_state(image, groups):
     devices = sidlog.devices(image)
     if len(devices) != 1:
         raise ValueError("--replay-state requires one SID")
-    ((base, model),) = devices
+    ((base, name),) = devices
     writes = np.asarray([row for group in groups for row in group], dtype=np.int64).reshape(-1, 3)
-    writes[:, 1] -= int(base[1:], 16) - memmap.SID_BASE
-    writes = writes[(writes[:, 1] >= 0) & (writes[:, 1] < sidorder.REGS)]
+    writes[:, 1] -= base - memmap.SID_BASE
+    writes = writes[(writes[:, 1] >= 0) & (writes[:, 1] < memmap.SID_REGS)]
     registers = sidorder.registers(writes)
-    name = "8580" if model == 2 else "6581"
     chip = SID(model=name, clock_hz=memmap.video(image.header.get("clock") == "NTSC").clock_hz)
     if len(writes):
         chip.run(writes, int(writes[-1, 0]) + 1)

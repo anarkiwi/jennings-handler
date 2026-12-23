@@ -6,7 +6,7 @@ import numpy as np
 from cloudchaymber.flow.semantics import role as opcode_role, roles
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import links, run
+from . import fetch, links, run
 
 _TAGS = ("direct", "indexed", "pointer low", "pointer high", "indirect target")
 
@@ -16,8 +16,7 @@ def _opcodes():
     table = roles()
     return (
         np.array([not (r.stack or r.mn in ("JSR", "RTS", "RTI", "BRK")) for r in table]),
-        np.array([r.mode in ("ind", "indx", "indy") for r in table]),
-        np.array([r.mode in ("absx", "absy", "zpx", "zpy") for r in table]),
+        *fetch.addressing(),
         np.array([r.mn in ("INC", "DEC") for r in table]),
     )
 
@@ -108,7 +107,7 @@ def explain(query, trace, address, scope):
     records, rows = classify(trace.history, selected, address)
     if not records:
         raise run.RunError(f"no observed RAM variable at ${address:04X}")
-    keys = (rows["mapping"].astype(np.uint32) << 16) | rows["pc"]
+    keys = fetch.mapped_sites(rows)
     sites = [
         {"mapping": int(k) >> 16, "pc": int(k) & 65535, "count": int(n)}
         for k, n in zip(*np.unique(keys, return_counts=True))

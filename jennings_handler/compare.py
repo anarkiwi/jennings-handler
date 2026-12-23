@@ -10,11 +10,10 @@ from types import SimpleNamespace
 import dejennings
 import numpy as np
 from cloudchaymber import isa
-from cloudchaymber.flow.graph import LEN
 from vagrant_moses import smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import alignment, accessfile, debug, drives, history, inputs, run, scanout, temporal
+from . import alignment, accessfile, debug, drives, fetch, inputs, run, scanout, temporal
 
 _REGS = np.dtype([(key, "u1") for key in ("a", "x", "y", "sp", "p")] + [("via", "u1")])
 _LINES = np.dtype([("frame", "<i8"), ("y", "u1"), ("pixels", "u1", 320)])
@@ -92,7 +91,7 @@ def _capture(args, root):
 
 def _code(batch):
     rows = batch.copy()
-    history.normalize(rows["bytes"])
+    fetch.normalize(rows["bytes"])
     return rows
 
 
@@ -121,7 +120,7 @@ def _instruction(run_, i):
         "cycle": int(row["cycle"]),
         "pc": int(row["pc"]),
         "mapping": int(row["mapping"]),
-        "code": bytes(row["bytes"][: LEN[row["bytes"][0]]]).hex(),
+        "code": fetch.instruction(row),
         **{k: int(reg[k]) for k in _REGS.names[:-1]},
         "interrupt": {2: "IRQ", 3: "NMI", 4: "BRK"}.get(int(reg["via"])),
     }
@@ -330,7 +329,7 @@ def _auxiliary(result, key, arrays, drive=False):
         row = rows[i]
         event = {k: int(row[k]) for k in rows.dtype.names if k != "bytes"}
         if drive:
-            event["code"] = bytes(row["bytes"][: LEN[row["bytes"][0]]]).hex()
+            event["code"] = fetch.instruction(row)
         else:
             event["writer"] = smc.WRITERS[row["kind"]]
         return event

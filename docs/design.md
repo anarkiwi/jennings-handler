@@ -1,10 +1,13 @@
 # Design
 
-jennings-handler is a consumer in the stack (deity-informant docs/stack.md). It has no analysis
-of its own. Each capability it presents belongs to a library:
+jennings-handler is a consumer in the stack (deity-informant docs/stack.md). The handler combines
+library facts into queries and reports. The libraries own CPU semantics, machine behavior
+and file formats.
 
 | Step | Library call |
 |---|---|
+| Replay history | vagrant-moses supplies mapped fetch rows and cartridge.chip_at. Cloudchaymber supplies instruction lengths (flow.graph.LEN) and addressing modes (flow.memory.INDEXED and flow.semantics.INDIRECT). The handler's fetch module groups successive versions at each PC. Alignment includes the PC in its key, while routine analysis compares versions within a site. |
+| SID playback | pypsid supplies chip addresses and model codes. sidlog adapts saved image headers to vagrant-moses NativeSid devices and merges their writes by cycle. As in sidhost.InterruptHost, unspecified or dual-model secondary chips inherit the primary playback model. |
 | Program display | awhbitahl `freerun.capture_frame` uses the stage replay launch sequence and vagrant-moses `raster.capture` to retain the last complete raster and its setup writes. |
 | Open containers | vagrant-moses `media.iter_prgs(..., disks=False, tapes=...)`: a CRT whole, a TAP's KERNAL files (`debug`, `serve` and every run, `load.load_run`: the TAP whole, a KERNAL file only by `--file`); `images.disks.sniff` names a disk image's kind |
 | KryoFlux stream sets (a directory, a stream file's set, a zip's) | vagrant-moses `images.kryoflux.stream_name`, `stream_sets` group the stream files into the set's `{name: bytes}` |

@@ -17,7 +17,7 @@ from vagrant_moses.machine import ACCESS_CHIPS
 
 from . import activation, alignment, display, query, run, snapshot, temporal
 from .debug import _count as count
-from .history import _groups as groups
+from .fetch import generations
 from .temporal import _describe as describe
 
 _BATCH = 65536
@@ -35,7 +35,7 @@ def _generations(history, unit):
     ram = bytearray(65536)
     latest = {}
     for _, rows in _batches(history, "Indexing generations"):
-        for first, _, _, raw in groups(rows, None):
+        for first, _, _, raw in generations(rows):
             row = rows[first]
             pc = int(row["pc"])
             key = int(row["mapping"]), raw

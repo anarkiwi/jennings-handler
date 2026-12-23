@@ -10,8 +10,14 @@ from conftest import BASIC, PLAYER, SYS, prg, sid
 from test_cli import run_main
 
 from vagrant_moses.machine import Machine, NativeSid
-from jennings_handler import interrupt, playcoverage, psid, run, sidtrace
+from jennings_handler import interrupt, playcoverage, psid, run, sidlog, sidtrace
 from jennings_handler.load import load_bytes
+
+
+@pytest.mark.parametrize("flags,second", [(0x24, "8580"), (0x64, "6581"), (0xE4, "8580")])
+def test_secondary_chip_model(flags, second):
+    data = sid(version=3, flags=flags, second_sid=0x42)
+    assert sidlog.devices(load_bytes(data)) == ((0xD400, "8580"), (0xD420, second))
 
 
 def test_writes(write, capsys):
@@ -237,8 +243,6 @@ def test_reglog(write, capsys, tmp_path, tune):
 
 
 def test_absolute_group_clock():
-    from jennings_handler import sidlog  # pylint: disable=import-outside-toplevel
-
     writes = [(211, 1, 2), (256, 1, 3), (555, 2, 4), (789, 2, 5)]
     marks = [200, 256, 543, 789]
     assert sidlog.group(writes, marks, 2, absolute=True) == [[w] for w in writes[:3]]

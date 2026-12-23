@@ -9,6 +9,7 @@ from test_media import magic_desk
 from test_run import needs_roms
 from conftest import sid
 
+from jennings_handler import fetch
 from jennings_handler.history import Recorder
 
 
@@ -72,3 +73,24 @@ def test_batch_boundary():
     (group,) = record.sites[0xFFFF]
     assert group["count"] == 2 and group["next"] == 0
     assert group["writers"][0]["pc"] == 0x1111
+
+
+def test_mapped_fetch_identity():
+    rows = np.array(
+        [
+            (1, 0xFFFF, 0xFFFF, [0xA9, 1, 2]),
+            (2, 0xFFFF, 0xFFFF, [0xA9, 1, 3]),
+            (3, 0xFFFF, 0xFFFF, [0xA9, 2, 3]),
+            (4, 0xFFFF, 0x7FFF, [0xA9, 2, 3]),
+            (5, 0x7FFF, 0x7FFF, [0xA9, 2, 3]),
+            (6, 0x7FFF, 0x7FFF, [0xAD, 2, 3]),
+            (7, 0x7FFF, 0x7FFF, [0xAD, 2, 4]),
+        ],
+        HISTORY_DTYPE,
+    )
+    rows.flags.writeable = False
+    keys = fetch.keys(rows)
+    assert keys[0] == keys[1]
+    assert len(set(keys[1:])) == 6
+    assert fetch.versions(rows)[3] == fetch.versions(rows)[4]
+    assert [fetch.instruction(row) for row in rows[-3:]] == ["a902", "ad0203", "ad0204"]
