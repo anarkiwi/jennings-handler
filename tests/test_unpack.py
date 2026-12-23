@@ -89,3 +89,172 @@ def test_reference_encoder(tool, options, tmp_path):
         bad = tmp_path / "bad.prg"
         bad.write_bytes(invalid)
         assert "unknown" in run_cli("unpack", str(bad), "--output", str(root))[2]
+
+
+def test_window(write, tmp_path):
+    stream = bytes.fromhex("916261aa8b0d555cb859581aaa32554856e06aa8c9485558700010")
+    root = tmp_path / "out"
+    args = [
+        "--format",
+        "doynamite",
+        "--base",
+        "0",
+        "--window",
+        "512",
+        "--offset-lengths",
+        "2/5/7/11:3/6/9/12",
+        "--output",
+        str(root),
+    ]
+    for bad in [stream[:-1], stream + b"x"]:
+        assert run_cli("unpack", write("bad.lz", bad), *args)[0] == 2
+        assert not root.exists()
+    status, _, err = run_cli("unpack", write("asset.lz", stream), *args)
+    assert status == 0, err
+    assert (root / "payload0.bin").read_bytes() == (b"ab" * 255 + b"XY") * 3
+
+
+def test_per_page(write, tmp_path):
+    stream = bytes.fromhex(
+        "8c6f6c6c65681c4520eaab0755583aaac1d5560eaaba012f2e2d2c2b2a29282726252423"
+        "2221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a0908070605040302010016"
+        "22ac58aaac58aaac380008"
+    )
+    root = tmp_path / "out"
+    args = [
+        "unpack",
+        write("asset.lz", stream),
+        "--format",
+        "doynamite",
+        "--base",
+        "20ff",
+        "--output",
+        str(root),
+        "--offset-lengths",
+        "2/5/7/11:3/6/9/12",
+    ]
+    assert run_cli(*args)[0] == 2
+    status, _, err = run_cli(*args, "--per-page")
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == prg(
+        0x20FF, b"hello" * 300 + bytes(range(48)) * 14
+    )
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--window", "32"],
+        ["--offset-lengths", "2/2/4/5:3/6/9/12"],
+        ["--window", "512", "--recursive"],
+        ["--reverse"],
+        ["--direction", "forward"],
+    ],
+)
+def test_bad_options(write, tmp_path, flags):
+    assert (
+        run_cli(
+            "unpack",
+            write("asset.lz", b"x"),
+            "--format",
+            "doynamite",
+            "--base",
+            "0",
+            "--output",
+            str(tmp_path / "out"),
+            *flags,
+        )[0]
+        == 2
+    )
+
+
+@needs_exomizer
+@pytest.mark.parametrize("forward", [False, True])
+def test_level(tmp_path, forward):
+    sources = [tmp_path / "a.prg", tmp_path / "b.prg"]
+    sources[0].write_bytes(prg(0x2000, b"hello" * 100))
+    sources[1].write_bytes(prg(0x4000, bytes(range(256)) * 4))
+    dest, root = tmp_path / "level", tmp_path / "out"
+    subprocess.run(
+        [c64prot.exomizer(), "level", "-q", *(["-f"] if forward else []), *sources, "-o", dest],
+        check=True,
+    )
+    args = ["unpack", str(dest), "--format", "exomizer-level", "--output", str(root)]
+    if forward:
+        args.extend(["--direction", "forward"])
+    status, _, err = run_cli(*args)
+    assert status == 0, err
+    assert {path.read_bytes() for path in root.glob("*.prg")} == {
+        src.read_bytes() for src in sources
+    }
+    dest.write_bytes(dest.read_bytes()[:-1])
+    assert run_cli(*args, "--output", str(tmp_path / "bad"))[0] == 2
+
+
+@needs_exomizer
+@pytest.mark.parametrize(
+    "flags,opts", [([], []), (["-b"], ["--direction", "backward"]), (["-r"], ["--reverse"])]
+)
+def test_raw(tmp_path, flags, opts):
+    src, dest, root = tmp_path / "src.bin", tmp_path / "out.bin", tmp_path / "out"
+    src.write_bytes(bytes(range(128)) * 4)
+    subprocess.run([c64prot.exomizer(), "raw", "-q", "-P7", *flags, src, "-o", dest], check=True)
+    args = [
+        "unpack",
+        str(dest),
+        "--format",
+        "exomizer-raw",
+        "--base",
+        "2000",
+        "--output",
+        str(root),
+        "--proto",
+        "7",
+        *opts,
+    ]
+    status, _, err = run_cli(*args)
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == prg(0x2000, src.read_bytes())
+    dest.write_bytes(b"x" + dest.read_bytes() + b"x")
+    assert run_cli(*args, "--output", str(tmp_path / "bad"))[0] == 2
+
+
+@needs_exomizer
+def test_exo_sfx(tmp_path):
+    src, dest, root = tmp_path / "src.prg", tmp_path / "out.prg", tmp_path / "out"
+    src.write_bytes(prg(0x2000, bytes(range(128)) * 4))
+    subprocess.run([c64prot.exomizer(), "sfx", "8192", "-q", src, "-o", dest], check=True)
+    status, _, err = run_cli("unpack", str(dest), "--format", "exomizer-sfx", "--output", str(root))
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == src.read_bytes()
+
+
+def test_clipped_b2(write, tmp_path):
+    packed = bytes.fromhex("00205a6162636465ff85b868656c6c6f213be7000102030405060708090a0b0c0dffe0")
+    root = tmp_path / "out"
+    args = ["--format", "b2-clipped", "--output", str(root)]
+    assert run_cli("unpack", write("bad.b2", packed[:-1]), *args)[0] == 2
+    status, _, err = run_cli("unpack", write("clipped.b2", packed), *args)
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == prg(
+        0x2000, b"abcde" * 20 + b"hello!!!" + bytes(range(14))
+    )
+
+
+@pytest.mark.parametrize(
+    "flags,variant", [(["-b"], "b2-clipped"), (["-r", "4000"], "b2"), (["-e", "2010"], None)]
+)
+def test_b2_options(tmp_path, flags, variant):
+    compiler = shutil.which("b2")
+    if not compiler:
+        pytest.skip("needs b2")
+    src = tmp_path / "payload.prg"
+    src.write_bytes(prg(0x2000, bytes(range(256)) * 4))
+    subprocess.run([compiler, *flags, src], check=True)
+    root = tmp_path / "out"
+    mode = ["--format", variant] if variant else ["--kind", "prg"]
+    status, out, err = run_cli("unpack", str(src) + ".b2", *mode, "--output", str(root), "--json")
+    assert status == 0, err
+    if not variant:
+        assert json.loads(out)["payloads"][0]["entry"] == 0x2010
+    assert (root / "payload0.prg").read_bytes() == src.read_bytes()

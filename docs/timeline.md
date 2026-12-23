@@ -1,4 +1,4 @@
-# CPU transfer timeline
+# Execution timeline
 
 ```sh
 jennings-handler dis game.prg --run --frames 150 --access-log --save saved
@@ -22,6 +22,29 @@ loads snapshot metadata, maps `access.bin` read-only and builds `timeline.sqlite
 Subsequent queries stream indexed rows. The index rebuilds when the size or
 modification time of `run.pkl` or `access.bin` changes. Delete it to force a rebuild.
 
+The default `--kind bus` includes CPU transfers and interrupt transfers.
+Select `--kind fetch` for instructions, `--kind interrupt` for interrupt
+transfers, `--kind dma` for REU RAM writes, `--kind external` for other
+non-CPU RAM writes, or `--kind all` for all recorded events. The shared
+`cycle` is the containing C64 cycle. Equal cycles preserve separate events
+without claiming subcycle order. Use `--unit 0` for C64 and `--unit 8` for
+drive 8. Drive fetches include the drive clock in `local` and require a new
+capture with a drive attached. The event address for a fetch is its PC.
+
+## Offline workspace
+
+```sh
+jennings-handler timeline saved --kind all --frames 125:130 --against edited --pixel 4,8 --origin 2476037 --html runs.html
+```
+
+Use a CPU store cycle from your own run for `--origin`. Repeat it or
+`--pixel` to include more evidence. Pixel sources use the latest observed
+active window. Select a memory page, call endpoint, PC or writer cycle to
+filter the exported rows. The SID filter selects sound chip transfers.
+The memory map, call edges, pixels and definitions describe the first run.
+The second run shares filters and page number. Rows are ordered independently.
+Cycle notes stay in the browser's local storage when available.
+
 For an offline view, run `jennings-handler timeline saved --writes --html writes.html`.
 Open the new file, search by PC, role or device and select a cycle to see
 the raster position and matching query. Replace `SAVED` in that query with
@@ -40,10 +63,19 @@ register states, branch successors, CPU transfers, RAM writes, VIC and SID
 writes, interrupt transfers and active display pixels. A missing record is
 null. Instruction comparison uses the opcode length at each mapped fetch.
 Branch successors are the next observed fetch, which can be an interrupt
-entry. Pixel comparison covers completed active lines. Audio samples,
-drive instructions and unaccessed initial RAM are outside the comparison.
+entry. Pixel comparison covers completed active lines. Audio samples
+and unaccessed initial RAM are outside the comparison. Attached drives
+are compared separately by instruction, registers and both clocks.
 
 Use `--explain` for value definitions at differing CPU stores. A change in
-timing can shift later records in every sequence. The comparison retains
-both traces in memory. Start with a short interval. Exit status 0 indicates
+timing can shift later records in every sequence. The fetch alignment reports timing-only
+differences and the start of an exact common suffix when ignoring timestamps.
+A common suffix can still have different register values. Pixel explanations
+replay the selected frame to identify supplying writes. For paired store
+definitions, `earliest_definition` shows the earliest differing instruction
+or read on corresponding input paths, ordered by the first run. Divergent
+graphs can have unmatched paths. This evidence does not establish a unique
+cause. Transfer and pixel columns use temporary disk space proportional to
+the run length. Comparison reads those columns in batches. Replay state and
+individual explanations can grow with the program. Exit status 0 indicates
 equal observed sequences, 1 a difference and 2 an error.

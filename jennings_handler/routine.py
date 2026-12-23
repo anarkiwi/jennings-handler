@@ -1,169 +1,65 @@
-"""Infer routine activations and effects from instruction fetches and bus transfers."""
+"""Observed call graph, per-generation signatures and routine effects."""
 
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, defaultdict
 
 import networkx as nx
 import numpy as np
-from cloudchaymber.flow.semantics import roles
 from tqdm import tqdm
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import links, run, voices
+from . import activation, links, patterns, run, variables, voices
 
 
-@dataclass
-class _Call:
-    start: int
-    entry: int
-    site: int | None
-    stop: int
-    returned: bool = False
-    previous: int = -1
+def _segments(starts, stops):
+    """Concatenate disjoint integer ranges without materializing each one."""
+    lengths = stops - starts
+    offsets = np.cumsum(lengths)
+    return np.arange(offsets[-1]) + np.repeat(stops - offsets, lengths)
 
 
-def _frames(trace):
-    """Split the fetch stream at host entries, calls, interrupts and returns."""
-    history, events = trace.history, trace.events
-    pc, cycles, ops = history["pc"], history["cycle"], history["bytes"][:, 0]
-    entries = {0, *cycles.searchsorted(trace.calls).tolist()}
-    interrupts = set(cycles.searchsorted(events["start"][events["op"] == 256]).tolist())
-    points = np.flatnonzero(np.isin(ops, [0, 0x20, 0x40, 0x60])) + 1
-    boundaries = sorted(entries | interrupts | set(points.tolist()) | {len(pc)})
-    stack = []
-    for start, stop in tqdm(
-        zip(boundaries, boundaries[1:]),
-        total=len(boundaries) - 1,
-        desc="routine spans",
-        disable=None,
-    ):
-        if start in entries:
-            if stack and ops[start - 1] in (0x40, 0x60):
-                stack[-1].returned = True
-            stack.clear()
-        elif start in interrupts or ops[start - 1] in (0, 0x20):
-            site = (
-                int(pc[start - 1]) if start not in interrupts and ops[start - 1] == 0x20 else None
-            )
-            stack.append(_Call(start, int(pc[start]), site, stop))
-        elif stack:
-            last = stack.pop()
-            last.returned = bool(
-                last.site is None
-                or (ops[start - 1] == 0x60 and int(pc[start]) == (last.site + 3) & 65535)
-            )
-        if not stack:
-            stack.append(_Call(start, int(pc[start]), None, stop))
-        stack[-1].stop = stop
-        yield stack, start, stop
-    if stack and ops[-1] in (0x40, 0x60):
-        stack[-1].returned = True
-
-
-def _spans(trace, address):
-    pc = trace.history["pc"]
-    calls, callees = [], Counter()
-    own = np.zeros(len(pc), bool)
+def _loops(rows, calls, spans):
     flow = Counter()
-    cuts = []
-    for stack, start, stop in _frames(trace):
-        call = stack[-1]
-        if (
-            call.start == start
-            and len(stack) > 1
-            and stack[-2].entry == address
-            and call.site is not None
-        ):
-            callees[call.site, call.entry] += 1
-        if call.entry != address:
-            continue
-        if call.start == start:
-            calls.append(call)
-        else:
-            flow[int(pc[call.previous]), int(pc[start])] += 1
-        cuts.append(start)
-        own[start:stop] = True
-        call.previous = stop - 1
-    if not calls:
-        raise run.RunError(f"no observed routine entry at ${address:04X}")
-    adjacent = own[:-1] & own[1:]
-    cuts = np.array(cuts)
-    adjacent[cuts[cuts > 0] - 1] = False
-    sources = pc[:-1][adjacent].astype(np.uint32)
-    edges, counts = np.unique((sources << 16) | pc[1:][adjacent], return_counts=True)
-    for key, n in zip(edges.tolist(), counts.tolist()):
+    for c in calls:
+        for (_, end), (start, _) in zip(c.spans, c.spans[1:]):
+            flow[int(rows["pc"][end - 1]), int(rows["pc"][start])] += 1
+    source = _segments(spans[:, 0], spans[:, 1] - 1)
+    edges = (rows["pc"][source].astype(np.uint32) << 16) | rows["pc"][source + 1]
+    unique, counts = np.unique(edges, return_counts=True)
+    for key, n in zip(unique.tolist(), counts.tolist()):
         flow[divmod(key, 65536)] += n
     graph = nx.DiGraph()
-    graph.add_edge(-1, address)
+    graph.add_edge(-1, calls[0].entry)
     graph.add_edges_from(flow)
-    loops = [
-        {"header": h, "latch": t, "count": flow[t, h]} for t, h in sorted(voices.back_edges(graph))
-    ]
-    return calls, own, callees, loops
+    edges = []
+    loops = []
+    for tail, head in sorted(voices.back_edges(graph)):
+        body = voices.loop_body(graph, tail, head)
+        exits = [
+            {"pc": pc, "next": q, "count": flow[pc, q]}
+            for pc in sorted(body)
+            for q in graph[pc]
+            if q not in body
+        ]
+        edge = {"header": head, "latch": tail, "count": flow[tail, head]}
+        edges.append(edge)
+        loops.append({"kind": "loop", **edge, "body": sorted(body), "exits": exits})
+    return edges, loops
 
 
-def _registers(ops, starts, stops):
-    table = roles()
-    inputs, clobbers = [], []
-    for reg in ("A", "X", "Y", "SP", "N", "V", "D", "I", "Z", "C"):
-
-        def first(attr, register=reg):
-            mask = np.array([register in getattr(r, attr) for r in table])
-            occurrences = np.append(np.flatnonzero(mask[ops]), len(ops))
-            return occurrences[occurrences.searchsorted(starts)]
-
-        reads, writes = first("reads"), first("writes")
-        if np.any((reads < stops) & (reads <= writes)):
-            inputs.append(reg)
-        if np.any(writes < stops):
-            clobbers.append(reg)
-    return inputs, clobbers
-
-
-def _variables(selected):
-    """Classify observed RAM uses by bus slot and addressing mode."""
-    if not selected.size:
-        return []
-    ops = selected["op"]
-    table = roles()
-    modes = np.array([r.mode for r in table])[ops]
-    ram = selected["chip"] == ACCESS_CHIPS.index("ram")
-    stack = np.array([bool(r.stack) or r.mn in ("JSR", "RTS", "RTI", "BRK") for r in table])[ops]
-    data = ram & ~stack
-    indirect = np.isin(modes, ("ind", "indx", "indy"))
-    slot = np.arange(len(ops))
-    start = np.r_[True, selected["start"][1:] != selected["start"][:-1]]
-    ordinal = slot - np.maximum.accumulate(np.where(start, slot, 0))
-    pointer = indirect & (ordinal < 2)
-    indexed = np.isin(modes, ("absx", "absy", "zpx", "zpy"))
-    tags = ("direct", "indexed", "pointer low", "pointer high", "indirect target")
-    role = np.select((pointer, indirect, indexed), (2 + ordinal, 4, 1), default=0)
-    keys = (role[data] << 16) | selected["addr"][data]
-    reads = np.bincount(keys[~selected["write"][data]], minlength=len(tags) << 16)
-    writes = np.bincount(keys[selected["write"][data]], minlength=len(tags) << 16)
-    return [
-        {
-            "address": key & 65535,
-            "use": tags[key >> 16],
-            "reads": int(reads[key]),
-            "writes": int(writes[key]),
-        }
-        for key in np.flatnonzero(reads | writes).tolist()
-    ]
-
-
-def _effects(trace, own):
+def _effects(trace, spans):
     events = trace.events
-    starts = trace.history["cycle"][own].astype(np.int64)
-    ix = starts.searchsorted(events["start"]).clip(max=len(starts) - 1)
-    selected = events[~events["dummy"] & (events["op"] < 256) & (starts[ix] == events["start"])]
+    cycles = trace.history["cycle"]
+    limits = events["cycle"].searchsorted(cycles[spans.clip(max=len(cycles) - 1)])
+    limits[spans == len(cycles)] = len(events)
+    rows = events[_segments(limits[:, 0], limits[:, 1])]
+    rows = rows[~rows["dummy"] & (rows["op"] < 256)]
     keys = (
-        (selected["chip"].astype(np.uint32) << 17)
-        | (selected["write"].astype(np.uint32) << 16)
-        | selected["addr"]
+        (rows["chip"].astype(np.uint32) << 17)
+        | (rows["write"].astype(np.uint32) << 16)
+        | rows["addr"]
     )
     unique, counts = np.unique(keys, return_counts=True)
-    return _variables(selected), [
+    return rows, [
         {
             "chip": ACCESS_CHIPS[key >> 17],
             "write": bool(key & 65536),
@@ -174,48 +70,145 @@ def _effects(trace, own):
     ]
 
 
-def explain(query, trace, address, scope):
-    calls, own, callees, loops = _spans(trace, address)
-    starts = np.array([c.start for c in calls])
-    stops = np.array([c.stop for c in calls])
-    history = trace.history
-    inputs, clobbers = _registers(history["bytes"][:, 0], starts, stops)
-    cycles = history["cycle"]
-    measured = own.copy()
-    measured[-1] = False
-    boundaries = cycles.searchsorted(trace.calls)
-    measured[boundaries[boundaries > 0] - 1] = False
-    elapsed = int(np.diff(cycles)[measured[:-1]].sum())
-    returned = sum(c.returned for c in calls)
-    callers = Counter(c.site for c in calls if c.site is not None)
-    variables, effects = _effects(trace, own)
-    report = {
-        "entry": address,
-        "calls": len(calls),
-        "returns": returned,
-        "instructions": int(own.sum()),
-        "cycles": elapsed,
-        "untimed": int((own & ~measured).sum()),
-        "inputs": inputs,
-        "clobbers": clobbers,
+def _edges(history, calls):
+    grouped = {}
+    for call in calls:
+        if call.parent < 0:
+            continue
+        parent = calls[call.parent]
+        site = history[call.start - 1] if call.trigger is None else call.trigger
+        key = parent.key, call.key, call.kind, int(site["pc"]), int(site["mapping"])
+        if key not in grouped:
+            grouped[key] = {
+                "from": parent.identity(),
+                "to": call.identity(),
+                "kind": call.kind,
+                "pc": key[3],
+                "mapping": key[4],
+                "count": 0,
+                "cycle": int(site["cycle"] if call.trigger is None else site["start"]),
+                "inferred": call.kind in ("tail", "indirect"),
+            }
+        grouped[key]["count"] += 1
+    return grouped
+
+
+def _profile(trace, calls):
+    spans = np.array(sorted(span for c in calls for span in c.spans))
+    cycles = trace.history["cycle"]
+    starts, stops = spans.T
+    missing = np.isin(stops, np.append(cycles.searchsorted(trace.calls), len(cycles)))
+    duration = cycles[stops - missing] - cycles[starts]
+    rows, effects = _effects(trace, spans)
+    positions = _segments(starts, stops)
+    loops, summaries = _loops(trace.history, calls, spans)
+    evidence, expressions = patterns.summarize(trace.history, rows, spans, positions)
+    return {
+        "patterns": summaries + evidence,
+        "expressions": expressions,
+        "variables": variables.classify(trace.history, rows)[0],
+        "effects": effects,
+        "instructions": len(positions),
+        "cycles": int(duration.sum()),
+        "untimed": int(missing.sum()),
         "loops": loops,
+    }
+
+
+def _summary(trace, calls, indices, evidence, edges):
+    selected = [calls[i] for i in indices]
+    first = selected[0]
+    signature = activation.signature(trace.history, evidence, indices)
+    report = _profile(trace, selected)
+    callers = Counter(int(trace.history["pc"][c.start - 1]) for c in selected if c.kind == "jsr")
+    callees = Counter()
+    for edge in edges:
+        if edge["kind"] == "jsr":
+            callees[edge["pc"], edge["to"]["entry"]] += edge["count"]
+    return {
+        **report,
+        "entry": first.entry,
+        "calls": len(selected),
+        "returns": sum(c.returned for c in selected),
+        "depth": max(c.depth for c in selected),
+        "first": int(trace.history["cycle"][first.start]),
+        "signature": signature,
+        **{k: [r["register"] for r in v] for k, v in signature.items()},
         "callers": [{"pc": pc, "count": n} for pc, n in sorted(callers.items())],
         "callees": [
             {"pc": pc, "entry": entry, "count": n} for (pc, entry), n in sorted(callees.items())
         ],
-        "effects": effects,
-        "variables": variables,
+        "edges": edges,
     }
-    lines = [
-        f"${address:04X} observed {len(calls)} entries, {returned} returns, "
-        f"{own.sum()} direct instructions, {elapsed} measured cycles",
-        f"register inputs {', '.join(inputs) or 'none'}, writes {', '.join(clobbers) or 'none'}",
-    ]
-    lines.extend(f"called from ${pc:04X} x{n}" for pc, n in sorted(callers.items()))
-    lines.extend(f"${pc:04X} calls ${entry:04X} x{n}" for (pc, entry), n in sorted(callees.items()))
-    lines.extend(f"loop ${r['latch']:04X} to ${r['header']:04X} x{r['count']}" for r in loops)
-    lines.extend(
-        f"{'write' if r['write'] else 'read'} {r['chip']} ${r['address']:04X} x{r['count']}"
-        for r in report["effects"]
+
+
+def _lines(report):
+    yield (
+        f"${report['entry']:04X} observed {report['calls']} entries, {report['returns']} returns, "
+        f"{report['instructions']} direct instructions, {report['cycles']} measured cycles"
     )
-    return links.answer(query, lines, scope, origin="observed", what="routine", routine=report)
+    for name in ("inputs", "outputs", "clobbers"):
+        yield f"register {name} {', '.join(report[name]) or 'none'}"
+    for r in report["callers"]:
+        yield f"called from ${r['pc']:04X} x{r['count']}"
+    for edge in report["edges"]:
+        yield f"${edge['pc']:04X} {edge['kind']} to ${edge['to']['entry']:04X} x{edge['count']}"
+    for r in report["loops"]:
+        yield f"loop ${r['latch']:04X} to ${r['header']:04X} x{r['count']}"
+    for item in report["patterns"]:
+        if item["kind"] != "loop":
+            yield f"${item['pc']:04X} {item['kind']} at cycle {item['cycle']}"
+    for item in report["expressions"]:
+        yield f"${item['pc']:04X} {item['expression']}"
+    for r in report["effects"]:
+        yield f"{'write' if r['write'] else 'read'} {r['chip']} ${r['address']:04X} x{r['count']}"
+
+
+def _analyse(trace, address, mapping, generation):
+    calls = activation.collect(trace)
+    groups = defaultdict(list)
+    for i, c in enumerate(calls):
+        if all(a is None or a == b for a, b in zip((address, mapping, generation), c.key)):
+            groups[c.key].append(i)
+    if not groups:
+        target = "" if address is None else f" at ${address:04X}"
+        raise run.RunError(f"no observed routine entry{target} matching selection")
+    edges = defaultdict(list)
+    for (key, *_), edge in _edges(trace.history, calls).items():
+        edges[key].append(edge)
+    evidence = activation.signatures(trace.history, calls)
+    return groups, calls, evidence, edges
+
+
+def describe(trace, scope, address=None, *, mapping=None, generation=None):
+    groups, calls, evidence, edges = _analyse(trace, address, mapping, generation)
+    reports, lines, data = [], [], []
+    for key, indices in tqdm(sorted(groups.items()), desc="Describe routines", disable=None):
+        identity = activation.identity(calls[indices[0]])
+        report = _summary(trace, calls, indices, evidence, edges[key])
+        reports.append({**identity, **report})
+        lines.append(f"mapping ${key[1]:02X} generation {key[2]} {identity['storage']}")
+        lines.extend(_lines(report))
+        data.extend({**calls[indices[0]].identity(), **item} for item in report["variables"])
+    return links.answer(
+        "describe",
+        lines,
+        scope,
+        origin="observed",
+        what="routines",
+        routines=reports,
+        edges=[e for k in groups for e in edges[k]],
+        variables=data,
+    )
+
+
+def explain(query, trace, address, scope):
+    groups, calls, evidence, edges = _analyse(trace, address, None, None)
+    indices = sorted(i for group in groups.values() for i in group)
+    report = _summary(trace, calls, indices, evidence, [e for k in groups for e in edges[k]])
+    report["variants"] = [
+        {**activation.identity(calls[ids[0]]), "calls": len(ids)} for ids in groups.values()
+    ]
+    return links.answer(
+        query, list(_lines(report)), scope, origin="observed", what="routine", routine=report
+    )

@@ -1,5 +1,6 @@
 """TSCrunch 1.3.2 memory and self-extracting streams."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -75,3 +76,44 @@ def test_unpack(write, tmp_path):
     )
     assert status == 0, err
     assert (root / "payload0.prg").read_bytes() == prg(0x2000, _SOURCE)
+
+
+def test_inplace():
+    packed = bytes.fromhex(
+        "55 20 00 20 3f 68 05 61 62 63 64 65 fa 05 fc fb ff 20 65 6c 6c 6f 21 21 "
+        "21 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d"
+    )
+    assert tscrunch.inplace(packed) == (0x2000, b"abcde" * 20 + b"hello!!!" + bytes(range(14)))
+    for invalid in (
+        packed[:3],
+        packed[:13],
+        b"\xff\xff" + packed[2:],
+        b"T" + packed[1:],
+        b"V" + packed[1:],
+    ):
+        with pytest.raises(ValueError):
+            tscrunch.inplace(invalid)
+
+
+def test_nested(tmp_path):
+    compiler = shutil.which("tscrunch") or Path("build/tscrunch/tscrunch").resolve()
+    if not Path(compiler).is_file():
+        pytest.skip("optional TSCrunch encoder")
+    packed = bytes.fromhex("f3097075ff0801010801088000ffff016c6865b1bffffbefff73ef3fff")
+    src, dest, root = tmp_path / "src.prg", tmp_path / "out.prg", tmp_path / "out"
+    src.write_bytes(packed)
+    subprocess.run([compiler, "-i", src, dest], check=True)
+    status, out, err = run_cli(
+        "unpack",
+        str(dest),
+        "--format",
+        "tscrunch-inplace",
+        "--output",
+        str(root),
+        "--recursive",
+        "--json",
+    )
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == packed
+    assert (root / "payload1.prg").read_bytes() == prg(0x801, b"hello" * 100)
+    assert [(r["depth"], r["parent"]) for r in json.loads(out)["payloads"]] == [(0, None), (1, 0)]

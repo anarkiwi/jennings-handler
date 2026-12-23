@@ -177,7 +177,13 @@ address. Check the reported chip when RAM and a device share an address.
 The numbered definitions follow registers, flags, arithmetic, stack transfers
 and RAM loads back to earlier stores. Each instruction uses the bytes fetched
 during that execution. In JSON, `inputs[].definition` refers to another node
-by ID. A null link ends at an operand, a read without an established writer,
+by ID. An `operand` records the fetched byte, address and physical storage.
+For RAM operands, the most recent observed matching CPU store links to
+its own definition graph. This includes patches to immediates and, with
+`--addressed`, address operands. A later host or DMA edit ends that path,
+even when the written value is unchanged. `writer` records the source
+and cycle. Device boundaries can include a named hardware `register`.
+A null link ends at an operand, a read without an established writer,
 an incoming register or a transfer without enough evidence. Device reads,
 intervening external writes and unavailable stack effects stop the relevant
 path. Use `--addressed` to follow pointer and index inputs and `--control`

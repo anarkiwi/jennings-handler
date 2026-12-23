@@ -99,7 +99,13 @@ def test_vice_scroll_and_multiplex(ntsc):
     m, memory, labels = _scene(ntsc)
     memory[0xD800] = bytes(1000)
     opts = ("-ntsc" if ntsc else "-pal", "-VICIIborders", "3")
-    with Vice(image=os.environ["VICE_SCANOUT"], extra=opts, warp=False) as v:
+    with Vice(
+        image=os.environ["VICE_SCANOUT"],
+        extra=opts,
+        warp=False,
+        publish_address=os.getenv("VICE_PUBLISH_ADDRESS"),
+        entrypoint="x64sc",
+    ) as v:
         assert v.run_until(0, 0xE5CD, 5)
         for a, data in memory.items():
             v.mon.mem_set(a, data, side_effects=True)

@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import sys
+from bisect import bisect_left
+from collections import deque
 from pathlib import Path
 
 import dejennings
@@ -13,60 +15,213 @@ from .debug import _addr as addr
 from . import tscrunch, boozers, debug, extract, identify, run
 
 
-def _raw(args):
-    raw = Path(args.image).read_bytes()
-    doy = args.format == "doynamite"
-    if args.format != "b2":
-        if args.base is None:
-            raise ValueError("this format needs --base for its output address")
-        start = addr(args.base)
-    else:
-        start = int.from_bytes(raw[2:4], "little")
-        raw = raw[4:]
-    data = (
-        tscrunch.decode(raw, start)
-        if args.format == "tscrunch"
-        else boozers.decode(raw, start, doy)
-    )
+def _payload(family, variant, start, data, **fields):
+    if not data or start + len(data) > 65536:
+        raise ValueError("empty or overflowing payload")
     return (
         {
-            "family": {"tscrunch": "TSCrunch", "b2": "ByteBoozer 2", "doynamite": "Doynamite"}[
-                args.format
-            ],
-            "variant": "stream",
+            "family": family,
+            "variant": variant,
             "evidence": "explicit format and complete decode",
             "output_start": start,
             "output_length": len(data),
+            **fields,
         },
         data,
     )
 
 
-def unpack(args):
+def _levels(raw, forward, proto):
+    """The first successful prefix ends at the segment's end marker."""
+    offset = 0
+
+    def decode(size):
+        return pydexomizer.decrunch_level(raw[offset : offset + size], forward, proto)
+
+    def complete(size):
+        try:
+            decode(size)
+        except pydexomizer.DecodeError:
+            return False
+        return True
+
+    while offset < len(raw):
+        remaining = len(raw) - offset
+        low, high = 0, min(256, remaining)
+        while high < remaining and not complete(high):
+            low, high = high, min(high * 2, remaining)
+        size = bisect_left(range(high), True, lo=low, key=complete)
+        result = decode(size)
+        yield _payload(
+            "Exomizer",
+            "level",
+            result.start,
+            result.data,
+            offset=offset,
+            forward=forward,
+            proto=proto,
+        )
+        offset += size
+
+
+def _base(args):
+    if args.base is None:
+        raise ValueError("this format needs --base for its output address")
+    return addr(args.base)
+
+
+def _raw(args, raw):
+    if args.format == "exomizer-level":
+        yield from _levels(raw, args.direction == "forward", args.proto)
+        return
+    if args.format == "exomizer-sfx":
+        if len(raw) < 3 or int.from_bytes(raw[:2], "little") + len(raw) - 2 > 65536:
+            raise ValueError("invalid SFX address range")
+        result = pydexomizer.decrunch_sfx(raw, entry=addr(args.entry) if args.entry else None)
+        yield _payload(
+            "Exomizer", "sfx", result.start, result.data, entry=result.entry, cycles=result.cycles
+        )
+        return
+    if args.format == "tscrunch-inplace":
+        start, data = tscrunch.inplace(raw)
+        yield _payload("TSCrunch", "inplace", start, data)
+        return
+    if args.format in ("b2", "b2-clipped"):
+        clipped = args.format == "b2-clipped"
+        stream = raw if clipped else raw[2:]
+        start = int.from_bytes(stream[:2], "little")
+        yield _payload(
+            "ByteBoozer 2",
+            "clipped" if clipped else "stream",
+            start,
+            boozers.decode(stream[2:], start),
+        )
+        return
+    start = _base(args)
+    if args.format == "exomizer-raw":
+        backward = args.direction == "backward"
+        if args.reverse:
+            raw = raw[::-1]
+        data = pydexomizer.decrunch_raw(raw, backward, args.proto)
+        try:
+            pydexomizer.decrunch_raw(raw[1:] if backward else raw[:-1], backward, args.proto)
+        except pydexomizer.DecodeError:
+            yield _payload(
+                "Exomizer",
+                "raw",
+                start,
+                data,
+                forward=not backward,
+                proto=args.proto,
+                reverse=args.reverse,
+            )
+            return
+        raise ValueError("extra bytes outside raw stream")
+    if args.format == "tscrunch":
+        yield _payload("TSCrunch", "stream", start, tscrunch.decode(raw, start))
+    else:
+        data = boozers.decode(
+            raw, start, True, per_page=args.per_page, offset_lengths=args.offset_lengths
+        )
+        yield _payload("Doynamite", "stream", start, data)
+
+
+def _recursive(rows, proto):
+    queue = deque((None, 0, row) for row in rows)
+    seen = set()
+    index = 0
+    while queue:
+        parent, depth, (hit, data) = queue.popleft()
+        start = hit["output_start"]
+        key = (start, hashlib.sha256(data).digest())
+        if key in seen:
+            continue
+        seen.add(key)
+        yield dict(hit, parent=parent, depth=depth), data
+        if start + len(data) > 65536:
+            index += 1
+            continue
+        image = dejennings.load_bytes(start.to_bytes(2, "little") + data, kind="prg")
+        queue.extend((index, depth + 1, row) for row in identify.recover(image, proto))
+        index += 1
+
+
+def _window(args, stream):
+    start = _base(args)
+    root = args.output
+    root.mkdir(parents=True)
+    path = root / "payload0.bin"
+    digest = hashlib.sha256()
+    try:
+        with path.open("wb") as output:
+            for block in boozers.blocks(
+                stream, start, True, window=args.window, offset_lengths=args.offset_lengths
+            ):
+                output.write(block)
+                digest.update(block)
+    except (ValueError, OSError):
+        path.unlink(missing_ok=True)
+        root.rmdir()
+        raise
+    return {
+        "file": path.name,
+        "family": "Doynamite",
+        "variant": "window",
+        "window": args.window,
+        "output_start": start,
+        "output_length": path.stat().st_size,
+        "sha256": digest.hexdigest(),
+        "evidence": "explicit format and complete decode",
+    }
+
+
+def _validate(args):
     if args.frames < 1 or not 0 <= args.proto < 64:
         raise ValueError("expected positive --frames and --proto in 0..63")
+    if (
+        args.window is not None or args.per_page or args.offset_lengths is not None
+    ) and args.format != "doynamite":
+        raise ValueError("window, page and offset options require --format doynamite")
+    if (
+        args.reverse
+        and args.format != "exomizer-raw"
+        or args.direction
+        and args.format not in ("exomizer-level", "exomizer-raw")
+    ):
+        raise ValueError("direction requires Exomizer level or raw and reverse requires raw")
     if args.format:
         if args.all_stages:
             raise ValueError("raw streams have no executable stages")
-        rows = [_raw(args)]
+        if args.window is not None and args.recursive:
+            raise ValueError("windowed binary output cannot be recursively unpacked")
+
+
+def unpack(args):
+    _validate(args)
+    raw = Path(args.image).read_bytes()
+    if args.format:
+        rows = [] if args.window is not None else list(_raw(args, raw))
     else:
         img = debug.session_image(args, replay=args.all_stages)
         rows = list(identify.recover(img, args.proto))
-    if not rows and not args.all_stages:
+    if not rows and not args.all_stages and args.window is None:
         raise ValueError("unknown packing format")
     stages = None
     if args.all_stages:
         stages = run.stages(img, args.frames, sys.stderr.isatty())
     root = args.output
-    root.mkdir(parents=True)
+    if args.window is None:
+        root.mkdir(parents=True)
     report = {
         "source": args.image,
-        "sha256": hashlib.sha256(Path(args.image).read_bytes()).hexdigest(),
-        "payloads": [],
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "payloads": [_window(args, raw)] if args.window is not None else [],
     }
     if stages is not None:
         extract.write(root / "stages", img, stages)
         report["stages"] = "stages/manifest.json"
+    if args.recursive:
+        rows = _recursive(rows, args.proto)
     for i, (hit, data) in enumerate(rows):
         path = root / f"payload{i}.prg"
         path.write_bytes(hit["output_start"].to_bytes(2, "little") + data)
@@ -80,13 +235,31 @@ def unpack(args):
 def main(argv, prog):
     ap = argparse.ArgumentParser(prog=prog, description=__doc__)
     debug.image_options(ap)
-    ap.add_argument("--format", choices=("b2", "doynamite", "tscrunch"))
+    ap.add_argument(
+        "--format",
+        choices=(
+            "b2",
+            "b2-clipped",
+            "doynamite",
+            "tscrunch",
+            "tscrunch-inplace",
+            "exomizer-raw",
+            "exomizer-level",
+            "exomizer-sfx",
+        ),
+    )
+    ap.add_argument("--recursive", action="store_true")
+    ap.add_argument("--direction", choices=("forward", "backward"))
+    ap.add_argument("--reverse", action="store_true", help="undo Exomizer raw -r")
+    ap.add_argument("--per-page", action="store_true")
+    ap.add_argument("--offset-lengths")
+    ap.add_argument("--window", type=lambda n: int(n, 0))
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--frames", type=int, default=1)
     ap.add_argument("--all-stages", action="store_true")
     ap.add_argument(
-        "--proto", type=int, default=pydexomizer.PROTO_DEFAULT, help="Exomizer mem -P value"
+        "--proto", type=int, default=pydexomizer.PROTO_DEFAULT, help="Exomizer -P value"
     )
     args = ap.parse_intermixed_args(argv)
     try:

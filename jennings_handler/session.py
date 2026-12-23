@@ -166,6 +166,7 @@ class Session(Expansion, DriveStops):
         self._live, self.cps, self.refused = machine, None, None
         self._dstops, self._hist = [], {}
         self._controls = []
+        self.edits = []
         try:
             peripherals.attach(machine, drives)
         except (ValueError, RomFetchError, NotImplementedError) as e:
@@ -856,8 +857,6 @@ class Session(Expansion, DriveStops):
         self._stop("step")
         return _tallied(got)
 
-    # Serving
-
     def serve(self, host=LOOPBACK, port=PORT, history=MONITOR_HISTORY, ready=None):
         """Serve the live machine to VICE binary-monitor clients until one sends QUIT
         (vagrant-moses ``binmon.serve``); a client may change anything, so the reverse
@@ -868,8 +867,16 @@ class Session(Expansion, DriveStops):
             binmon.serve(self.m, host, port, history=history, ready=ready)
         except OSError as e:
             raise SessionError("serve %s:%d: %s" % (host, port, e)) from e
+        self.edits = None
+        self.reset_history()
+
+    def reset_history(self):
+        """Restart checkpoint and instruction histories after a host edit."""
+        self._disarm()
+        self._drop()
         self._controls.clear()
-        self._hist.clear()
+        self._reversed_at = None
+        self._record({})
         if self.cps is not None:
             self.cps = self._checkpoints(self.m)
 

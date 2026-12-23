@@ -146,6 +146,17 @@ def back_edges(graph):
             path.remove(node)
 
 
+def loop_body(flow, tail, head):
+    """Follow predecessors of a back edge up to its dominating header."""
+    body, todo = {head}, [tail]
+    while todo:
+        pc = todo.pop()
+        if pc not in body:
+            body.add(pc)
+            todo.extend(flow.pred[pc])
+    return body
+
+
 def _control(graph, stores):
     """Keep normal subroutine calls separate from each caller's loops."""
     called = graph.called()
@@ -165,12 +176,7 @@ def _control(graph, stores):
             calls.update(sites)
             routines.append({"entry": entry, "callers": sorted(sites), "stores": sorted(hits)})
     for tail, head in sorted(back_edges(flow)):
-        body, todo = {head}, [tail]
-        while todo:
-            pc = todo.pop()
-            if pc not in body:
-                body.add(pc)
-                todo.extend(flow.pred[pc])
+        body = loop_body(flow, tail, head)
         if body & (stores | calls):
             loops.append(
                 {
