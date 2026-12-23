@@ -29,13 +29,13 @@ def test_routine_mapping():
 
 def test_vector_precedence():
     names = Debugger(stub({0x1000: ["STA $0314", "STX $0315"]})).notes
-    lo, hi = listing(names, 0x1000, 2)
-    assert "STA CINV" in lo and "STX CINV_HI" in hi
+    rows = list(listing(names, 0x1000, 2))
+    assert "STA CINV" in rows[0] and "STX CINV_HI" in rows[1]
     assert names.expand("@CINV") == "0x314"
     names.label(0x0314, "irq")
     names.label(0x0800, "CINV_HI")
-    lo, hi = listing(names, 0x1000, 2)
-    assert "STA irq" in lo and "STX $0315" in hi
+    rows = list(listing(names, 0x1000, 2))
+    assert "STA irq" in rows[0] and "STX $0315" in rows[1]
     assert names.expand("@CINV_HI") == "0x800"
     assert sorted(names.visible()) == [("CINV_HI", 0x800), ("irq", 0x314)]
     names.session.cpu = 8
