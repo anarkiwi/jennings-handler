@@ -9,8 +9,6 @@ drive uploads, memory mapping and timed inputs.
 - **D10, P10, P15** — Extend [identification](usage.md#identify-players-and-packed-programs)
   to more self-extracting packers and tape loaders. Require format-specific
   evidence and negative fixtures for each family.
-- **D13** — Integrate unreachable-code and resolution replay evidence from
-  dejennings, along with BASIC and KERNAL routine names and RAM vectors.
 - **D6** — Add Kick Assembler, 64tass and ca65 source output in dejennings.
   Assemble each dialect in CI and compare the resulting bytes with the input.
   [Label export](usage.md#live-disassembly-and-symbols) already supports Kick Assembler.

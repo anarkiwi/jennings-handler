@@ -150,6 +150,38 @@ certified song evidence, then synthetic, then observed. Synthetic stores
 excluded from the proof join remain visible in `left_out`. Saved runs
 answer the same queries from their retained facts without replay.
 
+## Control flow
+
+```sh
+jennings-handler why game.prg unreachable:2000 --frames 100
+jennings-handler why game.prg indirect:1450 --frames 100 --json
+jennings-handler why build/saved indirect:1450
+```
+
+Use a C64 RAM program or a program snapshot saved with the initial image.
+Supply `--entry` for a raw program without a known start. Both queries
+decode the initial image with branch pruning disabled. Execution evidence
+covers the whole run, including later changes to code. Use
+[`history:PC`](#instruction-history) to inspect those changes.
+
+`unreachable:TARGET` examines each decoded conditional branch leading
+to TARGET, including fallthrough. An observed side has a recorded edge.
+An unreachable side has a flag proof under the decoded control flow,
+including observed edges and writes. An unobserved side has neither.
+Another path can execute TARGET even when a specific branch cannot take
+that side. The separate `executed` field and `--expect observed` refer to
+the address itself.
+
+`indirect:PC` requires a decoded `JMP (addr)`. The query replays a bounded
+chain of unique predecessors from unknown registers. It shows where each
+pointer byte came from, including the 6510 page wrap at $xxFF. Replay
+uses loaded image bytes outside I/O, excluding decoded direct and indexed
+stores and observed writes. A single resulting word is a candidate under
+those assumptions. Static descent targets and observed transfers are
+listed separately. An unknown pointer can still have observed targets.
+In [HTML listings](usage.md#linked-listings-and-graphs), follow the pointer
+reference to inspect its storage when the listing covers that address.
+
 ## Instruction history
 
 ```sh

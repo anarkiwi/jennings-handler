@@ -211,6 +211,8 @@ more copies in a frame than awhbitahl keeps, stderr says how many it dropped.
 D000  A9 02     DD000: LDA #$02  ; loaded at $086F
 ```
 
+Use [`--extract DIR`](extract.md) with `dis --run --stages` to save each cut’s RAM, mappings and execution facts.
+
 `--stages` (with `--run`, on a program that is not a `.sid`) lists the run by generation
 instead: awhbitahl `freerun.stages` cuts the run at each first execution of a byte it wrote,
 and dejennings lists each stage under a `; ==== stageN (c64) ====` heading from its memory at
@@ -373,6 +375,8 @@ jennings-handler dis loader.d64 500-506 --run
 ```
 
 ## Queries over the run
+
+Use [control flow queries](analysis.md#control-flow) to explain conditional branches and indirect jumps.
 
 `where` and `who-writes` run a program that is not a `.sid` as `--run` does (a snapshot with its
 chip state, a cartridge from its reset and a tape from `READY` too; `--entry` is an error for a
@@ -701,6 +705,8 @@ includes call targets and continuations. Both omit branch sides proven
 unreachable. Supply `--run` to include run evidence in a graph.
 
 ### Live disassembly and symbols
+
+See [C64 system symbols](names.md) for built-in debugger names and `--ram-vectors` in listings.
 
 ```sh
 jennings-handler debug game.prg --symbols game.lbl --live 4 \
