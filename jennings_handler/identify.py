@@ -1,10 +1,11 @@
 """Recognition evidence from the selected file's loaded bytes."""
 
 import re
-import struct
 
 import dejennings
 import pydexomizer as exo
+
+from . import pu, boozers, tscrunch
 
 # TSX, LDA source,X, STA $00FC,X, DEX, BNE back to LDA.
 _SFX = re.compile(rb"\xba\xbd..\x9d\xfc\x00\xca\xd0\xf7", re.S)
@@ -24,39 +25,15 @@ def _players(body, load):
         }
 
 
-def _pucrunch(body, load):
-    """Pucrunch -c0, as written by SavePack and OutputEof in pucrunch.c."""
-    if not body.startswith(b"pu") or len(body) < 14:
+def recover(img, proto=exo.PROTO_DEFAULT):
+    if img.kind != "prg":
         return
-    end, esc, start, bits, width, limit, extra, count = struct.unpack_from("<HBHBBBB2xB", body, 2)
-    size = end + 256 - load
-    if count > 15 or len(body) != 14 + count + size or size <= 0:
-        return
-    if bits > 8 or esc >= 1 << bits or extra > 4 or not 6 <= width <= 8:
-        return
-    gamma = width - 1
-    if limit != 1 << gamma:
-        return
-    # EOF after the escape selector is gamma(2), then the maximum gamma code.
-    marker = "100" + "1" * (2 * gamma)
-    suffix = f"{int.from_bytes(body[-4:], 'big'):032b}".rstrip("0")
-    padding = 32 - len(suffix)
-    if padding > 7 or not suffix.endswith(marker):
-        return
-    if size * 8 <= bits + len(marker) + padding:
-        return
-    yield {
-        "family": "Pucrunch",
-        "variant": "-c0",
-        "address": load,
-        "output_start": start,
-        "evidence": "pu header, packed extent and EOF marker",
-    }
-
-
-def _packed(img, body, load):
-    yield from _pucrunch(body, load)
+    body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
+    load = img.header["load"]
     prg = load.to_bytes(2, "little") + body
+    yield from pu.recover(prg, load)
+    yield from boozers.recover(prg, load)
+    yield from tscrunch.recover(prg, load)
     for entry, reason in img.entries.items():
         if reason == "sys" and entry >= load and _SFX.match(body, entry - load):
             try:
@@ -67,18 +44,18 @@ def _packed(img, body, load):
                 yield _exo("sfx", "SYS stack copy and emulated extraction", entry, result)
     for forward in (False, True):
         try:
-            result = exo.decrunch_mem(prg, forward=forward)
+            result = exo.decrunch_mem(prg, forward=forward, proto=proto)
         except exo.DecodeError:
             continue
         # The decoder stops at the end marker. Require the whole stream.
         shorter = prg[:-1] if forward else prg[:2] + prg[3:]
         try:
-            exo.decrunch_mem(shorter, forward=forward)
+            exo.decrunch_mem(shorter, forward=forward, proto=proto)
         except exo.DecodeError:
             if not result.data:
                 continue
             direction = "forward" if forward else "backward"
-            yield _exo(f"mem {direction}", "decoded -P39 stream", load, result)
+            yield _exo(f"mem {direction}", f"decoded -P{proto} stream", load, result)
 
 
 def _exo(variant, evidence, address, result):
@@ -89,16 +66,18 @@ def _exo(variant, evidence, address, result):
         "address": address,
         "output_start": result.start,
         "output_length": len(result.data),
-    }
+    }, result.data
 
 
 def identify(img):
     """Return every candidate, preserving SIDId configuration order."""
-    if img.kind not in ("psid", "rsid", "prg"):
+    if img.kind == "prg":
+        return [hit for hit, _ in recover(img)]
+    if img.kind not in ("psid", "rsid"):
         return []
     body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
     load = img.header["load"]
-    return list(_packed(img, body, load) if img.kind == "prg" else _players(body, load))
+    return list(_players(body, load))
 
 
 def describe(hit):

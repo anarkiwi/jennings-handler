@@ -158,6 +158,7 @@ class Session(Expansion, DriveStops):
         self.roms = dict(roms or {})
         self.interval = interval or freerun.frame_cycles(machine.ntsc)
         self.keep, self.progress = keep, progress
+        self.pause_requested = None
         self.breaks, self.watches = {}, []
         self.units = {unit: model for unit, model, _ in drives}
         self.cpu = None
@@ -587,6 +588,8 @@ class Session(Expansion, DriveStops):
         pbar = tqdm(total=limit, disable=not self.progress, unit="cyc", unit_scale=True)
         try:
             while self.m.cycle < end:
+                if self.pause_requested is not None and self.pause_requested.is_set():
+                    return self._stop("pause")
                 start = self.m.cycle
                 chunk = min(end, start + self.interval)
                 if until is None:

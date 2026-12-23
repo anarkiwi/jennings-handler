@@ -118,3 +118,14 @@ def test_capture(tmp_path, capsys):
     for bad in ("step", "mem 1 0", "cpu 7", "tap xyz", "history 9999999"):
         with pytest.raises(debug.CommandError):
             session.run(bad)
+
+
+def test_freeload(tmp_path):
+    image = tmp_path / "demo.tap"
+    record = b"@" * 64 + b"Z" + bytes.fromhex("00 20 03 20 a9 41 60 88")
+    bits = np.unpackbits(np.frombuffer(record, np.uint8))
+    image.write_bytes(tape.write_tap(np.where(bits, 0x41, 0x24) * 8))
+    folder = tmp_path / "extracted"
+    code, out, err = run_cli("tape", "extract", str(image), "--out", str(folder))
+    assert code == 0 and "Freeload" in out, err
+    assert (folder / "0001.prg").read_bytes() == bytes.fromhex("00 20 a9 41 60")

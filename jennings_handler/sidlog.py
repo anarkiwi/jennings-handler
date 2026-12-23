@@ -103,7 +103,8 @@ def record(
     if len(marks) < frames:
         raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
     if capture is not None:
-        capture.calls = [host.init, *marks]
+        capture.calls = [host.init, *marks] if repeat else []
+        capture.hosted = host.hosted
     writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
     return group(writes, [host.init, *marks], frames, absolute)
 

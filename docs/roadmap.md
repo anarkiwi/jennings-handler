@@ -12,6 +12,6 @@ drive uploads, memory mapping and timed inputs.
 
 ## Analysis and debugging
 
-- **G7** — Expose debugger sessions to VS Code through the Debug Adapter Protocol.
+- **G7** — Extend [DAP](dap.md) with source line mappings and multi-frame call stacks.
   The [VICE client](usage.md#vice-and-native-monitor-sessions) and
   [monitor server](usage.md#serving-the-machine) are available today.

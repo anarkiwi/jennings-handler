@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from awhbitahl import facts, factsdiff
 from dejennings import cli
 
-from . import run, triage
+from . import run, triage, accessfile
 from .load import load
 
 _LIBS = "awhbitahl darc-cyty cloudchaymber dejennings pypsid vagrant-moses jennings numpy"
@@ -200,7 +200,10 @@ def _read(path):
 
 def restore(directory):
     try:
-        return _read(Path(directory) / "run.pkl")
+        img, data = _read(Path(directory) / "run.pkl")
+        if hasattr(data, "transfer_file"):
+            data.transfers = accessfile.restore(directory, data.transfer_file)
+        return img, data
     except (pickle.PickleError, EOFError, ImportError, AttributeError) as exc:
         raise run.RunError(str(exc)) from exc
 

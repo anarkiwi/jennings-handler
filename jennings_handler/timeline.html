@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>6510 · Transfer timeline</title>
+<style>
+:root{font:16px system-ui;color:#202b3b;background:#f4f6fa}
+body{margin:0 auto;max-width:90rem;padding:3vw}
+header,nav{display:flex;flex-wrap:wrap;align-items:center;gap:.8rem}
+h1{font-size:1.7rem;letter-spacing:-.04em;margin-right:auto}
+input,select,button{font:inherit;padding:.55rem .8rem;border:1px solid #b3c1d3;border-radius:.4rem;background:white}
+button:enabled{cursor:pointer;color:#20468c}
+section{overflow:auto;margin-top:1rem;border:1px solid #d6ddea;border-radius:.5rem;background:white}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}
+td,th{font:14px monospace;padding:.65rem;border-bottom:1px solid #e8edf4}
+th{color:#425273;background:#e9eff7;font-weight:bold}
+tr:hover,tr[aria-selected=true]{background:#ffefd6}
+td button{font:inherit;padding:.2rem .45rem}
+output{margin-left:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<header><h1>6510 · Transfer timeline</h1><output id="total"></output></header>
+<nav>
+<input id="filter" type="search" aria-label="Filter transfers" placeholder="PC, address, chip or role">
+<select id="direction" aria-label="Direction"><option value="">Reads and writes</option><option>Read</option><option>Write</option></select>
+<button id="prev">Previous</button><button id="next">Next</button>
+</nav>
+<pre id="detail">Select a cycle to inspect its instruction and query the saved run.</pre>
+<section><table><thead><tr><th>Cycle</th><th>Frame</th><th>PC</th><th>Bytes</th><th>Gen</th><th>Bus</th><th>Chip</th><th>Address</th><th>Value</th><th>Roles</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+<script type="application/json" id="data">DATA</script>
+<script>
+const el = id => document.getElementById(id)
+const data = JSON.parse(el("data").textContent)
+const hex = (n, width=4) => "$"+n.toString(16).padStart(width,"0").toUpperCase()
+const fields = r => [r.cycle,r.frame,hex(r.pc),r.bytes,r.generation,
+  (r.write?"Write":"Read")+(r.dummy?" dummy":""),r.chip,hex(r.addr),hex(r.value,2),r.roles.join(", ")]
+let matches = data, page = 0
+const size = 50
+function show(){
+  const start = page*size
+  el("rows").replaceChildren()
+  el("prev").disabled = !page
+  el("next").disabled = start+size >= matches.length
+  el("total").textContent = matches.length ?
+    (start+1)+"–"+Math.min(start+size,matches.length)+" of "+matches.length+" transfers" : "No transfers"
+  for(const r of matches.slice(start,start+size)){
+    const tr = el("rows").insertRow()
+    const button = document.createElement("button")
+    button.textContent = r.cycle
+    tr.insertCell().append(button)
+    for(const text of fields(r).slice(1)) tr.insertCell().textContent = text ?? "—"
+    button.onclick = () => {
+      for(const row of el("rows").rows) row.setAttribute("aria-selected", row===tr)
+      const query = r.origin ?? ["access:"+hex(r.addr).slice(1)]
+      el("detail").textContent = "Cycle "+r.cycle+" · line "+r.line+" · column "+r.column+
+        " · mapping "+hex(r.mapping)+"\njennings-handler why SAVED "+query.join(" ")
+    }
+  }
+}
+function select(){
+  page = 0
+  const term = el("filter").value.toLowerCase().trim()
+  const dir = el("direction").value
+  matches = data.filter(r => (!dir || r.write===(dir==="Write")) &&
+    (!term || fields(r).join(" ").toLowerCase().includes(term)))
+  show()
+}
+el("filter").oninput = el("direction").onchange = select
+el("prev").onclick = () => { page--; show() }
+el("next").onclick = () => { page++; show() }
+show()
+</script></html>

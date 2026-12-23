@@ -23,7 +23,7 @@ from dejennings.cli import main as dejennings_main
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
-from . import remote, inspection, extract, temporal
+from . import remote, inspection, extract, accessfile, compare, timeline, dap, unpack
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -339,21 +339,19 @@ def _staged(img, args, progress):
     """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
     stderr."""
     bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
-    log = temporal.Recorder() if args.access_log else None
     recorder = history.Recorder() if args.save else None
-    got = run.stages(
-        img,
-        args.frames,
-        progress,
-        args.inputs,
-        args.run_drives,
-        end=True,
-        bus=bus,
-        history=recorder,
-        accesses=log,
-    )
-    if log is not None:
-        args.analysis.transfers = log.data(run.entry(img))
+    with accessfile.capture(args, run.entry(img) if args.access_log else None) as log:
+        got = run.stages(
+            img,
+            args.frames,
+            progress,
+            args.inputs,
+            args.run_drives,
+            end=True,
+            bus=bus,
+            history=recorder,
+            accesses=log,
+        )
     if bus is not None:
         args.raster = bus.finish()
         try:
@@ -394,6 +392,10 @@ def _spaces(args, img, ends, staged=()):
 
 COMMANDS = {
     "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "dap": (dap, "serve a Debug Adapter Protocol client on stdio"),
+    "unpack": (unpack, "recover packed PRGs and observed stages"),
+    "timeline": (timeline, "query indexed CPU transfers in a saved run"),
+    "compare": (compare, "find first execution differences between two programs"),
     "tape": (inspection, "list, analyse or extract tape files"),
     "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
     "display": (display, "render a VIC-II frame and trace pixels to their source writes"),

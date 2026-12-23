@@ -201,10 +201,17 @@ def _why_parser(prog):
     _common(ap, "a program, .sid or saved run")
     ap.description = (
         "Explain a byte, range:LO-HI, memory[:LO-HI], access:ADDR (program) or "
-        "access:PC (SID), origin:ADDR, voices, "
+        "access:PC (SID), origin:ADDR, routine:PC, voices, "
         "history:PC, unreachable:TARGET, indirect:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument("--cycle", type=int, help="exact store cycle")
+    selection.add_argument(
+        "--frame", type=int, help="last store in raster frame or hosted SID call"
+    )
+    ap.add_argument("--addressed", action="store_true", help="include address dependencies")
+    ap.add_argument("--control", action="store_true", help="include observed branch dependencies")
     ap.add_argument("--song", type=int, action="append", default=[])
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--calls", type=int)
@@ -244,6 +251,7 @@ def _why(args):
         drive_options.chosen(img, args.drives, args.no_drive),
         analysis,
         args.workers,
+        selection=temporal.Selection(args.cycle, args.frame, args.addressed, args.control),
         stride=args.stride,
         store=args.store,
     )
@@ -319,11 +327,11 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
     return links.answer(query, chain, f"observed {frames} frames")
 
 
-def _execution(img, query, frames, inputs, drives, analysis, want):
-    if query.startswith(("origin:", "access:")):
+def _execution(img, query, frames, inputs, drives, analysis, want, selection):
+    if query.startswith(("origin:", "access:", "routine:")):
         address = addr(query.split(":", 1)[1])
         return temporal.query_run(
-            img, query, address, frames, inputs, drives, analysis, want, _tty()
+            img, query, address, frames, inputs, drives, analysis, want, _tty(), selection
         )
 
     if query.startswith(("unreachable:", "indirect:")):
@@ -400,16 +408,19 @@ def why(
     analysis=None,
     workers=pool.DEFAULT,
     *,
+    selection=temporal.Selection(),
     stride=None,
     store=None,
 ):
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
+    if selection != temporal.Selection() and not query.startswith("origin:"):
+        raise run.RunError("store selection and dependencies require origin:ADDR")
     span = _span(query, stride, store)
-    if query.startswith(("history:", "unreachable:", "indirect:", "origin:")) or (
+    if query.startswith(("history:", "unreachable:", "indirect:", "origin:", "routine:")) or (
         run.program(img) and query.startswith("access:")
     ):
-        return _execution(img, query, frames, inputs, drives, analysis, want)
+        return _execution(img, query, frames, inputs, drives, analysis, want, selection)
     if query in ("memory", "voices") or query.startswith(("memory:", "access:")):
         return _memory_why(query, img, want, calls, workers, analysis)
     if run.interrupt_driven(img):

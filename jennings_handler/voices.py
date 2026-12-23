@@ -129,7 +129,7 @@ def evidence(facts, image, *, layout=None):
     return {"families": families, "exclusive": exclusive}
 
 
-def _back_edges(graph):
+def back_edges(graph):
     """An edge to an ancestor in the dominator tree closes a natural loop."""
     parents = nx.immediate_dominators(graph, -1)
     tree = nx.DiGraph()
@@ -164,7 +164,7 @@ def _control(graph, stores):
         if hits:
             calls.update(sites)
             routines.append({"entry": entry, "callers": sorted(sites), "stores": sorted(hits)})
-    for tail, head in sorted(_back_edges(flow)):
+    for tail, head in sorted(back_edges(flow)):
         body, todo = {head}, [tail]
         while todo:
             pc = todo.pop()
