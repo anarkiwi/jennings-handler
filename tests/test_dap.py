@@ -186,7 +186,7 @@ def test_vscode_launcher():
     assert body["success"] and body["body"]["supportsDisassembleRequest"]
 
 
-def test_source_breakpoints_and_frames(client, program, write):
+def test_source_breakpoints_and_frames(client, program, write, tmp_path):
     request = client.request
     path = write(
         "loop.asm",
@@ -239,6 +239,10 @@ rts
     assert "unknown frame" in request("variables", False, variablesReference=0x81)
     assert client.step("stepBack") == "0x1103"
     assert request("stackTrace", threadId=1)["totalFrames"] == 2
+    saved = str(tmp_path / "groups.jhs")
+    request("jennings/checkpoint", path=saved)
+    request("launch", source=path, resume=saved, **program)
+    client.event("initialized")
     request("setBreakpoints", source=source, breakpoints=[])
     assert client.step("continue", "breakpoint") == "0x1200"
     assert request("evaluate", expression="x")["result"] == "0x3"
@@ -277,7 +281,8 @@ file\tid=0,name="project.s"
     assert client.step("stepIn", granularity="line") == "0x1003"
 
 
-def test_live_edits(client, program, tmp_path, write):
+@pytest.mark.parametrize("suffix", ["json", "jhs"])
+def test_live_edits(client, program, tmp_path, write, suffix):
     request = client.request
     source = write("relocated.acme", b"*=$0800\nldx #0\ninx\n")
     request("launch", source=source, sourceOffset=0x800, **program)
@@ -300,7 +305,7 @@ def test_live_edits(client, program, tmp_path, write):
     assert request("evaluate", expression="x")["result"] == "0x6"
     assert client.step("stepBack", "entry") == "0x1002"
     assert client.step("stepIn") == "0x1003"
-    path = str(tmp_path / "point.json")
+    path = str(tmp_path / f"point.{suffix}")
     request("jennings/checkpoint", path=path)
     request("launch", resume=path, **program)
     client.event("initialized")

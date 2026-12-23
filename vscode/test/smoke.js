@@ -15,6 +15,7 @@ exports.run = async function () {
     );
     const events = new EventEmitter();
     const stops = on(events, "stop");
+    const closing = new Set();
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory("jennings", {
         createDebugAdapterTracker(session) {
             let stopped;
@@ -30,7 +31,7 @@ exports.run = async function () {
                     }
                 },
                 onError(error) {
-                    events.emit("error", error);
+                    if (!closing.has(session.id)) events.emit("error", error);
                 }
             };
         }
@@ -46,36 +47,60 @@ exports.run = async function () {
         return stackFrames;
     }
 
+    const launch = {
+        type: "jennings",
+        name: "Jennings smoke",
+        request: "launch",
+        source,
+        program: path.join(folder.uri.fsPath, "demo.prg"),
+        entry: "1000",
+        stub: true,
+        stopOnEntry: true
+    };
+
     try {
-        console.log("1/4 Launching Jennings with a conditional ACME source breakpoint");
+        console.log("1/6 Launching Jennings with a conditional ACME source breakpoint");
         vscode.debug.addBreakpoints([breakpoint]);
-        assert.equal(await vscode.debug.startDebugging(folder, {
-            type: "jennings",
-            name: "Jennings smoke",
-            request: "launch",
-            source,
-            program: path.join(folder.uri.fsPath, "demo.prg"),
-            entry: "1000",
-            stub: true,
-            stopOnEntry: true
-        }), true);
+        assert.equal(await vscode.debug.startDebugging(folder, launch), true);
         const [entry] = await stopped("entry");
         assert.equal(entry.instructionPointerReference, "0x1000");
         assert.equal(entry.line, 2);
-        console.log("2/4 Continuing to the second call");
+        console.log("2/6 Continuing to the second call");
         await active.customRequest("continue", { threadId: 1 });
         const [current, caller] = await stopped("breakpoint");
         assert.equal(current.line, 7);
         assert.equal(caller.line, 5);
         assert.equal(current.instructionPointerReference, "0x100c");
-        console.log("3/4 Reading memory and evaluating the current frame");
+        console.log("3/6 Reading memory and evaluating the current frame");
         const memory = await active.customRequest("readMemory", {
             memoryReference: "0x0400", count: 1
         });
         assert.deepEqual(Buffer.from(memory.data, "base64"), Buffer.from([2]));
         const result = await active.customRequest("evaluate", { expression: "x", frameId: current.id });
         assert.equal(Number(result.result), 2);
-        console.log("4/4 Reversing one instruction to the caller");
+        console.log("4/6 Saving native state and closing the adapter");
+        const resume = path.join(folder.uri.fsPath, "demo.jhs");
+        const saved = await active.customRequest("jennings/checkpoint", { path: resume });
+        assert.ok(saved.cycle > saved.start);
+        const original = active.id;
+        closing.add(original);
+        await vscode.debug.stopDebugging(active);
+        active = undefined;
+
+        console.log("5/6 Restoring the stack, memory and registers in a new session");
+        assert.equal(await vscode.debug.startDebugging(folder, { ...launch, resume }), true);
+        const [restored, parent] = await stopped("entry");
+        assert.notEqual(active.id, original);
+        assert.equal(restored.instructionPointerReference, current.instructionPointerReference);
+        assert.equal(parent.instructionPointerReference, caller.instructionPointerReference);
+        const again = await active.customRequest("readMemory", {
+            memoryReference: "0x0400", count: 1
+        });
+        assert.equal(again.data, memory.data);
+        const x = await active.customRequest("evaluate", { expression: "x", frameId: restored.id });
+        assert.equal(x.result, result.result);
+
+        console.log("6/6 Reversing one instruction from restored history to the caller");
         await active.customRequest("stepBack", { threadId: 1 });
         const [previous] = await stopped("step");
         assert.equal(previous.instructionPointerReference, "0x1006");

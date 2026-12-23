@@ -172,12 +172,18 @@ before each transfer. A byte can have several roles. The roles describe
 selected memory. Use [pixel evidence](usage.md#raster-evidence-in-program-listings)
 to establish what the display fetched.
 
-`origin:ADDR` explains the last non-dummy CPU instruction store to that bus
-address. Check the reported chip when RAM and a device share an address.
+`origin:ADDR` explains the latest recorded write to that address, excluding
+dummy CPU stores. A newer REU or host RAM write identifies the writer and
+ends the trace there. CPU stores include active interrupt frames and the
+last observed mapping change with candidate bank-control writes. CIA1
+port reads can include scheduled keyboard and joystick state. These
+events provide context. They cannot establish which input drove a pin. Check the reported chip when RAM and a device share an address.
 The numbered definitions follow registers, flags, arithmetic, stack transfers
 and RAM loads back to earlier stores. Each instruction uses the bytes fetched
 during that execution. In JSON, `inputs[].definition` refers to another node
 by ID. An `operand` records the fetched byte, address and physical storage.
+A fetched RAM opcode with an observed matching writer adds an
+`["opcode", 0]` input, including the writer that selected the operation.
 For RAM operands, the most recent observed matching CPU store links to
 its own definition graph. This includes patches to immediates and, with
 `--addressed`, address operands. A later host or DMA edit ends that path,

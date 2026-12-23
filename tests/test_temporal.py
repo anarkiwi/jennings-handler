@@ -123,6 +123,11 @@ def test_source(write, dialect):
 def test_irq_store(write, source):
     path = write("irq.sid", interrupt_sid(source))
     result = _why(path, "origin:d400", "--frames", "3")
+    frame = result["interrupts"][0]
+    assert frame["vector"] == (0xFFFA if source == "nmi" else 0xFFFE)
+    assert frame["kind"] == ("NMI" if source == "nmi" else "IRQ")
+    assert frame["return_pc"] == frame["pc"]
+    assert len(frame["stack"]) == 3
     assert result["store"]["value"] == 3
     assert result["store"]["pc"] == 0x1039
     assert result["definitions"][1]["inputs"][0]["read"]["addr"] == 0x1100
@@ -252,6 +257,8 @@ def test_external_operand(kind):
     writes["kind"] = smc.WRITERS.index(kind)
     rec(machine, machine.history_array(), events, writes)
     trace = rec.data()
+    direct = temporal.explain("origin:1007", trace, 0x1007, "program")
+    assert direct["store"]["writer"] == kind and direct["store"]["value"] == 0x44
     report = temporal.origin(trace, 1)[1]
     operand = report["definitions"][1]["inputs"][0]
     assert operand["definition"] is None and operand["boundary"] == kind
@@ -259,3 +266,40 @@ def test_external_operand(kind):
     trace.external["value"] = 0x55
     report = temporal.origin(trace, 1)[1]
     assert report["definitions"][1]["inputs"][0]["boundary"] == "unobserved RAM change"
+
+
+@needs_roms
+def test_patched_opcode_chain(write):
+    args = _program(
+        write,
+        """
+        lda #$a9
+        sta patch
+patch   ldx #7
+        sta $0400
+""",
+    )
+    result = _why(*args, "origin:0400")
+    assert result["store"]["value"] == 7
+    graph = result["definitions"]
+    (opcode,) = [s for s in graph[1]["inputs"] if s["source"] == ["opcode", 0]]
+    assert opcode["writer"]["address"] == graph[1]["pc"]
+    assert graph[opcode["definition"]]["pc"] == opcode["writer"]["pc"]
+
+
+@needs_roms
+def test_bank_and_input_evidence(write, tmp_path):
+    program = _program(write, " lda #$35\n sta $01\n lda $dc00\n sta $0400")
+    folder = str(tmp_path / "saved")
+    args = [*program, "--joy", "0:2:fire"]
+    live = _why(*args, "origin:0400")
+    assert live["bank_change"]["from"] == 7
+    assert live["bank_change"]["to"] == 5
+    assert live["bank_change"]["writes"][0]["addr"] == 1
+    (read,) = live["definitions"][1]["inputs"]
+    assert read["scheduled_inputs"][0][1:] == ["joy", 2, 16]
+    assert run_cli("dis", *args, "--run", "--access-log", "--save", folder)[0] == 0
+    saved = _why(folder, "origin:0400")
+    assert (
+        saved["definitions"] == live["definitions"] and saved["bank_change"] == live["bank_change"]
+    )

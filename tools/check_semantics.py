@@ -45,7 +45,7 @@ def check(root, case, cache):
     )
     elapsed = perf_counter() - assembled
     patterns = [
-        {**p, "entry": r["entry"], "generation": r["generation"]}
+        {**p, "entry": r["entry"], "generation": r["generation"], "body": r["body"]}
         for r in report["routines"]
         for p in r["patterns"]
     ]

@@ -5,7 +5,8 @@ import json
 import pytest
 from asm import assemble
 from awhbitahl.trace import Facts
-from conftest import run_cli
+from conftest import run_cli, prg
+from jennings import acme
 from test_media import magic_desk
 from vagrant_moses import roms
 
@@ -37,6 +38,11 @@ def test_relocated_stage(write, tmp_path):
     assert first["executed_ram"] == [[0x1000, 0x100E]]
     assert first["changed_code"] == []
     assert second["executed_ram"] == [[0xC000, 0xC004]]
+    entry = second["entry_code"]
+    assert (root / entry["file"]).read_bytes() == prg(0xC000, code[0x100:0x104])
+    source = (root / entry["source"]).read_text()
+    assert "inx" in source
+    assert acme.assemble(source)[0] == code[0x100:0x104]
     assert len(manifest["post_unpack_entries"]) == 1
     candidate = manifest["post_unpack_entries"][0]
     assert (candidate["stage"], candidate["entry"]) == (1, 0xC000)

@@ -155,7 +155,9 @@ load    lda #3
 @needs_roms
 def test_describe_cli(write):
     path = write("song.sid", sid())
-    status, text, err = run_cli("describe", path, "--frames", "3", "--routine", "1003", "--json")
+    status, text, err = run_cli(
+        "describe", path, "--frames", "3", "--routine", "1003", "--body", "1", "--json"
+    )
     assert not status, err
     report = json.loads(text)
     assert report["routines"][0]["calls"] == 3
@@ -225,8 +227,11 @@ source  !byte 42, 5, 1, 3
     assert any("AND(" in item["expression"] for item in report["expressions"])
 
 
-def test_transformed_bytes_are_not_copies():
-    trace, _ = _run("""
+@pytest.mark.parametrize(
+    "program,excluded",
+    [
+        pytest.param(
+            """
        ldx #2
 loop   lda source,x
        eor #0
@@ -235,6 +240,119 @@ loop   lda source,x
        bpl loop
        jmp *
 source !byte 1,2,3
+""",
+            {"copy", "fill"},
+            id="transformed-bytes",
+        ),
+        pytest.param(
+            """
+        rol
+        ror
+        asl $fb
+        lsr $fc
+        jmp *
+""",
+            {"multiply", "divide"},
+            id="carry-and-memory-shifts",
+        ),
+    ],
+)
+def test_excluded_patterns(program, excluded):
+    trace, _ = _run(program)
+    report = routine.describe(trace, "test")["routines"][0]
+    assert excluded.isdisjoint(p["kind"] for p in report["patterns"])
+
+
+def test_inner_patch_and_unchanged_paths():
+    trace, labels = _run("""
+        jsr sub
+        lda #3
+        sta patch+1
+        jsr sub
+        lda #1
+        sta patch+1
+        jsr sub
+        jmp *
+sub     nop
+patch   lda #1
+        rts
+""")
+    entries = routine.describe(trace, "test", labels["sub"])["routines"]
+    assert [(e["generation"], e["body"], e["calls"]) for e in entries] == [(1, 1, 2), (1, 2, 1)]
+    selected = routine.describe(trace, "test", labels["sub"], body=2)["routines"]
+    assert selected == entries[1:]
+    chosen = selected[0]
+    (witness,) = chosen["body_sites"]
+    assert (witness["pc"], witness["bytes"]) == (labels["patch"], "a903")
+    trace, labels = _run("""
+        ldx #2
+        jsr sub
+        jsr sub
+        jmp *
+sub     dex
+        beq skip
+        lda #7
+skip    rts
+""")
+    result = routine.describe(trace, "test", labels["sub"])["routines"][0]
+    assert result["calls"] == 2 and not result["body_sites"]
+
+
+def test_ram_signature():
+    trace, labels = _run("""
+        jsr sub
+read    lda $fb
+        sta $fc
+        lda $fc
+        jmp *
+sub     lda $fa
+        sta $fb
+        sta $fc
+        lda $fb
+        inc $fd
+        sta $d020
+        rts
+""")
+
+    def memory():
+        return routine.describe(trace, "test", labels["sub"])["routines"][0]["signature"]["memory"]
+
+    signature = memory()
+    assert [s["address"] for s in signature["inputs"]] == [0xFA, 0xFD]
+    assert [s["address"] for s in signature["clobbers"]] == [0xFB, 0xFC, 0xFD]
+    (consumer,) = signature["outputs"]
+    assert (consumer["address"], consumer["pc"]) == (0xFB, labels["read"])
+    trace.external = trace.events[trace.events["pc"] == labels["read"]].copy()
+    trace.external["cycle"] -= 1
+    assert not memory()["outputs"]
+
+
+def test_verified_shift_sequences_and_conditions():
+    trace, labels = _run("""
+        ldx #0
+again   lda $fa
+mul     asl
+        asl
+div     lsr
+        inx
+        cpx #3
+        bne again
+        cpx #0
+        lda #1
+        beq next
+next    jmp *
 """)
     report = routine.describe(trace, "test")["routines"][0]
-    assert not {p["kind"] for p in report["patterns"]} & {"copy", "fill"}
+    verified = {p["kind"]: p for p in report["patterns"] if p["evidence"] == "verified"}
+    assert verified["multiply"]["factor"] == 4 and verified["multiply"]["count"] == 3
+    assert verified["divide"]["factor"] == 2
+    expr = {e["pc"]: e for e in report["expressions"]}
+    assert expr[labels["again"]]["inputs"][0]["address"] == 0xFA
+    assert expr[labels["mul"]]["inputs"][0]["pc"] == labels["again"]
+    conditions = {c["branch"]: c for c in report["conditions"]}
+    branch = conditions["BNE"]
+    assert branch["predicate"].endswith(" != $03")
+    assert (branch["target"], branch["taken"], branch["fallthrough"]) == (labels["again"], 2, 1)
+    ambiguous = conditions["BEQ"]
+    assert ambiguous["producer"]["operation"] == "LDA"
+    assert ambiguous["unknown"] == 1 and ambiguous["predicate"] == "Z == 1"

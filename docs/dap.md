@@ -62,7 +62,7 @@ loadedSources and breakpointLocations to list sites. A source breakpoint
 applies to every instruction mapped to that line, including macro expansions.
 At shared addresses, any matching source or instruction condition stops the CPU.
 
-## Persistent replay
+## Persistent checkpoints
 
 ```sh
 jennings-handler debug demo.prg --entry 1000 --do 'step 20; checkpoint stop.json'
@@ -71,7 +71,18 @@ jennings-handler debug demo.prg --entry 1000 --resume stop.json --do 'regs; back
 
 A DAP client can send the custom request `jennings/checkpoint` with a
 `path` argument and provide that file in the next launch's `resume` field.
-Use a new filename each time. The JSON file records cycles, media controls,
+Use a new filename each time.
+
+Use a `.jhs` filename for native restore. For example, use
+`--do 'step 20; checkpoint stop.jhs'` and then `--resume stop.jhs`.
+Launch with the same program, machine build, ROMs, devices and media.
+Only open trusted checkpoints. The archive restores the current machine
+without replaying from launch. It includes recent instructions, watches,
+breakpoints and every retained reverse checkpoint. Large RAM expansions
+and long reverse histories increase archive size. A client can replace
+breakpoints after launch.
+
+Other filenames select JSON replay. The JSON file records cycles, media controls,
 debugger edits and state digests. Keep the original program and launch
 options, including drive images and scripted inputs. Replay repeats execution
 from launch and checks the state before and after edits and at the saved

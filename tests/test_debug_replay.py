@@ -57,10 +57,11 @@ def test_corruption(tmp_path):
 
 
 @drive.needs_roms
-def test_drive_checkpoint(tmp_path):
+@pytest.mark.parametrize("suffix", ["json", "jhs"])
+def test_drive_checkpoint(tmp_path, suffix):
     disk = tmp_path / "mw.d64"
     disk.write_bytes(d64([("MW", c64prot.drive_mw()[0])]))
-    path = tmp_path / "drive.json"
+    path = tmp_path / f"drive.{suffix}"
     s, _ = drive.at_code(str(disk))
     debug_replay.edit(s, "x", 7)
     debug_replay.edit(s, drive.MARK, "34")
@@ -73,7 +74,8 @@ def test_drive_checkpoint(tmp_path):
 
 
 @needs_roms
-def test_tape_controls(tmp_path):
+@pytest.mark.parametrize("suffix", ["json", "jhs"])
+def test_tape_controls(tmp_path, suffix):
     tape = border_tap()
     s = session(tape, "t.tap")
     s.step(5)
@@ -81,9 +83,33 @@ def test_tape_controls(tmp_path):
     s.tape_seek(42)
     s.step(30)
     s.tape_key("rewind")
-    path = tmp_path / "tape.json"
+    path = tmp_path / f"tape.{suffix}"
     debug_replay.save(s, path)
     fresh = session(tape, "t.tap")
     debug_replay.resume(fresh, path)
     assert fresh.tape_state() == s.tape_state()
     assert fresh.m.digest() == s.m.digest()
+
+
+def test_native_checkpoint(tmp_path, monkeypatch):
+    paused = stub(interval=8)
+    paused.step(20)
+    paused.break_at(0x1002, "x==9")
+    paused.watch(0x400, cond="value==6")
+    path = tmp_path / "paused.jhs"
+    debug_replay.save(paused, path)
+    fresh = stub()
+    with monkeypatch.context() as patch:
+        patch.setattr(fresh, "seek", lambda *_: pytest.fail("restoration replayed"))
+        debug_replay.resume(fresh, path)
+    assert fresh.regs() == paused.regs()
+    assert fresh.recent(None) == paused.recent(None)
+    assert fresh.breaks[None, 0x1002].cond.text == "x==9"
+    assert fresh.watches[0].cond.text == "value==6"
+    assert len(fresh.cps.saved) == len(paused.cps.saved) > 1
+    for _ in range(5):
+        assert fresh.back() == paused.back()
+        assert fresh.m.digest() == paused.m.digest()
+    path.write_bytes(path.read_bytes()[:200])
+    with pytest.raises(SessionError):
+        debug_replay.resume(stub(), path)

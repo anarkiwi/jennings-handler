@@ -3,7 +3,7 @@
 ```sh
 jennings-handler describe game.prg --frames 100
 jennings-handler describe music.sid --song 1 --frames 64 --variables --json
-jennings-handler describe saved/ --routine 1200 --mapping 07 --generation 2
+jennings-handler describe saved/ --routine 1200 --mapping 07 --generation 2 --body 1
 jennings-handler why game.prg routine:1200 --semantics --frames 100
 jennings-handler why saved/ variable:fb --json
 ```
@@ -19,7 +19,17 @@ Use `--routine` to restrict the entry PC, `--routines` for the routine list
 and call graph, or `--variables` for RAM uses. The generation number starts
 at 1 and advances when the bytes or mapping fetched at that entry change,
 including a return to earlier code. These are [timeline](timeline.md)
-generations. A patch elsewhere in the body can leave the entry unchanged.
+generations.
+
+Within each generation, `--body N` selects a distinct set of mapped
+instructions at changing sites inside the routine. The first set observed
+gets number 1. Reverting a patch can reuse a body number. `body_sites`
+records each version's PC, bytes, mapping and witness cycle. Only PCs
+with multiple fetched versions in the same entry generation participate.
+Loop counts, unfetched operand padding and paths through immutable code
+do not create variants. Skipping a mutable site leaves its version
+unknown and produces a different set. These sets describe direct
+execution and discard the order of patches within a call.
 
 `why routine:PC` combines observations at a PC and lists their entry
 `variants`. The optional `--semantics` includes the same signature evidence
@@ -60,6 +70,14 @@ execution and omit implicit call and return stack operations.
   caller's first resumed instruction span before another write.
   The witness is the consumer. Later use beyond the span is unknown.
 
+`signature.memory` lists the same categories for direct RAM data accesses.
+Each address counts once per invocation. Inputs include reads supplied
+from outside the invocation or by a host or DMA edit. A direct store
+counts as a clobber. An output requires a read of that value in the
+first resumed caller span with no intervening write, even one of the same
+value. Stack operations and dummy transfers cannot witness a signature.
+A write from nested execution can still supersede a direct store.
+
 `variables` groups direct data RAM by address and observed use.
 Each address can appear in several roles. Indexed witnesses include the
 base operand, index register and effective offset. Pointer low and high
@@ -75,8 +93,15 @@ read and write witnesses across the run. Use the witness cycle with
 ## Pattern and expression evidence
 
 Each routine has a `patterns` list. A pattern records an observed mechanism.
-Its presence alone cannot establish the program's purpose.
+Its presence alone cannot establish the program's purpose. The
+`evidence` field distinguishes `observed` transfers and execution from
+`verified` byte identities and checked transfer relationships.
 
+* `multiply` and `divide` describe runs of one to seven consecutive
+  accumulator ASL or LSR operations in one span. The factor is a power
+  of two. Multiplication wraps modulo 256 and unsigned division rounds
+  down. These byte identities omit flags. Rotates, memory shifts and
+  shifts that discard all eight bits are excluded.
 * `counter` records a RAM read and step by one, checked against the
   instruction's operation and the resulting byte modulo 256. `pointer`
   records the two physical address reads and the first base word.
@@ -94,7 +119,16 @@ Its presence alone cannot establish the program's purpose.
 
 `expressions` lists one-step register and comparison operations by PC.
 The arguments are semantic inputs. `read[n]` names a zero-based data load
-slot. Use `why origin:ADDR` to follow a particular result across instructions.
+slot. The `inputs` list shows reaching register definitions in the same
+span and physical reads for the first execution of that expression.
+Use `why origin:ADDR` to follow a particular result across instructions.
+
+`conditions` ties each relative branch to its reaching flag definition
+when available. An immediate comparison yields an unsigned predicate
+with the register sampled at the producer cycle. Other cases show the
+flag test. Counts distinguish taken and fallthrough successors.
+`unknown` includes missing successors and branches whose target equals
+the next instruction.
 
 ## Checking a corpus
 
@@ -116,7 +150,7 @@ of independently labeled images. An example for a test SID follows.
 Paths are relative to the manifest. Optional `sha256` pins the input.
 Set `entry` to a hexadecimal string for a PRG without a SYS line.
 Pattern fields use exact JSON values and can include the routine `entry`
-and `generation`. The tool checks byte-for-byte reassembly of the
+and `generation` or `body`. The tool checks byte-for-byte reassembly of the
 initial recursive listing, replays the input and emits one JSON line per
 case with missing or forbidden claims, elapsed times and throughput.
 Any failed case gives a nonzero exit status.

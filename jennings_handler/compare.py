@@ -11,10 +11,10 @@ import dejennings
 import numpy as np
 from cloudchaymber import isa
 from cloudchaymber.flow.graph import LEN
-from vagrant_moses import video
+from vagrant_moses import smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import accessfile, debug, drives, inputs, run, scanout, temporal
+from . import alignment, accessfile, debug, drives, history, inputs, run, scanout, temporal
 
 _REGS = np.dtype([(key, "u1") for key in ("a", "x", "y", "sp", "p")] + [("via", "u1")])
 _LINES = np.dtype([("frame", "<i8"), ("y", "u1"), ("pixels", "u1", 320)])
@@ -90,14 +90,9 @@ def _capture(args, root):
     )
 
 
-def _code(batch, timed):
+def _code(batch):
     rows = batch.copy()
-    raw = rows["bytes"]
-    sizes = LEN[raw[:, 0]]
-    raw[sizes < 3, 2] = 0
-    raw[sizes < 2, 1] = 0
-    if not timed:
-        rows["cycle"] = 0
+    history.normalize(rows["bytes"])
     return rows
 
 
@@ -107,7 +102,10 @@ def _first(left, right, *, code=False, timed=True):
         stop = min(start + _BLOCK, n)
         a, b = left[start:stop], right[start:stop]
         if code:
-            a, b = _code(a, timed), _code(b, timed)
+            a, b = _code(a), _code(b)
+        if not timed:
+            fields = [k for k in a.dtype.names if k not in ("cycle", "local")]
+            a, b = a[fields], b[fields]
         diff = a != b
         if diff.any():
             return start + int(diff.argmax())
@@ -129,6 +127,26 @@ def _instruction(run_, i):
     }
 
 
+def _rejoin(runs, first):
+    a, b = (r.trace.history[first:] for r in runs)
+    skips = alignment.find(a, b, _BLOCK)
+    if skips is None:
+        return None
+    left, right = (rows[skip:] for rows, skip in zip((a, b), skips))
+    n = _first(left, right, code=True, timed=False)
+    matched = len(left) if n is None else n
+    register_delta = _first(
+        *(r.regs[first + skip : first + skip + matched] for r, skip in zip(runs, skips))
+    )
+    return {
+        "skipped": skips,
+        "matched": matched,
+        "at": [_instruction(r, first + skip) for r, skip in zip(runs, skips)],
+        "registers_match": register_delta is None,
+        "next": [_instruction(r, first + skip + matched) for r, skip in zip(runs, skips)],
+    }
+
+
 def _alignment(runs):
     a, b = (r.trace.history for r in runs)
     i = _first(a, b, code=True, timed=False)
@@ -141,6 +159,7 @@ def _alignment(runs):
         "timing_only": False,
         "first": [_instruction(r, i) for r in runs],
         "common_suffix": suffix,
+        "rejoin": _rejoin(runs, i),
         "resume": [_instruction(r, len(r.regs) - suffix) for r in runs],
     }
 
@@ -178,13 +197,16 @@ def _sources(args, r, pixel):
     return display.sources
 
 
-def _batches(trace, kind):
+def _batches(trace, kind, *, untimed=False):
     branch = kind == "branch"
     rows = trace.history if branch else trace.events
     n = len(rows) - int(branch)
     for start in range(0, n, _BLOCK):
         block = rows[start : min(n, start + _BLOCK)]
-        if branch:
+        if kind == "transfer":
+            indices = np.arange(start, start + len(block))
+            values = block
+        elif branch:
             indices = start + np.flatnonzero(_BRANCH[block["bytes"][:, 0]])
             values = np.column_stack(
                 (rows["cycle"][indices], rows["pc"][indices], rows["pc"][indices + 1])
@@ -198,6 +220,12 @@ def _batches(trace, kind):
             indices = start + np.flatnonzero(mask)
             values = rows[indices]
         if len(indices):
+            if untimed:
+                if branch:
+                    values = values[:, 1:]
+                else:
+                    values = values.copy()
+                    values["cycle"] = values["start"] = 0
             yield indices, values
 
 
@@ -218,7 +246,7 @@ def _divergence(left, right):
 def _transfer(trace, k, explain):
     row = temporal.event(trace, k)
     if explain and row["write"] and not row["dummy"] and row["op"] < 256:
-        return temporal.origin(trace, k)[1]
+        return temporal.origin(trace, k, temporal.Selection(addressed=True, control=True))[1]
     return row
 
 
@@ -279,7 +307,11 @@ def _earliest(pair):
 
 
 def _explain(result):
-    pairs = {k: result[k] for k in ("ram", "vic", "sid") if k in result}
+    pairs = {
+        k: v["first"]
+        for k, v in result.get("behavior", {}).items()
+        if k in ("ram", "vic", "sid") and "first" in v
+    }
     sources = result.get("pixel", {}).get("sources")
     if sources:
         for name in sorted(sources[0].keys() & sources[1].keys()):
@@ -289,6 +321,29 @@ def _explain(result):
     evidence = {key: found for key, pair in pairs.items() if (found := _earliest(pair))}
     if evidence:
         result["earliest_definition"] = evidence
+
+
+def _auxiliary(result, key, arrays, drive=False):
+    def record(rows, i):
+        if i >= len(rows):
+            return None
+        row = rows[i]
+        event = {k: int(row[k]) for k in rows.dtype.names if k != "bytes"}
+        if drive:
+            event["code"] = bytes(row["bytes"][: LEN[row["bytes"][0]]]).hex()
+        else:
+            event["writer"] = smc.WRITERS[row["kind"]]
+        return event
+
+    i = _first(*arrays, code=drive)
+    if i is None:
+        return
+    result[key] = [record(rows, i) for rows in arrays]
+    j = _first(*arrays, code=drive, timed=False)
+    report = {"timing_only": j is None}
+    if j is not None:
+        report["first"] = [record(rows, j) for rows in arrays]
+    result.setdefault("behavior", {})[key] = report
 
 
 def differences(left, right, explain=False):
@@ -311,21 +366,18 @@ def differences(left, right, explain=False):
             indices = _divergence(*(_batches(r.trace, key) for r in runs))
         if any(k is not None for k in indices):
             result[key] = [_record(r.trace, k, key, explain) for r, k in zip(runs, indices)]
-    for unit in sorted(left.trace.drives.keys() | right.trace.drives.keys()):
-        arrays = [r.trace.drives.get(unit, ()) for r in runs]
-        i = _first(*arrays, code=True)
-        if i is not None:
-            result[f"drive{unit}"] = [
-                (
-                    {
-                        **{k: int(rows[i][k]) for k in rows.dtype.names if k != "bytes"},
-                        "code": bytes(rows[i]["bytes"][: LEN[rows[i]["bytes"][0]]]).hex(),
-                    }
-                    if i < len(rows)
-                    else None
+            changed = _divergence(*(_batches(r.trace, key, untimed=True) for r in runs))
+            report = {"timing_only": changed == (None, None)}
+            if not report["timing_only"]:
+                report["first"] = (
+                    result[key]
+                    if changed == indices
+                    else [_record(r.trace, k, key, explain) for r, k in zip(runs, changed)]
                 )
-                for rows in arrays
-            ]
+            result.setdefault("behavior", {})[key] = report
+    _auxiliary(result, "external", [r.trace.external for r in runs])
+    for unit in sorted(left.trace.drives.keys() | right.trace.drives.keys()):
+        _auxiliary(result, f"drive{unit}", [r.trace.drives.get(unit, ()) for r in runs], True)
     pixels = _pixels(left.lines, right.lines)
     if pixels:
         result["pixel"] = pixels

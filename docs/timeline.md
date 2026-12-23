@@ -37,19 +37,58 @@ capture with a drive attached. The event address for a fetch is its PC.
 jennings-handler timeline saved --kind all --frames 125:130 --against edited --pixel 4,8 --origin 2476037 --html runs.html
 ```
 
-Use a CPU store cycle from your own run for `--origin`. Repeat it or
-`--pixel` to include more evidence. Pixel sources use the latest observed
-active window. Select a memory page, call endpoint, PC or writer cycle to
-filter the exported rows. The SID filter selects sound chip transfers.
-The memory map, call edges, pixels and definitions describe the first run.
-The second run shares filters and page number. Rows are ordered independently.
-Cycle notes stay in the browser's local storage when available.
+Open the new file in a browser. The workspace runs offline and loads
+all exported rows. Narrow large exports with the same address, device
+or time filters used for JSON. Use `--kind all` to include instruction
+fetches when following definitions. A cycle button shows the instruction,
+raster position and matching CLI query. Replace `SAVED` with the capture
+directory. PC labels apply to a CPU, mapping and PC across both panels.
+Cycle notes apply to the selected event. **Save locally** persists both in
+browser storage for this file path when available.
 
-For an offline view, run `jennings-handler timeline saved --writes --html writes.html`.
-Open the new file, search by PC, role or device and select a cycle to see
-the raster position and matching query. Replace `SAVED` in that query with
-your snapshot directory. The browser loads all selected rows. Narrow large
-exports with the same address, device or time filters used for JSON.
+* Search for text, a label, a role or a chip. Indexed filters include
+  `pc:1040`, `addr:d400` (hexadecimal) and `frame:126` (decimal). Select a PC,
+  address page or routine endpoint to filter. The endpoint selects an
+  entry PC, mapping and generation. **Go** jumps to a Run A cycle or the
+  next available row, clearing filters.
+* **Screen and sprites** shows the latest available Run A scanout when
+  captured. Select a pixel to inspect physical bytes and the stores that
+  supplied them. Sprite buttons isolate visible pixels by hardware sprite
+  number, including reuse during the frame. Unobserved pixels are blank.
+* **Pixel sources and value origins** includes the requested `--pixel`
+  and `--origin` witnesses. Supply an exact Run A CPU store cycle for each
+  origin. Select **Trace** and follow inputs or consumers through the
+  definition graph. Links to writer and instruction cycles navigate the
+  exported rows. Excluded cycles can leave gaps.
+* **SID writes** plots byte values by register against exported time for
+  each run. Select a register name to filter writes or click the plot to
+  jump to the nearest write on that register. Dummy transfers are omitted.
+* `--against` aligns events by C64 cycle relative to each capture's frame
+  origin. A positive **Run B offset** pairs a later B cycle with A.
+  **Align at rejoin** sets this offset from the first shared mapped fetch
+  after a code divergence and seeks to its cycle. This uses the entire
+  saved fetch history even when the export filters out fetch rows.
+  Same-cycle ties follow export order. A dash marks a missing event.
+  Scrolling and selection stay linked. Orange bars and **Differences only**
+  identify gaps or differences in CPU, kind, PC, bytes, mapping, chip,
+  address, direction, dummy state or value. Filters keep both sides if
+  either matches. The memory map and call graph describe Run A.
+
+### Chromium smoke test
+
+On Linux with Chromium runtime libraries and the C64 ROM cache available,
+run the optional browser test from the checkout in a virtual environment.
+
+```sh
+python -m pip install -e '.[browser]'
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/playwright"
+python -m playwright install chromium --only-shell
+python tools/check_timeline.py
+```
+
+The test assembles two programs and captures them in a temporary directory
+under `build/`. It checks sprite selection, linked rows, search, saved
+annotations, definition traversal, SID navigation and timing offsets.
 
 ## Compare executions
 
@@ -70,7 +109,13 @@ are compared separately by instruction, registers and both clocks.
 Use `--explain` for value definitions at differing CPU stores. A change in
 timing can shift later records in every sequence. The fetch alignment reports timing-only
 differences and the start of an exact common suffix when ignoring timestamps.
-A common suffix can still have different register values. Pixel explanations
+A common suffix can still have different register values.
+`fetch_alignment.rejoin` finds the first shared mapped instruction by
+minimizing the larger skip, then total skips, then the left skip. It reports
+the matching span, register agreement and next divergence. A repeated
+loop body can match at different iterations. For transfers, RAM, VIC,
+SID, interrupts, branches, drive execution and external RAM writes, `behavior` compares the ordered records
+again without timestamps and flags timing-only differences. Pixel explanations
 replay the selected frame to identify supplying writes. For paired store
 definitions, `earliest_definition` shows the earliest differing instruction
 or read on corresponding input paths, ordered by the first run. Divergent

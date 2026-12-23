@@ -20,12 +20,16 @@ def signatures(header):
             fields[key] = offset
             mask.append(offset)
             raw[offset] = 0
+        entry = fields.get("ExecLo")
+        if entry is not None and fields.get("ExecHi") != entry + 1:
+            raise ValueError(f"split execution address in {name}")
         yield (
             name,
             len(raw),
             hashlib.sha256(raw).hexdigest(),
             bytes(b - a for a, b in pairwise([0, *sorted(mask)])).hex(),
             tuple(fields[k] for k in FIELDS.split()),
+            entry,
         )
 
 

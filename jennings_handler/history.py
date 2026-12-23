@@ -10,6 +10,14 @@ from vagrant_moses import cartridge, smc
 from . import links, run
 
 
+def normalize(raw):
+    """Clear trailing bytes in a private fetch buffer and return opcode lengths."""
+    sizes = LEN[raw[:, 0]]
+    raw[sizes < 3, 2] = 0
+    raw[sizes < 2, 1] = 0
+    return sizes
+
+
 def _groups(rows, target):
     """Stable per-PC runs of identical mapped instruction bytes within one batch."""
     pcs = rows["pc"]
@@ -23,9 +31,7 @@ def _groups(rows, target):
     sites = pcs[order]
     maps = rows["mapping"][order]
     raw = rows["bytes"][order]
-    sizes = LEN[raw[:, 0]]
-    raw[sizes < 3, 2] = 0
-    raw[sizes < 2, 1] = 0
+    sizes = normalize(raw)
     changes = (sites[1:] != sites[:-1]) | (maps[1:] != maps[:-1])
     changes |= (raw[1:] != raw[:-1]).any(axis=1)
     start = 0

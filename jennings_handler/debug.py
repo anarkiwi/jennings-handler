@@ -644,7 +644,7 @@ HELP = {
     "unregion ADDR": "remove the region containing ADDR, keeping its label",
     "symbols [FILE]": "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
     "export FILE [vice|acme|kickass|extents]": "write labels or typed extents (default vice)",
-    "checkpoint FILE": "write a verified replay point for --resume",
+    "checkpoint FILE": "write native state (.jhs) or verified replay (.json)",
     "save FILE": "write labels, regions and comments to JSON",
     "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",

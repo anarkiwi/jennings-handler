@@ -130,3 +130,76 @@ def explain(query, trace, address, scope):
         sites=sites,
         values=np.unique(rows["value"]).tolist(),
     )
+
+
+def _writers(events, external):
+    """Index the previous physical store at each RAM access, including bus masters."""
+    addresses = events["addr"]
+    writes = events["write"]
+    ids = np.arange(len(events))
+    if external is not None and len(external):
+        insert = events["cycle"].searchsorted(external["cycle"], "right")
+        addresses = np.insert(addresses, insert, external["addr"])
+        writes = np.insert(writes, insert, True)
+        ids = np.insert(ids, insert, -1)
+    order = addresses.argsort(kind="stable")
+    ranked = np.arange(len(order))
+    last = np.maximum.accumulate(np.where(writes[order], ranked, -1))
+    prior = np.roll(last, 1)
+    prior[:1] = -1
+    last_store = order[prior]
+    valid = (prior >= 0) & (addresses[last_store] == addresses[order])
+    result = np.empty_like(order)
+    result[order] = np.where(valid, ids[last_store], -1)
+    return result[ids >= 0]
+
+
+def interfaces(trace, calls):
+    """Direct RAM data reads before definition, writes and resumed caller reads."""
+    rows = trace.events
+    events = rows[rows["chip"] == ACCESS_CHIPS.index("ram")]
+    start, owner = np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+    pos = trace.history["cycle"].searchsorted(events["start"])
+    spans = start.searchsorted(pos, "right") - 1
+    invocation = owner[spans]
+    previous = _writers(events, getattr(trace, "external", None))
+    valid = ~events["dummy"] & (events["op"] < 256) & _opcodes()[0][events["op"] % 256]
+    read = valid & ~events["write"]
+    entry = np.array([c.start for c in calls])
+    inputs = read & ((previous < 0) | (pos[previous] < entry[invocation]))
+    written = valid & events["write"]
+    producer = invocation[previous]
+    returned = np.array([c.stop if c.returned else -1 for c in calls])
+    outputs = read & (previous >= 0) & written[previous] & (returned[producer] == start[spans])
+    outputs &= (start[spans] != entry[invocation]) & (events["value"][previous] == events["value"])
+    result = {}
+    for kind, mask, owners in (
+        ("inputs", inputs, invocation),
+        ("clobbers", written, invocation),
+        ("outputs", outputs, producer),
+    ):
+        ix = np.flatnonzero(mask)
+        unique, first = np.unique((owners[ix] << 16) | events["addr"][ix], return_index=True)
+        result[kind] = unique >> 16, events[ix[first]]
+    return result
+
+
+def interface(evidence, indices):
+    """Group witnesses by address with at most one observation per invocation."""
+    result = {}
+    for kind, (owners, events) in evidence.items():
+        lo = owners.searchsorted(indices)
+        hi = owners.searchsorted(indices, "right")
+        lengths = hi - lo
+        offsets = np.cumsum(lengths)
+        seen = events[np.arange(offsets[-1]) + np.repeat(hi - offsets, lengths)]
+        addresses, first, counts = np.unique(seen["addr"], return_index=True, return_counts=True)
+        result[kind] = [
+            {
+                "address": int(address),
+                "calls": int(count),
+                **{key: int(row[key]) for key in ("pc", "cycle", "value")},
+            }
+            for address, row, count in zip(addresses, seen[first], counts)
+        ]
+    return result

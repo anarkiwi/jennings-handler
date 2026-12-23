@@ -5,7 +5,7 @@ import re
 import dejennings
 import pydexomizer as exo
 
-from . import pu, boozers, tscrunch
+from . import pu, boozers, tscrunch, sfx
 
 # TSX, LDA source,X, STA $00FC,X, DEX, BNE back to LDA.
 _SFX = re.compile(rb"\xba\xbd..\x9d\xfc\x00\xca\xd0\xf7", re.S)
@@ -37,11 +37,11 @@ def recover(img, proto=exo.PROTO_DEFAULT):
     for entry, reason in img.entries.items():
         if reason == "sys" and entry >= load and _SFX.match(body, entry - load):
             try:
-                result = exo.decrunch_sfx(prg, entry=entry)
+                for hit, data in sfx.recover(prg, entry):
+                    hit["evidence"] = "SYS stack copy and emulated SFX write region"
+                    yield hit, data
             except exo.SfxError:
                 continue
-            if result.data:
-                yield _exo("sfx", "SYS stack copy and emulated extraction", entry, result)
     for forward in (False, True):
         try:
             result = exo.decrunch_mem(prg, forward=forward, proto=proto)

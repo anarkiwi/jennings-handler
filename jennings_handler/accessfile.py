@@ -109,6 +109,7 @@ class _Capture(temporal.Recorder):
             timing=self.timing,
             zero=self.zero,
             calls=[],
+            scheduled=self.scheduled,
         )
 
 
@@ -159,4 +160,5 @@ def restore(directory, meta):
         timing=meta.timing,
         zero=meta.zero,
         calls=meta.calls,
+        scheduled=getattr(meta, "scheduled", ()),
     )

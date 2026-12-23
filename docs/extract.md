@@ -51,6 +51,11 @@ or the end of the run. All addresses and times are decimal integers.
   port and I/O bytes. If several mappings and opcode widths were observed
   at the same PC without per-mapping opcodes, only the common prefix is
   included. Unexecuted paths are absent.
+- When the entry is in `executed_ram`, `entry_code` points to a PRG for
+  the contiguous executed span containing it. The span uses bytes from
+  the cut. The accompanying ACME `source` is verified by reassembly.
+  A `source_error` records any source verification failure. For surrounding
+  data written by an unknown loader, use [observed recovery](recovery.md#custom-loaders).
 - `changed_code` intersects `executed_ram` with `changed`. This excludes
   unrelated writes such as screen updates. Code bytes can change again
   during the stage, so the cut image may differ from later fetches.

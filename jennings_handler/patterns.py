@@ -4,9 +4,12 @@ from functools import cache
 
 import numpy as np
 from awhbitahl.copies import MEMORY
+from cloudchaymber.flow.graph import branch_target
 from cloudchaymber.flow.semantics import deps, roles
 from vagrant_moses import regnames
 from vagrant_moses.machine import ACCESS_CHIPS
+
+from .history import normalize
 
 _RAM = ACCESS_CHIPS.index("ram")
 _REGS = ("A", "X", "Y")
@@ -187,16 +190,20 @@ def _blocks(history, events, spans, positions, reg):
                     }
 
 
-def _expressions(history, positions):
+def _expressions(history, positions, spans, events):
     """Give one-step expressions per executed operation and immediate operand."""
     table = roles()
-    classes = ("step", "arith", "logic", "shift", "compare", "move")
+    classes = ("load", "step", "arith", "logic", "shift", "compare", "move")
     eligible = np.array([r.value in classes for r in table])
-    rows = history[positions[eligible[history["bytes"][positions, 0]]]]
+    ops = history["bytes"][positions, 0]
+    definitions = {
+        name: positions[np.array([name in r.writes for r in table])[ops]]
+        for name in (*_REGS, "C", "D")
+    }
+    indices = positions[eligible[ops]]
+    rows = history[indices]
     raw = rows["bytes"]
-    sizes = np.array([r.len for r in table])[raw[:, 0]]
-    raw[sizes < 2, 1] = 0
-    raw[sizes < 3, 2] = 0
+    normalize(raw)
     for ids in _groups(rows["pc"], rows["mapping"], raw[:, 0], raw[:, 1], raw[:, 2]):
         row = rows[ids[0]]
         op = int(row["bytes"][0])
@@ -207,16 +214,54 @@ def _expressions(history, positions):
             dest = "Z"
         if dest is None:
             continue
+        pos = indices[ids[0]]
+        start = spans[spans[:, 0].searchsorted(pos, "right") - 1, 0]
         args = []
+        inputs = []
+        reads = events["start"].searchsorted(row["cycle"])
         for src in sorted(deps_by_output[dest], key=str):
             if isinstance(src, str):
                 args.append(src)
+                sites = definitions.get(src)
+                if sites is not None:
+                    prev = sites.searchsorted(pos) - 1
+                    if prev >= 0 and sites[prev] >= start:
+                        definition = history[sites[prev]]
+                        inputs.append(
+                            {
+                                "register": src,
+                                **_site(definition),
+                                "operation": table[definition["bytes"][0]].mn,
+                            }
+                        )
             elif src[0] == "O":
                 args.append(f"${int(row['bytes'][src[1]]):02X}")
             else:
                 args.append(f"read[{src[1]}]")
+                k = reads + src[1]
+                if (
+                    k < len(events)
+                    and events["start"][k] == row["cycle"]
+                    and not events["write"][k]
+                ):
+                    transfer = events[k]
+                    inputs.append(
+                        {
+                            "read": src[1],
+                            "address": int(transfer["addr"]),
+                            "chip": ACCESS_CHIPS[transfer["chip"]],
+                            "value": int(transfer["value"]),
+                            "cycle": int(transfer["cycle"]),
+                        }
+                    )
         expr = f"{dest} = {role.mn}({', '.join(args)})"
-        yield {**_site(row), "expression": expr, "count": len(ids)}
+        yield {
+            **_site(row),
+            "expression": expr,
+            "count": len(ids),
+            "evidence": "observed",
+            "inputs": inputs,
+        }
 
 
 def summarize(history, events, spans, positions):
@@ -225,4 +270,113 @@ def summarize(history, events, spans, positions):
         patterns.extend(_memory(history, events))
         for reg in _REGS:
             patterns.extend(_blocks(history, events, spans, positions, reg))
-    return patterns, list(_expressions(history, positions))
+    for item in patterns:
+        item["evidence"] = "verified" if item["kind"] in ("copy", "fill", "counter") else "observed"
+    patterns.extend(_scales(history, positions, spans))
+    return (
+        patterns,
+        list(_expressions(history, positions, spans, events)),
+        list(_conditions(history, positions, spans)),
+    )
+
+
+def _scales(history, positions, spans):
+    """Exact unsigned byte identities for contiguous shifts without carry input."""
+    table = roles()
+    mask = np.array([r.mode == "acc" and r.mn in ("ASL", "LSR") for r in table])
+    shifts = positions[mask[history["bytes"][positions, 0]]]
+    if not shifts.size:
+        return
+    segment = spans[:, 0].searchsorted(shifts, "right")
+    ops = history["bytes"][shifts, 0]
+    split = (np.diff(shifts) != 1) | (np.diff(ops) != 0) | (np.diff(segment) != 0)
+    groups = {}
+    for run in np.split(shifts, np.flatnonzero(split) + 1):
+        row = history[run[0]]
+        if len(run) >= 8:
+            continue
+        left = table[row["bytes"][0]].mn == "ASL"
+        key = int(row["pc"]), int(row["mapping"]), left, len(run)
+        factor = 1 << len(run)
+        item = groups.setdefault(
+            key,
+            {
+                **_site(row),
+                "kind": "multiply" if left else "divide",
+                "factor": factor,
+                "expression": f"A = (A * {factor}) & $ff" if left else f"A = A // {factor}",
+                "evidence": "verified",
+                "count": 0,
+                "end_cycle": int(history["cycle"][run[-1]]),
+            },
+        )
+        item["count"] += 1
+    yield from groups.values()
+
+
+def _conditions(history, positions, spans):
+    table = roles()
+    ops = history["bytes"][:, 0]
+    branch = np.array([r.ctrl[0] == "br" for r in table])
+    ix = positions[branch[ops[positions]]]
+    if not ix.size:
+        return
+    segments = spans[:, 0].searchsorted(ix, "right") - 1
+    source = np.full(len(ix), -1)
+    for flag in ("N", "Z", "C", "V"):
+        uses = np.array([flag in r.reads for r in table])[ops[ix]]
+        writes = np.array([flag in r.writes for r in table])
+        definitions = positions[writes[ops[positions]]]
+        if definitions.size:
+            prev = definitions.searchsorted(ix) - 1
+            at = definitions[prev]
+            valid = uses & (prev >= 0) & (at >= spans[segments, 0])
+            source[valid] = at[valid]
+    rows = history[ix]
+    raw = history["bytes"][source]
+    normalize(raw)
+    raw[source < 0] = 0
+    successors = np.where(
+        ix + 1 < spans[segments, 1],
+        history["pc"][np.minimum(ix + 1, len(history) - 1)].astype(int),
+        -1,
+    )
+    for ids in _groups(
+        rows["pc"],
+        rows["mapping"],
+        *rows["bytes"][:, :2].T,
+        np.where(source < 0, -1, history["pc"][source].astype(int)),
+        history["mapping"][source],
+        *raw.T,
+    ):
+        i = ids[0]
+        row = rows[i]
+        op, delta = row["bytes"][:2]
+        role = table[op]
+        pc = int(row["pc"])
+        target = branch_target(pc, int(delta))
+        fall = (pc + 2) & 65535
+        taken = int(np.count_nonzero(successors[ids] == target)) if target != fall else 0
+        skipped = int(np.count_nonzero(successors[ids] == fall)) if target != fall else 0
+        (flag,) = role.reads
+        bit = role.ctrl[2]
+        item = {
+            **_site(row),
+            "evidence": "observed",
+            "branch": role.mn,
+            "target": target,
+            "taken": taken,
+            "fallthrough": skipped,
+            "unknown": len(ids) - taken - skipped,
+            "predicate": f"{flag} == {bit}",
+        }
+        if source[i] >= 0:
+            definition = history[source[i]]
+            producer = table[raw[i, 0]]
+            item["producer"] = {**_site(definition), "operation": producer.mn}
+            if producer.value == "compare" and producer.mode == "imm" and flag in ("C", "Z"):
+                relation = {"C": ("<", ">="), "Z": ("!=", "==")}[flag][bit]
+                item["predicate"] = (
+                    f"{producer.arg}@{int(definition['cycle'])} {relation} ${raw[i,1]:02X}"
+                )
+        yield item

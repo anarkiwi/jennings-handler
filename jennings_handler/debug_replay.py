@@ -2,9 +2,11 @@
 
 import json
 from pathlib import Path
+from zipfile import BadZipFile, is_zipfile
 
 from tqdm import tqdm
 
+from . import continuation
 from .expansion import SessionError
 
 _REGS = ("pc", "a", "x", "y", "sp", "p")
@@ -54,7 +56,9 @@ def edit(s, key, value):
     s.reset_history()
 
 
-def save(s, path):
+def save(s, path, groups=None):
+    if Path(path).suffix.lower() == ".jhs":
+        return continuation.save(s, path, _position(s), groups or {})
     payload = {"version": 1, "edits": s.edits, "stop": _position(s)}
     with Path(path).open("x", encoding="utf8") as stream:
         json.dump(payload, stream, indent=2)
@@ -90,6 +94,8 @@ def _reach(s, stop):
 def resume(s, path):
     """Resume a newly launched session, rejecting inconsistent or malformed records."""
     try:
+        if is_zipfile(path) or Path(path).suffix.lower() == ".jhs":
+            return continuation.resume(s, path)
         payload = json.loads(Path(path).read_text(encoding="utf8"))
         if payload["version"] != 1:
             raise SessionError("unsupported replay version")
@@ -99,5 +105,6 @@ def resume(s, path):
             _reach(s, stop)
             edit(s, key, value)
         _reach(s, payload["stop"])
-    except (ValueError, KeyError, IndexError, TypeError, OverflowError) as exc:
+        return {}
+    except (BadZipFile, ValueError, KeyError, IndexError, TypeError, OverflowError) as exc:
         raise SessionError(f"invalid replay checkpoint: {exc}") from exc
