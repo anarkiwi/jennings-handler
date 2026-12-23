@@ -22,7 +22,7 @@ FROM python:${PYTHON_VERSION}-slim-trixie AS deps
 WORKDIR /src
 COPY pyproject.toml .
 RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
-print('\n'.join(p['dependencies'] + p['optional-dependencies']['dev'] + p['optional-dependencies']['sid']))" > /requirements.txt \
+print('\n'.join(p['dependencies'] + [dep for extra in ('dev', 'sid', 'refs') for dep in p['optional-dependencies'][extra]]))" > /requirements.txt \
     && pip install --no-cache-dir -r /requirements.txt
 
 FROM deps AS roms
