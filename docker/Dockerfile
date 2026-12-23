@@ -31,6 +31,14 @@ RUN python -c "from vagrant_moses import roms; \
 [print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', *roms.DRIVE_ROMS)]"
 
 FROM roms AS test
+ARG LLVM_VERSION=22
+RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
+    && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/trixie/ llvm-toolchain-trixie-${LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list \
+    && apt-get update && apt-get install -y --no-install-recommends mlir-${LLVM_VERSION}-tools \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH="/usr/lib/llvm-${LLVM_VERSION}/bin:${PATH}"
+RUN mlir-opt --version
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=exomizer /exomizer/src/exomizer /usr/local/bin/exomizer
 COPY --from=exomizer /pu/pucrunch /bb/b2/b2 /ts/tscrunch /usr/local/bin/
