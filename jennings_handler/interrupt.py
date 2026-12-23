@@ -106,10 +106,6 @@ def _watch(machine, detail):
             machine.watchpoint(high, high, "r", dummy=False)
 
 
-def _writes(machine):
-    return merge(*(sidlog.writes_for_chip(base, chip) for base, chip in machine.sids.items()))
-
-
 def record(
     img, frames, song, frame_pc, inputs, drives, progress, detail, absolute=False, capture=None
 ):
@@ -118,7 +114,7 @@ def record(
     _watch(machine, detail)
     vectors = []
     marks, events = _boundaries(machine, cadence, frames, frame_pc, progress, vectors)
-    writes = _writes(machine)
+    writes = sidlog.drain_writes(machine)
     if replay is not None:
         host = freerun.FrameHost(replay)
         host.run_frames(
@@ -128,7 +124,7 @@ def record(
             desc="origin" if progress else None,
         )
         writes = list(writes)
-        if list(_writes(replay)) != [w for w in writes if w[0] < marks[frames]]:
+        if list(sidlog.drain_writes(replay)) != [w for w in writes if w[0] < marks[frames]]:
             raise ValueError("SID writes differ during access replay")
     if detail:
         writes = _attribute(writes, events, vectors)
@@ -156,10 +152,10 @@ def _evidence(machine, scout, events, vectors, end, facts):
     def before(row):
         return row[0] < end
 
-    writes = takewhile(before, _writes(scout))
+    writes = takewhile(before, sidlog.drain_writes(scout))
     rows = _attribute(writes, takewhile(before, events), takewhile(before, vectors), entries)
     sites = Counter()
-    for row, actual in zip_longest(rows, _writes(machine)):
+    for row, actual in zip_longest(rows, sidlog.drain_writes(machine)):
         if row is None or row[:5] != actual:
             raise ValueError("SID bus diverged during observation replay")
         _, reg, _, pc, _, source, handler = row
@@ -226,7 +222,7 @@ def verify_translation(img, song, cycles, library, progress=False):
 
 
 def _checkpoint(reference, compiled, song, limit, total):
-    for left, right in zip_longest(_writes(reference), _writes(compiled)):
+    for left, right in zip_longest(sidlog.drain_writes(reference), sidlog.drain_writes(compiled)):
         if left != right:
             raise ValueError(f"song {song} SID write {total+1}: {left} != {right}")
         total += 1

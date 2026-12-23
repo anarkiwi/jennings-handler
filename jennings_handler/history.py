@@ -4,47 +4,9 @@ from collections import defaultdict
 
 import dejennings
 import numpy as np
-from cloudchaymber.flow.graph import LEN
-from vagrant_moses import cartridge, smc
+from vagrant_moses import smc
 
-from . import links, run
-
-
-def normalize(raw):
-    """Clear trailing bytes in a private fetch buffer and return opcode lengths."""
-    sizes = LEN[raw[:, 0]]
-    raw[sizes < 3, 2] = 0
-    raw[sizes < 2, 1] = 0
-    return sizes
-
-
-def _groups(rows, target):
-    """Stable per-PC runs of identical mapped instruction bytes within one batch."""
-    pcs = rows["pc"]
-    if target is None:
-        order = np.argsort(pcs, kind="stable")
-    else:
-        near = np.flatnonzero((pcs - ((target - 2) & 65535)) <= 4)
-        order = near[np.argsort(pcs[near], kind="stable")]
-    if not order.size:
-        return
-    sites = pcs[order]
-    maps = rows["mapping"][order]
-    raw = rows["bytes"][order]
-    sizes = normalize(raw)
-    changes = (sites[1:] != sites[:-1]) | (maps[1:] != maps[:-1])
-    changes |= (raw[1:] != raw[:-1]).any(axis=1)
-    start = 0
-    for stop in np.append(np.flatnonzero(changes), len(order) - 1):
-        yield int(order[start]), int(order[stop]), int(stop - start + 1), raw[
-            start, : sizes[start]
-        ].tobytes()
-        start = stop + 1
-
-
-def _storage(address, mapping):
-    device, bank = cartridge.chip_at(address, mapping & 7, mapping)
-    return device if bank is None else f"{device}{bank}"
+from . import fetch, links, run
 
 
 class Recorder:
@@ -62,7 +24,7 @@ class Recorder:
         if self.pending is not None and len(rows):
             self.pending["next"] = int(rows["pc"][0])
             self.pending = None
-        for first, last, count, raw in _groups(rows, self.target):
+        for first, last, count, raw in fetch.generations(rows, self.target):
             pc = int(rows["pc"][first])
             mapping = int(rows["mapping"][first])
             groups = self.sites[pc]
@@ -92,7 +54,7 @@ class Recorder:
         result = []
         for offset, value in enumerate(raw):
             addr = (pc + offset) & 65535
-            if _storage(addr, mapping) != "ram":
+            if fetch.storage(addr, mapping) != "ram":
                 continue
             key = np.uint16(addr)
             start = changed["addr"].searchsorted(key)
@@ -127,7 +89,7 @@ def _describe(pc, groups):
             bytes=list(raw),
             instruction=text,
             changed=changed,
-            storage=_storage(pc, record["mapping"]),
+            storage=fetch.storage(pc, record["mapping"]),
         )
         previous = raw
 

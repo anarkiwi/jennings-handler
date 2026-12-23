@@ -4,12 +4,12 @@ from functools import cache
 
 import numpy as np
 from awhbitahl.copies import MEMORY
-from cloudchaymber.flow.graph import branch_target
+from cloudchaymber.flow.graph import LEN, branch_target
 from cloudchaymber.flow.semantics import deps, roles
 from vagrant_moses import regnames
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from .history import normalize
+from .fetch import addressing, normalize
 
 _RAM = ACCESS_CHIPS.index("ram")
 _REGS = ("A", "X", "Y")
@@ -58,8 +58,7 @@ def _devices(events):
 
 def _memory(history, events):
     table = roles()
-    indexed = np.array([r.mode in ("absx", "absy", "zpx", "zpy") for r in table])
-    indirect = np.array([r.mode in ("ind", "indx", "indy") for r in table])
+    indirect, indexed = addressing()
     step = np.array([r.mstep for r in table])
     ops = events["op"]
     ram = events["chip"] == _RAM
@@ -106,10 +105,7 @@ def _memory(history, events):
     rows = events[ram & indexed[ops]]
     fetch = history["cycle"].searchsorted(rows["start"])
     raw = history["bytes"][fetch]
-    base = (
-        raw[:, 1].astype(int)
-        + (raw[:, 2].astype(int) << 8) * np.array([r.len == 3 for r in table])[rows["op"]]
-    )
+    base = raw[:, 1].astype(int) + (raw[:, 2].astype(int) << 8) * (LEN[rows["op"]] == 3)
     for ids in _groups(*(rows[k] for k in ("pc", "mapping", "op", "write")), base):
         row = rows[ids[0]]
         first = int(base[ids[0]])

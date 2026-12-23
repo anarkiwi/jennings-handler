@@ -7,8 +7,7 @@ import numpy as np
 from cloudchaymber.flow.semantics import roles
 from tqdm import tqdm
 
-from .history import _groups as generations
-from .history import _storage as storage
+from . import fetch
 
 
 @dataclass(slots=True)
@@ -47,7 +46,7 @@ def _variants(history, calls):
     sites[[c.entry for c in calls]] = True
     fetched = np.flatnonzero(sites[history["pc"]])
     versions = Counter()
-    for first, _, _, raw in generations(history[fetched], None):
+    for first, _, _, raw in fetch.generations(history[fetched]):
         start = int(fetched[first])
         pc = int(history["pc"][start])
         versions[pc] += 1
@@ -74,10 +73,11 @@ def _cuts(trace):
     targets = np.flatnonzero(ops[:-1] == 0x20) + 1
     targets = np.setdiff1d(targets, list(entries | interrupts.keys()))
 
-    def mapped(indices):
-        return (rows["mapping"][indices].astype(np.uint32) << 16) | pc[indices]
-
-    tails = set(jumps[np.isin(mapped(jumps), mapped(targets), kind="sort")].tolist())
+    tails = set(
+        jumps[
+            np.isin(fetch.mapped_sites(rows, jumps), fetch.mapped_sites(rows, targets), kind="sort")
+        ].tolist()
+    )
     split = np.isin(ops, [0, 0x20, 0x40, 0x60, 0x6C])
     points = sorted(
         entries | interrupts.keys() | tails | set((np.flatnonzero(split) + 1).tolist()) | {len(pc)}
@@ -209,7 +209,7 @@ def signature(history, evidence, indices):
 def identity(call):
     return {
         **call.identity(),
-        "storage": storage(call.entry, call.mapping),
+        "storage": fetch.storage(call.entry, call.mapping),
         "bytes": call.raw,
         "body_sites": call.sites,
     }
@@ -220,12 +220,7 @@ def _bodies(history, calls):
     if not calls:
         return
     pc = history["pc"]
-    op, low, high = history["bytes"].T
-    size = np.array([r.len for r in roles()])[op]
-    code = history["mapping"].astype(np.uint64) << 24
-    code |= op
-    code |= (low.astype(np.uint64) << 8) * (size >= 2)
-    code |= (high.astype(np.uint64) << 16) * (size == 3)
+    code = fetch.versions(history)
     first = np.zeros(65536, np.uint64)
     first[pc] = code
     varying = np.zeros_like(first, bool)
@@ -255,6 +250,6 @@ def _bodies(history, calls):
                     "pc": site,
                     "mapping": value >> 24,
                     "cycle": int(history["cycle"][i]),
-                    "bytes": history["bytes"][i, : size[i]].tobytes().hex(),
+                    "bytes": fetch.instruction(history[i]),
                 }
             )

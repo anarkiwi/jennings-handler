@@ -5,7 +5,7 @@ from jennings.provenance import Values
 from vagrant_moses import regnames, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from .history import _storage as storage
+from .fetch import storage
 
 _RAM = ACCESS_CHIPS.index("ram")
 
