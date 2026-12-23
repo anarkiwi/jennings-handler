@@ -13,7 +13,7 @@ import sys
 import dejennings
 from vagrant_moses import memmap
 
-from . import survey, scanout, history, memory, voices, control, media
+from . import survey, scanout, history, memory, voices, control, media, temporal
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
@@ -200,7 +200,8 @@ def _why_parser(prog):
     ap = argparse.ArgumentParser(prog=prog)
     _common(ap, "a program, .sid or saved run")
     ap.description = (
-        "Explain a byte, range:LO-HI, memory[:LO-HI], access:PC, voices, "
+        "Explain a byte, range:LO-HI, memory[:LO-HI], access:ADDR (program) or "
+        "access:PC (SID), origin:ADDR, voices, "
         "history:PC, unreachable:TARGET, indirect:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
@@ -318,7 +319,13 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
     return links.answer(query, chain, f"observed {frames} frames")
 
 
-def _execution(img, query, frames, inputs, drives, analysis):
+def _execution(img, query, frames, inputs, drives, analysis, want):
+    if query.startswith(("origin:", "access:")):
+        address = addr(query.split(":", 1)[1])
+        return temporal.query_run(
+            img, query, address, frames, inputs, drives, analysis, want, _tty()
+        )
+
     if query.startswith(("unreachable:", "indirect:")):
         address = addr(query.split(":", 1)[1])
         if not run.program(img) or img.kind in (media.CRT, media.TAP):
@@ -399,8 +406,10 @@ def why(
     """Explain a query from a run or restored analysis, a .sid's play certified in up to
     ``workers`` threads."""
     span = _span(query, stride, store)
-    if query.startswith(("history:", "unreachable:", "indirect:")):
-        return _execution(img, query, frames, inputs, drives, analysis)
+    if query.startswith(("history:", "unreachable:", "indirect:", "origin:")) or (
+        run.program(img) and query.startswith("access:")
+    ):
+        return _execution(img, query, frames, inputs, drives, analysis, want)
     if query in ("memory", "voices") or query.startswith(("memory:", "access:")):
         return _memory_why(query, img, want, calls, workers, analysis)
     if run.interrupt_driven(img):

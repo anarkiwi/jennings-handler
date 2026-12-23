@@ -23,7 +23,7 @@ from dejennings.cli import main as dejennings_main
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import disk, identify, run, workers
-from . import remote, inspection, extract
+from . import remote, inspection, extract, temporal
 from .load import load, load_run
 
 __all__ = ["Front", "main"]
@@ -109,6 +109,9 @@ class Front(FrontEnd):
             default=[],
             metavar=("X", "Y"),
             help="explain an active-window pixel in dis or info --run",
+        )
+        group.add_argument(
+            "--access-log", action="store_true", help="retain CPU transfers in a saved program run"
         )
         group.add_argument("--save", metavar="DIR", help="save a run snapshot")
         group.add_argument("--synth", action="store_true", help="include synthetic play facts")
@@ -255,6 +258,7 @@ def _needs_run(args):
     """Refuse each option given that only ``--run`` takes."""
     needs = (
         ("save", "--save"),
+        ("access_log", "--access-log"),
         ("pixel", "--pixel"),
         ("synth", "--synth"),
         ("songlengths", "--songlengths"),
@@ -271,6 +275,8 @@ def _needs_run(args):
 
 
 def _prepare(args, img):
+    if args.access_log and not (args.save and run.program(img)):
+        raise run.RunError("--access-log needs --save on a program")
     if args.pixel and (not run.program(img) or args.command not in ("dis", "info")):
         raise run.RunError("--pixel needs dis or info --run on a program")
     if args.synth and run.program(img):
@@ -333,6 +339,7 @@ def _staged(img, args, progress):
     """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
     stderr."""
     bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
+    log = temporal.Recorder() if args.access_log else None
     recorder = history.Recorder() if args.save else None
     got = run.stages(
         img,
@@ -343,7 +350,10 @@ def _staged(img, args, progress):
         end=True,
         bus=bus,
         history=recorder,
+        accesses=log,
     )
+    if log is not None:
+        args.analysis.transfers = log.data(run.entry(img))
     if bus is not None:
         args.raster = bus.finish()
         try:
