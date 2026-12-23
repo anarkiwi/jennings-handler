@@ -1,11 +1,13 @@
 {
   "name": "jennings-handler",
   "displayName": "Jennings C64 Debugger",
-  "version": "0.38.0",
+  "version": "0.39.0",
   "publisher": "local",
   "engines": { "vscode": "^1.80.0" },
   "categories": ["Debuggers"],
   "contributes": {
+    "languages": [{ "id": "jennings-acme", "aliases": ["Jennings ACME"], "extensions": [".acme"] }],
+    "breakpoints": [{ "language": "jennings-acme" }, { "language": "asm" }, { "language": "asm6502" }],
     "debuggers": [{
       "type": "jennings",
       "label": "Jennings C64",
@@ -15,6 +17,10 @@
           "required": ["program"],
           "properties": {
             "program": { "type": "string", "description": "C64 image path" },
+            "source": { "type": "string", "description": "ACME source matching the launched C64 instructions" },
+            "sourceOffset": { "type": "integer", "minimum": -65535, "maximum": 65535, "description": "Signed byte displacement of the loaded source" },
+            "sourceMap": { "type": "string", "description": "ld65 debug file with source spans" },
+            "resume": { "type": "string", "description": "Replay checkpoint created from the same launch" },
             "entry": { "type": "string", "description": "Hexadecimal entry PC" },
             "file": { "type": "string", "description": "Member inside an archive or disk" },
             "kind": { "enum": ["prg", "vsf", "dump", "raw"] },

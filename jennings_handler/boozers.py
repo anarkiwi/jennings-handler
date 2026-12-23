@@ -2,12 +2,15 @@
 
 from hashlib import sha256
 
+from . import lz
+
 _WIDTHS = ((4, 7, 10, 13), (3, 6, 8, 10))
 _B2 = "bb23a8a5b4ff30094838a94f351c9798615e8b79710bc7fd9d5448d9c0174da6"
 
 
 class _Reader:
-    def __init__(self, data):
+    def __init__(self, data, widths):
+        self.widths = widths
         self.data = data
         self.index = self.bits = 0
 
@@ -37,7 +40,7 @@ class _Reader:
         prefix = 2 * self.bit() + self.bit()
         if doy and short:
             prefix ^= 3
-        widths = _WIDTHS[short]
+        widths = self.widths[short]
         n = widths[prefix]
         offset = 0
         for _ in range(n % 8):
@@ -64,39 +67,73 @@ class _Reader:
         return n + 1, self.distance(n == 1, False) if n != 255 else 0
 
 
-def decode(stream, start, doy=False):
-    src = _Reader(stream)
-    out = bytearray()
-    while len(out) <= 65536 - start:
+def _widths(text):
+    if text is None:
+        return _WIDTHS
+    short, long = text.split(":")
+    tables = tuple(tuple(int(n) for n in group.split("/")) for group in (long, short))
+    for sizes in tables:
+        if len(sizes) != 4 or not 0 < sizes[0] < sizes[1] < sizes[2] < sizes[3] <= 15:
+            raise ValueError("expected four increasing offset lengths in 1..15")
+    return tables
+
+
+def blocks(stream, start, doy=False, *, window=None, per_page=False, offset_lengths=None):
+    """Yield decoded runs. Windowed streams retain only recent match history."""
+    if window is not None and (window < 256 or window & (window - 1)):
+        raise ValueError("window must be a power of two >= 256")
+    src = _Reader(stream, _widths(offset_lengths))
+    history = bytearray()
+    cursor = start
+    while window or cursor <= 65536:
+        if window and len(history) >= window * 2:
+            del history[:-window]
         if src.bit() == doy:
             n = src.length(doy)
-            block = stream[src.index : src.index + n]
-            if len(block) != n:
+            literal = stream[src.index : src.index + n]
+            if len(literal) != n:
                 raise ValueError("truncated literals")
             src.index += n
-            out.extend(block[::-1] if doy else block)
-            if n == 255 + doy:
+            block = literal[::-1] if doy else literal
+            history.extend(block)
+            yield block
+            cursor += n
+            explicit = (cursor - n) >> 8 != cursor >> 8 if window or per_page else n == 255 + doy
+            if explicit:
                 continue
         n, distance = src.match(doy)
         if n == 256 + doy:
             pad = src.bits & 255
             if doy and distance != 1:
                 raise ValueError("invalid end marker")
-            if not out or src.index != len(stream) or pad & (pad - 1) or len(out) > 65536 - start:
+            if (
+                not history
+                or src.index != len(stream)
+                or pad & (pad - 1)
+                or (not window and cursor > 65536)
+            ):
                 raise ValueError("invalid stream end")
-            return bytes(out)
-        if distance > len(out):
+            return
+        if window and distance > window:
             raise ValueError("invalid match distance")
-        for _ in range(n):
-            out.append(out[-distance])
+        if window and any(at % window + n > window for at in (cursor, cursor - distance)):
+            raise ValueError("match crosses a window boundary")
+        block = lz.match(history, distance, n)
+        history.extend(block)
+        yield block
+        cursor += n
     raise ValueError("output beyond RAM")
+
+
+def decode(stream, start, doy=False, **options):
+    return b"".join(blocks(stream, start, doy, **options))
 
 
 def recover(prg, load):
     if load != 0x801 or len(prg) <= 215:
         return
     code = bytearray(prg[2:215])
-    transfer, start, source, _ = (
+    transfer, start, source, entry = (
         int.from_bytes(code[k : k + 2], "little") for k in (31, 133, 188, 202)
     )
     for k in (31, 133, 188, 202):
@@ -115,6 +152,7 @@ def recover(prg, load):
         "family": "ByteBoozer 2",
         "variant": "sfx",
         "address": load,
+        "entry": entry,
         "output_start": start,
         "output_length": len(data),
         "evidence": "loader fingerprint and decoded stream",

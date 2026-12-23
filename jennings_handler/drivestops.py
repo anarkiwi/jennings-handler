@@ -88,6 +88,13 @@ class DriveStops:
             return rows
         return (self._hist.get(unit, []) + rows)[-HISTORY:]
 
+    def drive_stop(self, cycle, unit, clock):
+        """Restore the drive boundary to seek to when resuming a checkpoint."""
+        if unit not in self.units or clock < 0:
+            raise SessionError("invalid drive stop")
+        self._dstops = [d for d in self._dstops if d[0] < cycle]
+        self._dstops.append((cycle, unit, clock))
+
     def checkpoint(self):
         """Take a checkpoint where the machine stands; at a drive's stop, a replay stands
         there again by vagrant-moses ``run_until_drive`` (:meth:`_run_to`)."""

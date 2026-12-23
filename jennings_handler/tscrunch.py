@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 
+from . import lz
+
 # Transfer address, compressed source, output address, jump target and zero run.
 _PATCHES = {
     "boot": (0x1E, 0x3F, 0x42, 0x7D, 0xCC),
@@ -26,16 +28,16 @@ SIGNATURES = {
 }
 
 
-def _decode(data, zeros, limit):
+def _decode(data, zeros, limit, tail=None):
     out = bytearray()
     pos = 0
     while len(out) <= limit:
+        if tail is not None and len(out) > limit - len(data) + pos:
+            raise ValueError("in-place write overlaps unread data")
         tag = data[pos]
         pos += 1
         if tag == 0x20:
-            if pos != len(data) or not out:
-                raise ValueError("invalid terminator")
-            return bytes(out)
+            return _finish(data, pos, out, tail, limit)
         if 0 < tag < 0x20:
             out.extend(data[pos : pos + tag])
             pos += tag
@@ -63,16 +65,18 @@ def _decode(data, zeros, limit):
                 pos += 2
             if length < 3 or not 2 <= distance <= 32767:
                 raise ValueError("invalid match")
-        _expand(out, distance, length)
+        out.extend(lz.match(out, distance, length))
     raise ValueError("output beyond RAM")
 
 
-def _expand(out, distance, length):
-    if distance > len(out):
-        raise ValueError("reference before output")
-    start = len(out) - distance
-    pattern = out[start : start + length]
-    out.extend((pattern * ((length + distance - 1) // distance))[:length])
+def _finish(data, pos, out, tail, limit):
+    if tail is not None:
+        if len(out) + 1 + len(data) - pos != limit:
+            raise ValueError("in-place length mismatch")
+        return bytes(out) + tail + data[pos:]
+    if pos != len(data) or not out:
+        raise ValueError("invalid terminator")
+    return bytes(out)
 
 
 def decode(raw, start):
@@ -83,6 +87,20 @@ def decode(raw, start):
         return _decode(raw[1:], raw[0] + 1, 65536 - start)
     except IndexError as exc:
         raise ValueError("truncated TSCrunch stream") from exc
+
+
+def inplace(prg):
+    """Restore a -i PRG's compressed prefix, displaced byte and literal tail."""
+    if len(prg) < 7 or not prg[4]:
+        raise ValueError("invalid TSCrunch in-place header")
+    start = int.from_bytes(prg[2:4], "little")
+    end = int.from_bytes(prg[:2], "little") + len(prg) - 2
+    if not start < end <= 65536:
+        raise ValueError("invalid TSCrunch in-place range")
+    try:
+        return start, _decode(prg[6:], prg[4] + 1, end - start, prg[5:6])
+    except IndexError as exc:
+        raise ValueError("truncated TSCrunch in-place PRG") from exc
 
 
 def recover(prg, load):

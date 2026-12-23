@@ -22,6 +22,19 @@ Drive RAM files start at address zero in each drive's own address space.
 
 ## Manifest version 1
 
+The top-level `post_unpack_entries` list identifies each candidate by
+zero-based `stage` and `entry` PC. The replay observed execution at an
+address rewritten after launch. This can reveal custom loaders even when
+the packer is unknown. Relocation and self-modifying code also produce
+cuts, so inspect the candidates before choosing a program entry.
+
+For each candidate, `store_pcs` lists instructions that stored to that
+logical address in the preceding stage. `copy_sources` lists corresponding
+source addresses from that stage's observed copies. These are possible
+origins. An earlier stage may have supplied the byte, and a later transfer
+can overwrite a copy. Check `copies_dropped` and the per-stage facts for
+mapping and coverage details.
+
 Each row of `stages` describes a cut and the execution up to the next cut
 or the end of the run. All addresses and times are decimal integers.
 
@@ -33,6 +46,14 @@ or the end of the run. All addresses and times are decimal integers.
   `changed` lists half-open RAM ranges differing from the previous cut.
   Stage zero has no previous cut. Writes that restore the same value
   between cuts leave no difference.
+- `executed_ram` lists half-open physical RAM ranges covered by observed
+  instructions, including operands. Ranges exclude ROM, cartridge, CPU
+  port and I/O bytes. If several mappings and opcode widths were observed
+  at the same PC without per-mapping opcodes, only the common prefix is
+  included. Unexecuted paths are absent.
+- `changed_code` intersects `executed_ram` with `changed`. This excludes
+  unrelated writes such as screen updates. Code bytes can change again
+  during the stage, so the cut image may differ from later fetches.
 - `facts` names the stage's `awhbitahl.trace.Facts` file. Load it with
   `Facts.loads(path.read_text())` to inspect executed addresses, interrupt
   entries, per-instruction bank mappings and copy sites.

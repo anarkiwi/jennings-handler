@@ -6,11 +6,10 @@ from types import SimpleNamespace
 import dejennings
 import numpy as np
 from darc_cyty import display
-from jennings.provenance import Values
 from vagrant_moses import memmap, raster, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import links, run, routine
+from . import links, origins, run, routine, variables
 
 _RAM = ACCESS_CHIPS.index("ram")
 _COLOUR = ACCESS_CHIPS.index("colour")
@@ -179,28 +178,11 @@ class Selection(NamedTuple):
         )
 
 
-def _terminal(trace, k):
-    row = trace.events[k]
-    if row["chip"] != _RAM:
-        return ACCESS_CHIPS[row["chip"]]
-    other = trace.external
-    prior = other[: other["cycle"].searchsorted(row["cycle"])]
-    matches = np.flatnonzero(prior["addr"] == row["addr"])
-    if matches.size:
-        last = prior[matches[-1]]
-        if last["value"] == row["value"]:
-            return smc.WRITERS[last["kind"]]
-    return "initial or unobserved RAM"
-
-
 def _definitions(trace, k, selection):
     events = trace.events[: k + 1]
     rows = trace.history
     rows = rows[: rows["cycle"].searchsorted(events["start"][k], "right")]
-    values = Values(
-        rows, events, events["chip"] == _RAM, external=trace.external, boundaries=trace.calls
-    )
-    graph = values.origin(k, addressed=selection.addressed, control=selection.control)
+    graph, metadata = origins.Sources(rows, events, trace.external, trace.calls).graph(k, selection)
     ids = {key: i for i, key in enumerate(graph)}
     ram = np.zeros(65536, np.uint8)
     for (i, output), sources in graph.items():
@@ -214,8 +196,7 @@ def _definitions(trace, k, selection):
             item = {"source": source, "definition": ids.get(parent)}
             if isinstance(source, tuple) and source[0] == "read":
                 item["read"] = event(trace, source[1])
-                if parent is None:
-                    item["boundary"] = _terminal(trace, source[1])
+            item.update(metadata.get(((i, output), source), {}))
             inputs.append(item)
         yield {
             "id": ids[i, output],
@@ -240,14 +221,21 @@ def origin(trace, k, selection=Selection()):
             source = item["source"]
             if "read" in item:
                 text = _describe(item["read"])
-                if "boundary" in item:
-                    text += " from " + item["boundary"]
+                if "register" in item:
+                    text += " " + item["register"]["name"]
+            elif "operand" in item:
+                op = item["operand"]
+                text = f"operand byte {source[1]} ${op['address']:04X}=${op['value']:02X}"
             elif isinstance(source, tuple):
-                text = f"operand byte {source[1]}" if source[0] == "O" else "unavailable transfer"
+                text = "unavailable transfer"
             else:
                 text = (
                     source if item["definition"] is not None else f"{source} at evidence boundary"
                 )
+            if "boundary" in item:
+                text += " from " + item["boundary"]
+            if "writer" in item:
+                text += f" written at cycle {item['writer']['cycle']}"
             parent = item["definition"]
             lines.append(f"  {text}" + (f" from #{parent}" if parent is not None else ""))
     return lines, {"store": target, "definitions": definitions}
@@ -256,6 +244,11 @@ def origin(trace, k, selection=Selection()):
 def explain(query, trace, address, scope, selection=Selection()):
     events = trace.events
     kind = query.split(":")[0]
+    if kind == "describe":
+        pc, mapping, generation = address
+        return routine.describe(trace, scope, pc, mapping=mapping, generation=generation)
+    if kind == "variable":
+        return variables.explain(query, trace, address, scope)
     if kind == "routine":
         return routine.explain(query, trace, address, scope)
     if kind == "origin":

@@ -33,7 +33,7 @@ class Expansion:
     cart = False
     tape = None
     cps = None
-    _controls = None
+    _controls: list
     _reversed_at = None
     m = None
 
@@ -118,6 +118,38 @@ class Expansion:
             raise SessionError("tape pulse out of range: %d" % pulse)
         self.m.tape_seek(pulse)
         self._remember(("tape", "seek", pulse))
+
+    @property
+    def controls(self):
+        now = self.m.cycle
+        return {"scheduled": self._controls.copy(), "immediate": self._reversed_at != now}
+
+    def schedule_controls(self, controls):
+        """Reconstruct scheduled controls and the starting checkpoint digest."""
+        events = list(map(tuple, controls["scheduled"]))
+        if events:
+            self.m.schedule_inputs(events)
+            self._controls.extend(events)
+            self.cps.checkpoint()
+
+    def apply_controls(self, controls):
+        """Direct host changes at the final boundary precede that cycle's inputs."""
+        now = self.m.cycle
+        if not controls["immediate"]:
+            self._reversed_at = now
+            return
+        current = [event for event in self._controls if event[0] == now]
+        if current:
+            _unschedule(self.m, current)
+        for _, kind, *args in current:
+            if kind == "freeze":
+                self.m.cartridge_freeze()
+            elif args[0] == "seek":
+                self.m.tape_seek(args[1])
+            elif args[0] == "play":
+                self.m.tape_play()
+            else:
+                self.m.tape_stop()
 
     def _remember(self, *actions):
         """Schedule host controls on each saved replay base in command order."""

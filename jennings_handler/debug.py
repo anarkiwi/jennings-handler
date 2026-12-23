@@ -11,7 +11,7 @@ import dejennings
 from vagrant_moses import smc, binmon
 from vice_driver.screen import hex_grid
 
-from . import drives, inputs, live, inspection, buslog
+from . import drives, inputs, live, inspection, buslog, debug_replay
 from .expr import ExprError
 from .load import load, load_run
 from .drivecpu import cpu_name, tag
@@ -546,6 +546,13 @@ def _serve(d, args):
     d.where()
 
 
+def _checkpoint(d, args):
+    if not args:
+        raise CommandError("checkpoint FILE")
+    stop = debug_replay.save(d.s, " ".join(args))
+    d.say(f"saved cycle {stop['cycle']} digest {stop['digest']}")
+
+
 def _help(d, args):
     del args
     for name, text in HELP.items():
@@ -554,6 +561,7 @@ def _help(d, args):
 
 COMMANDS = {
     "cpu": _cpu,
+    "checkpoint": _checkpoint,
     "reu": _reu,
     "bus": _bus,
     "screen": _screen,
@@ -636,6 +644,7 @@ HELP = {
     "unregion ADDR": "remove the region containing ADDR, keeping its label",
     "symbols [FILE]": "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
     "export FILE [vice|acme|kickass|extents]": "write labels or typed extents (default vice)",
+    "checkpoint FILE": "write a verified replay point for --resume",
     "save FILE": "write labels, regions and comments to JSON",
     "load FILE": "replace labels, regions and comments from JSON",
     "who ADDR": "the last writer of ADDR and its latest writes",
@@ -691,6 +700,7 @@ def parser(prog):
         "Commands: %s." % ", ".join(COMMANDS),
     )
     image_options(ap)
+    ap.add_argument("--resume", help="resume a checkpoint from the same launch")
     ap.add_argument("--reu", type=Path, help="attach a raw REU image")
     ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
     ap.add_argument(
@@ -756,7 +766,7 @@ def open_session(args, img=None):
     """The :class:`Session` of parsed ``args``."""
     if img is None:
         img = session_image(args)
-    return Session.from_image(
+    session = Session.from_image(
         img,
         stub=args.stub,
         reu=args.reu.read_bytes() if getattr(args, "reu", None) else None,
@@ -766,6 +776,9 @@ def open_session(args, img=None):
         inputs=args.inputs,
         drives=drives.chosen(img, args.drives, args.no_drive),
     )
+    if getattr(args, "resume", None):
+        debug_replay.resume(session, args.resume)
+    return session
 
 
 def main(argv=None, prog="jennings-handler debug"):

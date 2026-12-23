@@ -206,3 +206,56 @@ def test_raster_selection(write):
     report = _why(*args, "origin:0400", "--frame", str(store["frame"]))
     assert report["definitions"][1]["inputs"][0]["boundary"] == "vic"
     assert "require origin" in run_cli("why", *args, "access:0400", "--cycle", "5")[2]
+
+
+@needs_roms
+def test_patched_operand_chain(write):
+    args = _program(
+        write,
+        """
+        lda $d012
+        sta first+1
+first   lda #0
+        sta patched+1
+patched  lda #0
+        sta $0400
+""",
+    )
+    report = _why(*args, "origin:0400")
+    definitions = report["definitions"]
+    node = definitions[1]
+    for _ in range(2):
+        operand = node["inputs"][0]
+        assert operand["operand"]["address"] == node["pc"] + 1
+        assert operand["operand"]["value"] == report["store"]["value"]
+        store = definitions[operand["definition"]]
+        assert operand["writer"]["pc"] == store["pc"]
+        node = definitions[store["inputs"][0]["definition"]]
+    assert node["inputs"][0]["register"]["name"] == "VIC_RASTER"
+
+
+@pytest.mark.parametrize("kind", ["reu_dma", "host"])
+def test_external_operand(kind):
+    machine = Machine()
+    machine.reset(0x1000)
+    machine.ram[0x1000:0x100E] = bytes.fromhex("a9 44 8d 07 10 ea a9 00 8d 00 04 4c 0b 10")
+    machine.history_arm(30)
+    machine.access_arm(30)
+    machine.run(machine.cycle + 25)
+    rec = temporal.Recorder()
+    writes = np.zeros(1, smc.WRITE_FIELDS)
+    events, lost = machine.access_array()
+    assert not lost
+    writes["cycle"] = events[0]["cycle"] + 1
+    writes["value"] = 0x44
+    writes["addr"] = 0x1007
+    writes["kind"] = smc.WRITERS.index(kind)
+    rec(machine, machine.history_array(), events, writes)
+    trace = rec.data()
+    report = temporal.origin(trace, 1)[1]
+    operand = report["definitions"][1]["inputs"][0]
+    assert operand["definition"] is None and operand["boundary"] == kind
+    assert operand["writer"]["cycle"] == int(writes["cycle"][0])
+    trace.external["value"] = 0x55
+    report = temporal.origin(trace, 1)[1]
+    assert report["definitions"][1]["inputs"][0]["boundary"] == "unobserved RAM change"

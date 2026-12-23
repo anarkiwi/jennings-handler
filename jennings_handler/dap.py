@@ -7,12 +7,15 @@ import math
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
+from collections import defaultdict
+from pathlib import Path
 from threading import Event, Lock
 
 import dejennings
 from cloudchaymber.flow.graph import LEN
 
-from . import debug, drives
+from . import debug, drives, dap_source, debug_replay
+from .session import condition
 
 _CAPABILITIES = {
     "supportsConfigurationDoneRequest": True,
@@ -23,6 +26,11 @@ _CAPABILITIES = {
     "supportsDisassembleRequest": True,
     "supportsEvaluateForHovers": True,
     "supportsStepBack": True,
+    "supportsSteppingGranularity": True,
+    "supportsSetVariable": True,
+    "supportsWriteMemoryRequest": True,
+    "supportsLoadedSourcesRequest": True,
+    "supportsBreakpointLocationsRequest": True,
     "supportsTerminateRequest": True,
 }
 _METHODS = {
@@ -92,6 +100,11 @@ class _Target:
         self.notes = self.debugger.notes
         self.s.pause_requested = Event()
         self.entry = args.get("stopOnEntry", True)
+        self.sources = dap_source.Sources(args, self.s)
+        self.groups = {}
+        if args.get("resume"):
+            debug_replay.resume(self.s, args["resume"])
+        self.entry_thread = self.s.cpu or 1
 
     def select(self, thread):
         self.s.select(None if thread == 1 else thread)
@@ -103,6 +116,27 @@ class _Target:
         if not 0 <= address <= 65535:
             raise ValueError("invalid offset")
         return address
+
+    def advance(self, method, granularity):
+        session = self.s
+        location = self.sources.locations.get(session.pc) if session.cpu is None else None
+        seen = set()
+        while True:
+            seen.add(session.pc)
+            stop = session.next(limit=math.inf) if method == "next" else getattr(session, method)()
+            if (
+                granularity == "instruction"
+                or location is None
+                or stop.reason != "step"
+                or session.pause_requested.is_set()
+            ):
+                return stop
+            if (
+                session.pc in seen
+                or (session.cpu, session.pc) in session.breaks
+                or self.sources.locations.get(session.pc) != location
+            ):
+                return stop
 
     def reverse(self):
         """Search checkpoint intervals backwards for the last matching stop."""
@@ -123,6 +157,8 @@ class _Target:
                 last = (session.cycle, stop)
             if last:
                 cycle, stop = last
+                if stop.unit is not None:
+                    session.drive_stop(cycle, stop.unit, stop.cycle)
                 session.seek(cycle)
                 return stop
             end = start + 1
@@ -132,6 +168,12 @@ class _Target:
         handlers = {
             "stackTrace": self.stack,
             "variables": self.variables,
+            "setVariable": self.set_variable,
+            "writeMemory": self.write_memory,
+            "setBreakpoints": self.source_breaks,
+            "breakpointLocations": self.locations,
+            "loadedSources": lambda _: self.sources.loaded(),
+            "jennings/checkpoint": lambda a: debug_replay.save(self.s, a["path"]),
             "evaluate": self.evaluate,
             "readMemory": self.memory,
             "disassemble": self.disassemble,
@@ -160,33 +202,76 @@ class _Target:
             raise ValueError(f"unsupported command {command}")
         return handlers[command](args)
 
+    def frames(self):
+        yield None, self.s.regs()
+        for kind, row in dap_source.callers(self.s):
+            yield kind, {k: getattr(row, k) for k in ("a", "x", "y", "sp", "p", "pc", "cycle")}
+
     def stack(self, args):
-        self.select(args["threadId"])
-        pc = self.s.pc
-        frame = {
-            "id": args["threadId"],
-            "name": self.notes.get(pc) or f"${pc:04X}",
-            "line": 0,
-            "column": 0,
-            "instructionPointerReference": _ref(self.s.cpu, pc),
-        }
-        return {"stackFrames": [] if args.get("startFrame") else [frame], "totalFrames": 1}
+        thread = args["threadId"]
+        self.select(thread)
+        frames = []
+        for depth, (kind, regs) in enumerate(self.frames()):
+            pc = regs["pc"]
+            frame = {
+                "id": depth * 16 + thread,
+                "name": self.notes.get(pc) or f"${pc:04X}",
+                "line": 0,
+                "column": 0,
+                "instructionPointerReference": _ref(self.s.cpu, pc),
+            }
+            if kind in ("IRQ", "NMI", "BRK"):
+                frame["name"] = f"{kind} · " + frame["name"]
+            frame.update(self.sources.location(self.s.cpu, pc))
+            if not depth and self.s.cpu is None and pc in self.sources.expected:
+                if any(self.s.peek(pc + i) != v for i, v in enumerate(self.sources.expected[pc])):
+                    frame["name"] += " [modified]"
+            frames.append(frame)
+        start = args.get("startFrame", 0)
+        stop = start + (args.get("levels") or len(frames))
+        return {"stackFrames": frames[start:stop], "totalFrames": len(frames)}
+
+    def frame(self, ref):
+        depth, thread = divmod(ref, 16)
+        self.select(thread)
+        if depth == 0:
+            return self.s.regs()
+        for i, (_, regs) in enumerate(self.frames()):
+            if i == depth:
+                return regs
+        raise ValueError("unknown frame")
+
+    def set_variable(self, args):
+        ref = args["variablesReference"]
+        if ref >= 16:
+            raise ValueError("caller registers are read-only")
+        self.select(ref)
+        name = args["name"]
+        value = self.s.evaluate(self.notes.expand(args["value"]))
+        debug_replay.edit(self.s, name, value)
+        return {"value": hex(self.s.regs()[name]), "variablesReference": 0}
+
+    def write_memory(self, args):
+        at = self.address(args["memoryReference"], args.get("offset", 0))
+        data = base64.b64decode(args["data"], validate=True)
+        debug_replay.edit(self.s, at, data.hex())
+        return {"bytesWritten": len(data)}
 
     def variables(self, args):
-        self.select(args["variablesReference"])
+        regs = self.frame(args["variablesReference"])
         return {
             "variables": [
                 {"name": name, "value": hex(value), "variablesReference": 0, "evaluateName": name}
-                for name, value in self.s.regs().items()
+                for name, value in regs.items()
             ]
         }
 
     def evaluate(self, args):
-        self.select(args.get("frameId", 1))
+        regs = self.frame(args.get("frameId", 1))
         expr = args["expression"]
         if not expr.strip():
             raise ValueError("empty expression")
-        value = self.s.evaluate(self.notes.expand(expr))
+        value = self.s.evaluate(condition(self.notes.expand(expr)), regs)
         result = {"result": hex(value), "variablesReference": 0}
         if 0 <= value <= 65535:
             result["memoryReference"] = _ref(self.s.cpu, value)
@@ -237,6 +322,9 @@ class _Target:
                 "instruction": text,
                 "instructionBytes": raw.hex(" "),
             }
+            item.update(self.sources.location(self.s.cpu, pc, "location"))
+            if self.s.cpu is None and self.sources.expected.get(pc, raw) != raw:
+                item["presentationHint"] = "deemphasize"
             symbol = self.notes.get(pc)
             if symbol:
                 item["symbol"] = symbol
@@ -245,7 +333,7 @@ class _Target:
         return {"instructions": result}
 
     def data_info(self, args):
-        self.select(args.get("frameId") or args.get("variablesReference") or 1)
+        self.frame(args.get("frameId") or args.get("variablesReference") or 1)
         address = self.debugger.addr(args["name"])
         return {
             "dataId": _ref(self.s.cpu, address),
@@ -253,26 +341,60 @@ class _Target:
             "accessTypes": ["read", "write", "readWrite"],
         }
 
-    def breakpoints(self, args, data):
+    def locations(self, args):
+        path = Path(args["source"]["path"]).resolve()
+        start = args["line"]
+        end = args.get("endLine", start)
+        return {
+            "breakpoints": [
+                {"line": n} for n in sorted(self.sources.lines.get(path, {})) if start <= n <= end
+            ]
+        }
+
+    def source_breaks(self, args):
+        return self.breakpoints(args, False, Path(args["source"]["path"]).resolve())
+
+    def breakpoints(self, args, data, path=None):
         if data:
             self.s.unwatch()
-        else:
-            self.s.delete()
         results = []
+        sites = []
         for spec in args["breakpoints"]:
             try:
-                key = "dataId" if data else "instructionReference"
-                pc = self.address(spec[key], spec.get("offset", 0))
+                if path:
+                    self.select(1)
+                    pcs = self.sources.addresses(path, spec["line"])
+                else:
+                    key = "dataId" if data else "instructionReference"
+                    pcs = [self.address(spec[key], spec.get("offset", 0))]
                 cond = self.notes.expand(spec.get("condition"))
                 if data:
                     kinds = {"read": "r", "write": "w", "readWrite": "rw"}
-                    self.s.watch(pc, cond=cond, kind=kinds[spec.get("accessType", "write")])
+                    self.s.watch(pcs[0], cond=cond, kind=kinds[spec.get("accessType", "write")])
                 else:
-                    self.s.break_at(pc, cond)
-                results.append({"verified": True, "instructionReference": _ref(self.s.cpu, pc)})
+                    condition(cond)
+                    sites.extend((self.s.cpu, pc, cond) for pc in pcs)
+                result = {"verified": True, "instructionReference": _ref(self.s.cpu, pcs[0])}
+                if path:
+                    result["line"] = spec["line"]
+                results.append(result)
             except _ERRORS as exc:
                 results.append({"verified": False, "message": str(exc)})
+        if not data:
+            self.groups[path] = sites
+            self.install()
         return {"breakpoints": results}
+
+    def install(self):
+        combined = defaultdict(list)
+        for group in self.groups.values():
+            for unit, pc, cond in group:
+                combined[unit, pc].append(cond)
+        self.s.delete()
+        for (unit, pc), conditions in combined.items():
+            self.s.select(unit)
+            expr = " or ".join(f"({c})" for c in conditions) if all(conditions) else None
+            self.s.break_at(pc, expr)
 
 
 class _Adapter:
@@ -298,15 +420,15 @@ class _Adapter:
             self.job.result(timeout=30)
             self.job = None
 
-    def execute(self, method):
+    def execute(self, method, granularity):
         session = self.target.s
         try:
             if method == "reverse":
                 stop = self.target.reverse()
-            elif method in ("cont", "next", "finish"):
+            elif method in ("cont", "finish"):
                 stop = getattr(session, method)(limit=math.inf)
             else:
-                stop = getattr(session, method)()
+                stop = self.target.advance(method, granularity)
             reason = {
                 "break": "breakpoint",
                 "watch": "data breakpoint",
@@ -361,14 +483,21 @@ class _Adapter:
             self.event("initialized")
         if command == "configurationDone":
             if self.target.entry:
-                self.event("stopped", reason="entry", threadId=1, allThreadsStopped=True)
+                self.event(
+                    "stopped",
+                    reason="entry",
+                    threadId=self.target.entry_thread,
+                    allThreadsStopped=True,
+                )
             else:
-                self.target.select(1)
+                self.target.select(self.target.entry_thread)
                 command = "continue"
         if command in _METHODS:
             self.target.s.pause_requested.clear()
             self.running.set()
-            self.job = self.executor.submit(self.execute, _METHODS[command])
+            self.job = self.executor.submit(
+                self.execute, _METHODS[command], message.get("arguments", {}).get("granularity")
+            )
         return True
 
 

@@ -201,10 +201,15 @@ def _why_parser(prog):
     _common(ap, "a program, .sid or saved run")
     ap.description = (
         "Explain a byte, range:LO-HI, memory[:LO-HI], access:ADDR (program) or "
-        "access:PC (SID), origin:ADDR, routine:PC, voices, "
+        "access:PC (SID), origin:ADDR, routine:PC, variable:ADDR, voices, "
         "history:PC, unreachable:TARGET, indirect:PC, pixel:X,Y, side, cell or repeat."
     )
     ap.add_argument("query", metavar="QUERY")
+    ap.add_argument(
+        "--semantics",
+        action="store_true",
+        help="include routine semantics (default for routine:PC)",
+    )
     selection = ap.add_mutually_exclusive_group()
     selection.add_argument("--cycle", type=int, help="exact store cycle")
     selection.add_argument(
@@ -230,7 +235,20 @@ def _why_parser(prog):
     return ap
 
 
-def _why(args):
+def _describe_parser(prog):
+    ap = argparse.ArgumentParser(prog=prog)
+    _common(ap, "a program, SID or saved run")
+    ap.add_argument("--routine", type=addr, metavar="PC")
+    ap.add_argument("--mapping", type=addr)
+    ap.add_argument("--generation", type=int)
+    ap.add_argument("--song", type=int, action="append", default=[])
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--routines", action="store_true")
+    ap.add_argument("--variables", action="store_true")
+    return ap
+
+
+def _analysis(args):
     analysis = None
     if Path(args.image).is_dir():
         from .snapshot import restore  # pylint: disable=import-outside-toplevel
@@ -238,6 +256,41 @@ def _why(args):
         img, analysis = restore(args.image)
     else:
         img = _image(args)
+    return img, analysis
+
+
+def _describe(args):
+    img, analysis = _analysis(args)
+    selection = (args.routine, args.mapping, args.generation)
+    result = temporal.query_run(
+        img,
+        "describe",
+        selection,
+        args.frames,
+        args.inputs,
+        drive_options.chosen(img, args.drives, args.no_drive),
+        analysis,
+        args.song,
+        _tty(),
+    )
+    if args.variables != args.routines:
+        if args.variables:
+            result.pop("routines", None)
+            result.pop("edges", None)
+            result["chain"] = [json.dumps(row) for row in result["variables"]]
+        else:
+            result.pop("variables", None)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(*result["chain"], sep="\n")
+    return 0
+
+
+def _why(args):
+    if args.semantics and not args.query.startswith("routine:"):
+        raise CommandError("--semantics needs routine:PC")
+    img, analysis = _analysis(args)
     frames, calls = args.frames, args.calls
     if args.songlengths:
         frames, calls = run.documented(img, args.songlengths, args.song, frames)
@@ -328,7 +381,7 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
 
 
 def _execution(img, query, frames, inputs, drives, analysis, want, selection):
-    if query.startswith(("origin:", "access:", "routine:")):
+    if query.startswith(("origin:", "access:", "routine:", "variable:")):
         address = addr(query.split(":", 1)[1])
         return temporal.query_run(
             img, query, address, frames, inputs, drives, analysis, want, _tty(), selection
@@ -417,9 +470,9 @@ def why(
     if selection != temporal.Selection() and not query.startswith("origin:"):
         raise run.RunError("store selection and dependencies require origin:ADDR")
     span = _span(query, stride, store)
-    if query.startswith(("history:", "unreachable:", "indirect:", "origin:", "routine:")) or (
-        run.program(img) and query.startswith("access:")
-    ):
+    if query.startswith(
+        ("history:", "unreachable:", "indirect:", "origin:", "routine:", "variable:")
+    ) or (run.program(img) and query.startswith("access:")):
         return _execution(img, query, frames, inputs, drives, analysis, want, selection)
     if query in ("memory", "voices") or query.startswith(("memory:", "access:")):
         return _memory_why(query, img, want, calls, workers, analysis)
@@ -465,6 +518,7 @@ def _tty():
 
 #: ``{name: (help, parser, run)}`` of the queries.
 COMMANDS = {
+    "describe": ("summarize observed routines and RAM variables", _describe_parser, _describe),
     "why": ("explain memory, an instruction, a branch or a repeat", _why_parser, _why),
     "where": ("where a value lives in RAM at cuts of the run", _where_parser, _where),
     "who-writes": ("who last wrote each byte of a range in the run", _writes_parser, _writes),
@@ -478,12 +532,12 @@ def main(name, argv, prog):
     _, make, fn = COMMANDS[name]
     args = make(prog).parse_intermixed_args(argv)
     try:
-        if name == "why":
+        if name in ("why", "describe"):
             return fn(args)
         lines = fn(args)
     except (dejennings.LoadError, CommandError, ValueError, RuntimeError, OSError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
-        return 2 if name == "why" else 1
+        return 2 if name in ("why", "describe") else 1
     for line in lines:
         print(line)
     return 0

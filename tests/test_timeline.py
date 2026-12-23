@@ -9,6 +9,7 @@ import pytest
 from conftest import run_cli
 from test_run import needs_roms
 from test_temporal import _program
+from vagrant_moses import smc
 from vagrant_moses.machine import ACCESS_DTYPE, HISTORY_DTYPE
 
 from jennings_handler import timeline
@@ -42,6 +43,7 @@ def _saved(tmp_path, monkeypatch):
     )
     trace = SimpleNamespace(
         events=events,
+        calls=[],
         history=history,
         changed=np.array([5, 13]),
         zero=0,
@@ -97,6 +99,28 @@ def test_store_link(write, tmp_path):
     status, out, err = run_cli("why", path, *row["origin"], "--json")
     assert status == 0, err
     assert json.loads(out)["store"]["cycle"] == row["cycle"]
+    output = tmp_path / "linked.html"
+    status, _, err = run_cli(
+        "timeline",
+        path,
+        "--kind",
+        "all",
+        "--origin",
+        str(row["cycle"]),
+        "--pixel",
+        "0,0",
+        "--against",
+        path,
+        "--last",
+        "--html",
+        str(output),
+    )
+    assert status == 0, err
+    text = output.read_text(encoding="utf8")
+    context = json.loads(text.split('id="context">')[1].split("</script>")[0])
+    assert context["origins"][0]["store"]["pc"] == 0x1008
+    assert context["pixels"][0]["frame"] >= 0
+    assert len(json.loads(text.split('id="other">')[1].split("</script>")[0])) == 1
     _, saved = timeline.snapshot.restore(path)
     assert isinstance(saved.transfers.events, np.memmap)
     (tmp_path / "saved" / "access.bin").write_bytes(b"truncated")
@@ -110,3 +134,34 @@ def test_workspace(saved, tmp_path):
     rows = json.loads(raw)
     assert [r["cycle"] for r in rows] == [4, 5, 13, 19]
     assert rows[-1]["origin"] == ["origin:d020", "--cycle", "19"]
+
+
+@needs_roms
+def test_drive_and_host_fetches(write, tmp_path):
+    folder = str(tmp_path / "withdrive")
+    program = _program(write, " lda #3\n sta $4000")
+    code, _, err = run_cli(
+        "dis", *program, "--drive", "8:1541", "--run", "--access-log", "--save", folder
+    )
+    assert code == 0, err
+    for unit in (0, 8):
+        code, out, err = run_cli(
+            "timeline", folder, "--kind", "fetch", "--unit", str(unit), "--last", "--json"
+        )
+        assert code == 0, err
+        (row,) = json.loads(out)
+        assert row["unit"] == unit and row["instruction"]
+        assert (row["cycle"] == row["local"]) == (unit == 0)
+
+
+def test_simultaneous_dma_and_fetch(saved, capsys):
+
+    _, data = timeline.snapshot.restore(saved)
+    data.transfers.external = np.array(
+        [(8, 0x400, 0, 9, 5, 0, smc.WRITERS.index("reu_dma"), 0)], smc.WRITE_FIELDS
+    )
+    _record(timeline.Path(saved), data)
+    assert timeline.main([saved, "--kind", "all", "--cycles", "8", "--json"], "timeline") == 0
+    dma, fetch = json.loads(capsys.readouterr().out)
+    assert dma["kind"] == "dma" and dma["changed"] and "origin" not in dma
+    assert fetch["instruction"] == "INC $0400" and fetch["generation"] == 1
