@@ -15,12 +15,12 @@ jennings-handler dis game.prg --run --frames 100 --stages
 | Task | Guide |
 |---|---|
 | Open a PRG, snapshot, cartridge or archive | [Inputs](docs/usage.md#inputs) · [Identify players and packers](docs/usage.md#identify-players-and-packed-programs) |
-| Recover unpacked code and track changes | [Run and stages](docs/usage.md#--run) · [Instruction history](docs/analysis.md#instruction-history) · [Search memory and find writers](docs/usage.md#queries-over-the-run) |
+| Recover unpacked code and track changes | [Unpack](docs/recovery.md) · [Run and stages](docs/usage.md#--run) · [Instruction history](docs/analysis.md#instruction-history) · [Search memory and find writers](docs/usage.md#queries-over-the-run) |
 | Explore a listing | [Linked HTML and graphs](docs/usage.md#linked-listings-and-graphs) · [Symbols and annotations](docs/usage.md#live-disassembly-and-symbols) |
-| Debug the C64 or a drive | [Breakpoints and reverse steps](docs/usage.md#debug) · [Drive CPUs](docs/usage.md#drive-cpus) · [VICE](docs/usage.md#vice-and-native-monitor-sessions) |
+| Debug the C64 or a drive | [DAP](docs/dap.md) · [Breakpoints and reverse steps](docs/usage.md#debug) · [Drive CPUs](docs/usage.md#drive-cpus) · [VICE](docs/usage.md#vice-and-native-monitor-sessions) |
 | Trace a pixel to code | [Render a frame](docs/usage.md#display-a-vic-ii-frame) · [Inspect VIC-II fetches](docs/usage.md#raster-evidence-in-program-listings) |
 | Inspect media and expansion memory | [Disk surveys](docs/usage.md#disk-survey) · [Tracks](docs/usage.md#track-map) · [REU and tape](docs/usage.md#expansion-memory-and-tape-files) |
-| Explain behaviour and compare runs | [Proof queries](docs/analysis.md#proof-queries) · [Snapshots](docs/analysis.md#snapshots) · [Scriptable predicates](docs/ask-reduce.md) |
+| Explain behaviour and compare runs | [Timeline and comparison](docs/timeline.md) · [Routines](docs/routine.md) · [Proof queries](docs/analysis.md#proof-queries) · [Snapshots](docs/analysis.md#snapshots) · [Scriptable predicates](docs/ask-reduce.md) |
 | Analyse SID tunes | [Tables](docs/analysis.md#sid-memory-evidence) · [Access slots and voices](docs/analysis.md#access-slots-and-sid-voices) · [Register traces](docs/analysis.md#sid-register-writes) · [Reduction](docs/ask-reduce.md#reduce-and-replay) · [HVSC checks](docs/hvsc.md) |
 
 ## Development

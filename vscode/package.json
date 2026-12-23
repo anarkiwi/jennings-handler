@@ -1,0 +1,40 @@
+{
+  "name": "jennings-handler",
+  "displayName": "Jennings C64 Debugger",
+  "version": "0.38.0",
+  "publisher": "local",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Debuggers"],
+  "contributes": {
+    "debuggers": [{
+      "type": "jennings",
+      "label": "Jennings C64",
+      "program": "./adapter",
+      "configurationAttributes": {
+        "launch": {
+          "required": ["program"],
+          "properties": {
+            "program": { "type": "string", "description": "C64 image path" },
+            "entry": { "type": "string", "description": "Hexadecimal entry PC" },
+            "file": { "type": "string", "description": "Member inside an archive or disk" },
+            "kind": { "enum": ["prg", "vsf", "dump", "raw"] },
+            "base": { "type": "string", "description": "Raw load address in hex" },
+            "song": { "type": "integer", "minimum": 1 },
+            "stopOnEntry": { "type": "boolean", "default": true },
+            "symbols": { "type": "array", "items": { "type": "string" } },
+            "stub": { "type": "boolean" },
+            "drives": { "type": "array", "items": { "type": "string" } },
+            "noDrive": { "type": "boolean" }
+          }
+        }
+      },
+      "initialConfigurations": [{
+        "name": "Debug C64 image",
+        "type": "jennings",
+        "request": "launch",
+        "program": "${workspaceFolder}/demo.prg",
+        "stopOnEntry": true
+      }]
+    }]
+  }
+}

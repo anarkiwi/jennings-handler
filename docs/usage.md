@@ -29,11 +29,9 @@ row at each matching address when present. Multiple matches remain separate.
   data. JSON reports the variant, evidence, address, output start and output length.
   The SFX output range describes the largest contiguous block written during extraction.
   Custom stubs and other protocols can go unrecognized.
-- For standalone [Pucrunch](https://github.com/mist64/pucrunch/blob/master/pucrunch.c)
-  `-c0` streams, identification checks the `pu` header, coding parameters,
-  packed extent and end marker. JSON reports the declared output start.
-  This structural check does not decompress the payload or identify
-  self-extracting Pucrunch programs.
+- [Unpack](recovery.md) decodes Pucrunch streams and recognizes C64
+  self-extractors from Pucrunch, ByteBoozer 2 and TSCrunch. Supply an
+  explicit format to recover Doynamite or other headerless streams.
 
 ## Inputs
 
@@ -1069,7 +1067,7 @@ Use `debug IMAGE --reu FILE` or `serve IMAGE --reu FILE` to attach a raw
 `reu dis BANK LO HI` inspect an inclusive hexadecimal range within one
 64 KiB bank. Disassembly uses the offsets within that bank as CPU addresses.
 
-`tape list IMAGE` shows KERNAL, Turbo Tape 250, Bleepload and Bleepload Special files and unreadable sections in tape order.
+`tape list IMAGE` shows KERNAL, Turbo Tape 250, Bleepload, Bleepload Special, Ace of Aces, US Gold, Freeload, Flashload and Atlantis files and unreadable sections in tape order.
 `tape analyse IMAGE` includes the ten most common full-wave lengths in cycles.
 `tape extract IMAGE --out NEWDIR` writes complete programs with load addresses
 using numeric filenames corresponding to the listing. Unknown pulses remain

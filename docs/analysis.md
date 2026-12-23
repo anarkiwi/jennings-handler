@@ -180,16 +180,20 @@ during that execution. In JSON, `inputs[].definition` refers to another node
 by ID. A null link ends at an operand, a read without an established writer,
 an incoming register or a transfer without enough evidence. Device reads,
 intervening external writes and unavailable stack effects stop the relevant
-path. The graph follows explicit values and excludes address and control
-dependencies.
+path. Use `--addressed` to follow pointer and index inputs and `--control`
+to include branch predicates up to joins inferred from the observed graph.
+These dependencies describe the recorded execution. Use `--cycle N` for
+one exact store cycle, or `--frame N` for the last store in a raster frame.
+The [timeline](timeline.md) lists the available cycles and frames.
 
-For a SID select one song. A hosted play or init call starts a fresh trace
-for provenance because the host sets registers on entry. Interrupt-driven
-tunes use continuous execution through the last complete frame and verify
+For a SID select one song. Hosted calls use frame 0 for init and number
+play calls from 1. Register and branch evidence stops at host entries.
+RAM definitions can reach back through previous play calls and init.
+Interrupt-driven tunes use continuous execution through the last complete frame and verify
 SID writes against a separate playback. Use `--frames` to bound observation.
 
 Program snapshots retain this optional evidence with `--access-log`.
-The full log and live origin queries use memory proportional to execution
+Keep `access.bin` with the snapshot. Live origin queries use memory proportional to execution
 length. Start with a short run. Live program access queries retain only
 transfers at the requested address.
 

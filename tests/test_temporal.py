@@ -1,6 +1,7 @@
 """Per-cycle memory selections and dynamic definitions."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from test_sidtrace import interrupt_sid
 from vagrant_moses import smc
 from vagrant_moses.machine import ACCESS_DTYPE, HISTORY_DTYPE, Machine
 
-from jennings_handler import temporal
+from jennings_handler import accessfile, temporal
 
 
 def _program(write, body):
@@ -139,12 +140,11 @@ def test_dummy_store(write):
     assert origin["definitions"][0]["inputs"][0]["read"] == read
 
 
-def test_late_pointer_read():
+def test_late_pointer_read(tmp_path):
     machine = Machine()
     history = np.empty(0, HISTORY_DTYPE)
     recorder = temporal.Recorder()
     empty = np.empty(0, smc.WRITE_FIELDS)
-    recorder(machine, history, np.empty(0, ACCESS_DTYPE), empty)
     writes = np.zeros(6, smc.WRITE_FIELDS)
     writes["cycle"] = [1, 2, 3, 4, 5, 6]
     writes["addr"] = [0xDD02, 0xDD00, 0xD011, 0xD018, 0xD015, 0x47F8]
@@ -154,9 +154,55 @@ def test_late_pointer_read():
     events["cycle"] = [9, 7, 8, 30000]
     events["addr"] = [0x4400, 0x80, 0x81, 0x6000]
     events["dummy"][0] = True
-    recorder(machine, history, events[:1], writes)
-    recorder(machine, history, events[1:], empty)
+
+    def submit(consumer):
+        consumer(machine, history, np.empty(0, ACCESS_DTYPE), empty)
+        consumer(machine, history, events[:1], writes)
+        consumer(machine, history, events[1:], empty)
+
+    submit(recorder)
     trace = recorder.data()
     assert trace.events["addr"].tolist() == [0x80, 0x81, 0x4400, 0x6000]
     assert trace.roles["screen text"].tolist() == [2]
     assert trace.roles["sprite 0 data"].tolist() == [3]
+    args = SimpleNamespace(access_log=True, save=tmp_path, analysis=SimpleNamespace())
+    with accessfile.capture(args, None) as disk:
+        submit(disk)
+    restored = accessfile.restore(tmp_path, args.analysis.transfer_file)
+    np.testing.assert_array_equal(trace.events, restored.events)
+    for key, indices in trace.roles.items():
+        np.testing.assert_array_equal(restored.roles.get(key, []), indices)
+
+
+@needs_roms
+def test_hosted_origins(write):
+    code, _ = acme.assemble("""*=$1000
+    lda #7
+    sta $1101
+    rts
+    ldx #1
+    inc $1100,x
+    lda $1100,x
+    beq done
+    sta $d400
+done rts
+""")
+    path = write("table.sid", sid(image=code, play=0x1006))
+    args = [path, "origin:d400", "--frames", "3"]
+    result = _why(*args, "--frame", "2", "--addressed", "--control")
+    assert result["store"]["value"] == 9
+    code = [n["instruction"] for n in result["definitions"]]
+    assert "LDA #$07" in code and "LDX #$01" in code and any(x.startswith("BEQ") for x in code)
+    assert code.count("INC $1100,X") == 2
+    exact = _why(*args, "--cycle", str(result["store"]["cycle"]))
+    assert exact["store"] == result["store"]
+    assert "outside" in run_cli("why", *args, "--frame", "5")[2]
+
+
+@needs_roms
+def test_raster_selection(write):
+    args = _program(write, " lda $d012\n sta $0400")
+    store = _why(*args, "origin:0400")["store"]
+    report = _why(*args, "origin:0400", "--frame", str(store["frame"]))
+    assert report["definitions"][1]["inputs"][0]["boundary"] == "vic"
+    assert "require origin" in run_cli("why", *args, "access:0400", "--cycle", "5")[2]
