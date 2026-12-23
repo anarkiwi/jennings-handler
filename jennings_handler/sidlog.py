@@ -8,22 +8,6 @@ from vagrant_moses import kernal, memmap
 from vagrant_moses.machine import Machine, NativeSid
 
 
-class _Frames(freerun._Host):  # pylint: disable=protected-access
-    marks = None
-    init = None
-
-    def _enter(self, mc, call):
-        if call is self.repeat:
-            self.marks.append(mc.cycle)
-        else:
-            self.init = mc.cycle
-            mc.clear_last_load()
-        super()._enter(mc, call)
-
-    def _site(self, mc, pc):
-        self.marks.append(mc.cycle)
-
-
 def devices(img):
     """SID bases and models in header order."""
     return tuple(zip(img.header.get("sids", ["$D400"]), img.header.get("models", [0])))
@@ -61,28 +45,6 @@ def _boot(img, ntsc, log_pc, media=None):
     return machine, chips
 
 
-def _free(machine, chips, frames, frame_pc, progress, absolute):
-    """:func:`record` of a run that makes no call, from where ``machine`` is."""
-    host = _Frames(machine, None, None, [], None, freerun.frame_cycles(machine.ntsc), None)
-    host.marks = []
-    host.arm([] if frame_pc is None else [frame_pc])
-    begin = host.init = machine.cycle
-    host.go(begin + (frames + 1) * host.every, desc="sidtrace" if progress else None)
-    return _framed(machine, chips, host, begin, frames, frame_pc is None, absolute)
-
-
-def _framed(machine, chips, host, begin, frames, by_irq, absolute):
-    """The writes of ``chips`` grouped by frame from ``host``'s marks, or ``by_irq`` from the
-    VIC's interrupt entries."""
-    marks = host.marks
-    if by_irq:
-        marks = [c for c, event in machine.events if c >= begin and event == "video_irq_entry"]
-    if len(marks) < frames:
-        raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
-    writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
-    return group(writes, [host.init, *marks], frames, absolute)
-
-
 def writes_for_chip(base, chip):
     for cycle, reg, value, *pc in chip.drain_writes():
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
@@ -102,6 +64,7 @@ def record(
     detail,
     media=None,
     absolute=False,
+    capture=None,
 ):
     """Return init and play frames. The SID clock counts PHI1 cycles; with ``detail`` each
     write carries the instruction PC and most recent data-load address
@@ -112,31 +75,37 @@ def record(
     period = freerun.frame_cycles(ntsc)
     machine, chips = _boot(img, ntsc, detail, media)
     peripherals.prepare(machine, inputs, drives)
-    if start is None:
-        return _free(machine, chips, frames, frame_pc, progress, absolute)
-    first = freerun.Call(start)
+    first = None if start is None else freerun.Call(start)
     repeat = None
     if play is not None:
         if img.kind == "psid":
             freerun.mask(machine)
         first = freerun.Call(start, song - 1, img.ports[start], True)
         repeat = freerun.Call(play, 0, img.ports[play], True)
-    idle = freerun._idle(machine, img.merged())  # pylint: disable=protected-access
-    freerun._loop(machine, idle)  # pylint: disable=protected-access
     cia = play is not None and song in getattr(img, "cia_songs", ())
-    every = kernal.jiffy if cia else period
-    host = _Frames(machine, {"pc": idle}, idle, [first], repeat, every, None)
-    host.marks = []
-    host.arm([frame_pc] if play is None and frame_pc is not None else ())
-    begin = machine.cycle
-    plays = frames if play is not None else None
-    budget = (
-        (frames + 1) * period if plays is None else MAX_CYCLES + frames * (65536 if cia else period)
+    marks = []
+    host = freerun.FrameHost(
+        machine,
+        first=first,
+        segments=img.merged(),
+        repeat=repeat,
+        every=kernal.jiffy if cia else period,
+        site=frame_pc if play is None else None,
+        mark=lambda _, cycle: marks.append(cycle),
     )
-    host.go(begin + budget, desc="sidtrace" if progress else None, plays=plays)
-    if plays is not None and host.played < plays:
-        raise ValueError(f"completed {host.played} of {plays} play calls")
-    return _framed(machine, chips, host, begin, frames, play is None and frame_pc is None, absolute)
+    begin = machine.cycle
+    budget = (
+        (frames + 1) * period if play is None else MAX_CYCLES + frames * (65536 if cia else period)
+    )
+    host.run_frames(frames, budget=budget, desc="sidtrace" if progress else None, accesses=capture)
+    if play is None and frame_pc is None:
+        marks = [c for c, event in machine.events if c >= begin and event == "video_irq_entry"]
+    if len(marks) < frames:
+        raise ValueError(f"reached {len(marks)} of {frames} frames; check --frame-pc")
+    if capture is not None:
+        capture.calls = [host.init, *marks]
+    writes = merge(*(writes_for_chip(base, chip) for base, chip in chips.items()))
+    return group(writes, [host.init, *marks], frames, absolute)
 
 
 def group(writes, boundaries, frames, absolute=False):

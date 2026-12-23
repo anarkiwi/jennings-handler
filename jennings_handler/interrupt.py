@@ -110,12 +110,26 @@ def _writes(machine):
     return merge(*(sidlog.writes_for_chip(base, chip) for base, chip in machine.sids.items()))
 
 
-def record(img, frames, song, frame_pc, inputs, drives, progress, detail, absolute=False):
+def record(
+    img, frames, song, frame_pc, inputs, drives, progress, detail, absolute=False, capture=None
+):
     machine, start, cadence = _prepare(img, song, inputs, drives, detail)
+    replay = machine.clone() if capture is not None else None
     _watch(machine, detail)
     vectors = []
     marks, events = _boundaries(machine, cadence, frames, frame_pc, progress, vectors)
     writes = _writes(machine)
+    if replay is not None:
+        host = freerun.FrameHost(replay)
+        host.run_frames(
+            frames,
+            budget=marks[frames] - replay.cycle,
+            accesses=capture,
+            desc="origin" if progress else None,
+        )
+        writes = list(writes)
+        if list(_writes(replay)) != [w for w in writes if w[0] < marks[frames]]:
+            raise ValueError("SID writes differ during access replay")
     if detail:
         writes = _attribute(writes, events, vectors)
     return sidlog.group(writes, [start, *marks], frames, absolute)

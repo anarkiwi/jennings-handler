@@ -150,6 +150,49 @@ certified song evidence, then synthetic, then observed. Synthetic stores
 excluded from the proof join remain visible in `left_out`. Saved runs
 answer the same queries from their retained facts without replay.
 
+## CPU accesses and value provenance
+
+```sh
+jennings-handler why demo.prg access:4400 --frames 4
+jennings-handler why demo.prg origin:d020 --frames 4 --json
+jennings-handler dis demo.prg --run --frames 4 --save build/run --access-log
+jennings-handler why build/run origin:d020
+jennings-handler why tune.sid origin:d400 --song 1 --frames 8
+```
+
+For a program, `access:ADDR` lists CPU data transfers at a bus address in
+cycle order. Each record gives the instruction PC and start cycle, physical
+chip, mapping, byte, direction, dummy flag and absolute beam position.
+Interrupt entry uses opcode 256. Instruction fetches, DMA and host edits
+are outside this stream. For a SID, [`access:PC`](#access-slots-and-sid-voices)
+retains its instruction-based meaning.
+
+Display roles use VIC-II and CIA2 registers and sprite pointers immediately
+before each transfer. A byte can have several roles. The roles describe
+selected memory. Use [pixel evidence](usage.md#raster-evidence-in-program-listings)
+to establish what the display fetched.
+
+`origin:ADDR` explains the last non-dummy CPU instruction store to that bus
+address. Check the reported chip when RAM and a device share an address.
+The numbered definitions follow registers, flags, arithmetic, stack transfers
+and RAM loads back to earlier stores. Each instruction uses the bytes fetched
+during that execution. In JSON, `inputs[].definition` refers to another node
+by ID. A null link ends at an operand, a read without an established writer,
+an incoming register or a transfer without enough evidence. Device reads,
+intervening external writes and unavailable stack effects stop the relevant
+path. The graph follows explicit values and excludes address and control
+dependencies.
+
+For a SID select one song. A hosted play or init call starts a fresh trace
+for provenance because the host sets registers on entry. Interrupt-driven
+tunes use continuous execution through the last complete frame and verify
+SID writes against a separate playback. Use `--frames` to bound observation.
+
+Program snapshots retain this optional evidence with `--access-log`.
+The full log and live origin queries use memory proportional to execution
+length. Start with a short run. Live program access queries retain only
+transfers at the requested address.
+
 ## Control flow
 
 ```sh

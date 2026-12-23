@@ -30,9 +30,8 @@ def starts(img, init, play, songs, volatile, *, traces=None, limit=provenance.MA
         rec = smc.Recorder(m, bytes(m.ram))
         tracer = smc.Tracer(rec, smc.trace_table(), HOME, volatile[0])
         rec.begin()
-        # pylint: disable=protected-access
-        host = freerun._Host(m, None, HOME, [], rec=rec, tracer=tracer)
-        host._enter(m, freerun.Call(pc, a, img.ports[pc], True))
+        host = freerun.FrameHost(m, idle=HOME, recorder=rec, tracer=tracer)
+        host.enter(freerun.Call(pc, a, img.ports[pc], True))
         m.breakpoint(HOME)
         start = m.cycle
         m.run(start + limit)

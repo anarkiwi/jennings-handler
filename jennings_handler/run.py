@@ -308,7 +308,18 @@ def end_state(img, frames, progress=False, inputs=(), drives=()):
     return _replayed(freerun.states, img, frames, progress, inputs=inputs, drives=drives)[0]
 
 
-def stages(img, frames, progress=False, inputs=(), drives=(), end=False, *, bus=None, history=None):
+def stages(
+    img,
+    frames,
+    progress=False,
+    inputs=(),
+    drives=(),
+    end=False,
+    *,
+    bus=None,
+    history=None,
+    accesses=None,
+):
     """The ``freerun.Stage`` list of ``img``'s run of ``frames`` frames, cut at each first
     execution of a byte the run wrote, with ``inputs`` and ``drives``, as
     ``dejennings.listings`` takes it; with ``end``, ``(stages, state)``, ``state`` the run's
@@ -328,6 +339,7 @@ def stages(img, frames, progress=False, inputs=(), drives=(), end=False, *, bus=
         end=end,
         bus=bus,
         history=history,
+        accesses=accesses,
     )
 
 
@@ -756,18 +768,6 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     return [dejennings.Extent(**e) for e in lay.extents()]
 
 
-def _record(
-    img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_, absolute
-):
-    if interrupt_driven(img):
-        return _interrupt(
-            "record", img, frames, song, frame_pc, inputs, drives, progress, detail, absolute
-        )
-    return sidlog.record(
-        img, start, frames, song, play, frame_pc, inputs, drives, progress, detail, media_, absolute
-    )
-
-
 def sid_writes(
     img,
     frames,
@@ -779,6 +779,7 @@ def sid_writes(
     progress=False,
     include_init=False,
     absolute=False,
+    capture=None,
 ):
     """Group writes by frame, with relative cycles or absolute machine clocks."""
     if frames < 1:
@@ -790,20 +791,37 @@ def sid_writes(
         songs(img, [song])
         start, play = _at(img, "init"), _at(img, "play")
     try:
-        rows = _record(
-            img,
-            start,
-            frames,
-            song,
-            play,
-            frame_pc,
-            timed.scheduled(run_inputs(img, inputs), img.header.get("clock") == "NTSC"),
-            drives,
-            progress,
-            detail,
-            _media(img),
-            absolute,
-        )
+        events = timed.scheduled(run_inputs(img, inputs), img.header.get("clock") == "NTSC")
+        if interrupt_driven(img):
+            rows = _interrupt(
+                "record",
+                img,
+                frames,
+                song,
+                frame_pc,
+                events,
+                drives,
+                progress,
+                detail,
+                absolute,
+                capture,
+            )
+        else:
+            rows = sidlog.record(
+                img,
+                start,
+                frames,
+                song,
+                play,
+                frame_pc,
+                events,
+                drives,
+                progress,
+                detail,
+                _media(img),
+                absolute,
+                capture,
+            )
     except (RomFetchError, RuntimeError, ValueError) as e:
         raise RunError(str(e)) from e
     return rows if include_init else rows[1:]

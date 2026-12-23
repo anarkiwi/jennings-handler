@@ -902,6 +902,20 @@ track and sector of each entry.
 name on disk is the uppercase input stem, up to 16 PETSCII bytes. P00 takes
 one PRG. An existing destination is never overwritten.
 
+## Source dialects
+
+```sh
+jennings-handler dis game.prg --source --check > game.a
+jennings-handler dis game.prg --source --dialect 64tass > game.asm
+jennings-handler dis game.prg --source --dialect kickass > game.asm
+jennings-handler dis game.prg --source --dialect ca65 > game.s
+```
+
+ACME is the default and supports `--check`. Each other dialect needs a
+single listing with disjoint load ranges. The dejennings
+[source guide](https://github.com/anarkiwi/dejennings/blob/v0.8.0/docs/api.md#source-dialects)
+covers relocation, byte-preserving encodings and the ca65 linker configuration.
+
 ## Inline data after JSR
 
 `dis` uses dejennings to follow a callee that pulls its return address and
@@ -911,11 +925,11 @@ or follows a consumed frame's jump. Each call to the same routine can skip
 a different amount of data. Use `dis IMAGE --source --check` to verify the
 generated ACME against the original bytes.
 
-The analysis follows a single provable path over visible, immutable input.
-A nested helper can read the payload through a shared pointer when each
-return frame and continuation is unambiguous. An unknown branch, repeated
-state, unsupported stack operation or mutable input preserves ordinary fallthrough. Other entry
-points and observed instruction starts still take precedence.
+The analysis follows alternative paths over visible immutable bytes,
+including nested helpers that share a pointer. Each path keeps its own
+stack and scratch memory. The listing retains all proven continuations.
+If any path cannot be established, ordinary fallthrough remains. Other
+entry points and observed instruction starts still take precedence.
 
 ## Reading observed data types
 
@@ -934,7 +948,8 @@ mode the matrix supplies colours and the bitmap covers 8000 bytes. Only
 accessed RAM bytes receive these roles. The VIC's character ROM windows and
 unused padding are excluded. Stage listings use the registers at each
 stage's cut. These labels describe the selected memory at that snapshot.
-They cannot establish which video configuration was active at each CPU access.
+For the layout at each access, use [`why IMAGE access:ADDR`](analysis.md#cpu-accesses-and-value-provenance).
+Use `why IMAGE origin:ADDR` for the data behind a store.
 Colour RAM annotations require an observed I/O access, so a write to underlying
 RAM alone does not qualify.
 

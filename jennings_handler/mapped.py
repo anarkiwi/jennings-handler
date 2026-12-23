@@ -46,8 +46,7 @@ def _play(img, image, pc, count, regs=None, sample=None, watch=()):
     rec = smc.Recorder(m, image)
     tracer = smc.Tracer(rec, smc.trace_table(), HOME, run.VOLATILE[0])
     tracer.track_operands(sample)
-    # pylint: disable=protected-access
-    host = freerun._Host(m, None, HOME, [], rec=rec, tracer=tracer)
+    host = freerun.FrameHost(m, idle=HOME, recorder=rec, tracer=tracer)
     call = freerun.Call(pc)
     played = 0
     jumps = set()
@@ -70,9 +69,7 @@ def _play(img, image, pc, count, regs=None, sample=None, watch=()):
             rec.next_call()
         else:
             rec.begin()
-        host._enter(machine, call)
-        host.phased.clear()
-        host.hosted.clear()
+        host.enter(call)
         rec.deadline = machine.cycle + facts.MAX_CYCLES
         played += 1
         return True

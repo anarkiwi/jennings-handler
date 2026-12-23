@@ -136,7 +136,14 @@ def save_command(argv, prog, front):
         full = SimpleNamespace(
             **(
                 vars(args)
-                | {"source": False, "ranges": [], "no_bytes": False, "html": False, "dot": None}
+                | {
+                    "source": False,
+                    "dialect": "acme",
+                    "ranges": [],
+                    "no_bytes": False,
+                    "html": False,
+                    "dot": None,
+                }
             )
         )
         with contextlib.redirect_stdout(output):
