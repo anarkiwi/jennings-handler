@@ -22,7 +22,7 @@ from dejennings.cli import main as dejennings_main
 
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
-from . import disk, identify, run, workers
+from . import digi, disk, identify, run, workers
 from . import remote, inspection, extract, accessfile, compare, timeline, dap, unpack
 from .load import load, load_run
 
@@ -403,6 +403,7 @@ COMMANDS = {
     "serve": (serve, "serve the machine to VICE binary-monitor clients"),
     "diff": (snapshot, "compare two saved runs"),
     "sidtrace": (sidtrace, "trace or compare SID writes per frame"),
+    "digi": (digi, "measure SID sample streams and export timed writes, trace CSV and PCM"),
     "ask": (ask, "answer a question by exit status"),
     "reduce": (reduce, "minimize a SID under a test command"),
 }

@@ -8,7 +8,7 @@ from pathlib import Path
 from operator import itemgetter
 
 from awhbitahl import freerun, peripherals, trace
-from pysidtracker.irqhost import _boot, _resolve_ntsc, host_cadence
+from pysidtracker.irqhost import boot, resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
 from pysidtracker.errors import SidError
 from pysidtracker.image import SidImage
@@ -85,11 +85,11 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
 
 def _boot_song(img, song, detail):
     image = SidImage.from_bytes(img.sid)
-    ntsc, tune_ntsc = _resolve_ntsc(image, None)
+    ntsc, tune_ntsc = resolve_ntsc(image, None)
     chips = sidlog.make_chips(sidlog.devices(img), detail)
     machine = Machine(ntsc=ntsc, sids=chips)
     poweron = poweron_writes() if image.header.is_rsid else None
-    start, _ = _boot(machine, image, song - 1, tune_ntsc, poweron)
+    start, _ = boot(machine, image, song - 1, tune_ntsc, poweron)
     return machine, start
 
 
