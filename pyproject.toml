@@ -31,7 +31,7 @@ dependencies = [
     "numpy>=1.24",
     "networkx>=3",
     "pynuvie>=0.1.0",
-    "vice-driver[numpy]>=0.10.0",
+    "vice-driver[numpy]>=0.11.1",
     "tqdm>=4.60",
 ]
 
