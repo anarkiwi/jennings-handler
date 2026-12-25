@@ -1,0 +1,311 @@
+"""The routine a tune without a play address plays from: found in its interrupts' call tree and
+kept only where calling it alone, from the RAM of its first call and given what the machine read
+from its devices, repeats the machine's SID writes."""
+
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from itertools import product
+from types import SimpleNamespace
+
+import numpy as np
+from awhbitahl.components import MAX_CYCLES
+from jennings.devices.mpu6502 import MPU
+from jennings.memory import ObservableMemory
+from vagrant_moses import cartridge, memmap
+from vagrant_moses.machine import ACCESS_CHIPS
+
+from . import activation, interrupt, sidlog
+
+__all__ = ["CALLS", "Player", "find"]
+
+#: Video frames looked at from the end of init, and those compared at a time.
+WINDOW, CHUNK = 250, 100
+#: Calls compared by default, and the video frames each may take to come.
+CALLS, PATIENCE = 300, 4
+#: Instructions and data accesses a window holds at most.
+HISTORY = 1 << 23
+#: Where the handler's caller goes: the stack page below any the calls reach.
+STUB = 0x0110
+#: The pages a ROM can cover.
+BANKED = (0xA000, 0xB000, 0xE000, 0xF000)
+DEVICES = range(0xD000, 0xE000)
+#: The access log's chips that are devices, and the registers of a SID that are written.
+CHIPS = [ACCESS_CHIPS.index(c) for c in ("vic", "sid", "colour", "cia1", "cia2", "io1", "io2")]
+SID = ACCESS_CHIPS.index("sid")
+REGISTERS, SPAN = 25, 32
+INTERRUPT = np.dtype([("op", "u2"), ("start", "u8"), ("nmi", "?")])
+
+
+@dataclass(frozen=True)
+class Player:  # pylint: disable=too-many-instance-attributes
+    """``kind`` is ``subroutine`` (``entry`` returns by RTS) or ``handler`` (``entry`` is a
+    caller in ``image`` that enters the handler as the CPU does), else why there is none:
+    ``silent``, ``jammed``, ``foreground`` (code outside interrupts writes the SID),
+    ``sources`` (an NMI and an IRQ do) or ``differs`` (at call ``first``). ``image`` is the
+    memory the CPU reads at the first call, ``registers`` its A, X, Y and P then, ``sid`` the
+    ``(address, value)`` each SID register was last set to before it, ``writes`` the
+    ``(address, value)`` SID writes of each call, ``period`` the mean cycles from one call to
+    the next and ``reads`` the device addresses the calls load."""
+
+    kind: str
+    entry: int | None = None
+    handlers: tuple = ()
+    image: bytes | None = None
+    registers: tuple = ()
+    sid: tuple = ()
+    calls: int = 0
+    writes: tuple = ()
+    period: float = 0
+    reads: tuple = ()
+    first: int | None = None
+
+    def __bool__(self):
+        return self.kind in ("subroutine", "handler")
+
+
+def _window(machine):
+    """The history and activations of :data:`WINDOW` frames, the SID writes in them up to the
+    last one the foreground makes, the first of them the volume the driver sets, and those after
+    it. The machine's events are those since its boot."""
+    begin = machine.cycle
+    machine.history_arm(HISTORY)
+    machine.run(begin + WINDOW * memmap.video(machine.ntsc).cycles_per_frame)
+    history = machine.history_array()
+    machine.history_disarm()
+    entered = [
+        (256, cycle, name == "nmi_entry")
+        for cycle, name in machine.events
+        if name.endswith("_entry") and cycle >= begin
+    ]
+    trace = SimpleNamespace(history=history, events=np.array(entered, INTERRUPT), calls=[])
+    writes = [w for w in sidlog.drain_writes(machine) if w[0] >= begin]
+    frames = _frames(machine.events, [w[0] for w in writes])
+    outside = np.flatnonzero(frames == 0)
+    cut = int(outside[-1]) + 1 if len(outside) else 0
+    return history, activation.collect(trace), writes[:cut], writes[cut:]
+
+
+def _held(writes):
+    """``{address: value}`` of the registers the SID `writes` leave."""
+    return {memmap.SID_BASE + at: value for _, at, value in writes}
+
+
+def _installed(history, start):
+    """The PC of the first instruction from `start` on that runs from RAM: what the tune put
+    in the vector, past any ROM dispatch."""
+    for row in history[start:]:
+        pc, mapping = int(row["pc"]), int(row["mapping"])
+        if cartridge.chip_at(pc, mapping & 7, mapping)[0] == "ram":
+            return pc
+    return None
+
+
+def _handlers(history, calls, nmi):
+    """The handlers installed for the interrupts among `calls` that are NMIs, or are not."""
+    starts = [c.start for c in calls if c.trigger is not None and bool(c.trigger["nmi"]) == nmi]
+    return tuple(sorted({_installed(history, start) for start in starts} - {None}))
+
+
+def _within(calls, owner):
+    """``(the interrupt holding activation `owner` or None, the outermost subroutine it called
+    on the way or None)``."""
+    top = None
+    while owner >= 0:
+        call = calls[owner]
+        if call.trigger is not None:
+            return call, top
+        if call.kind == "jsr":
+            top = call.entry
+        owner = call.parent
+    return None, top
+
+
+def _writers(history, calls, writes):
+    """``{whether an NMI: {its outermost subroutine or None}}`` of the SID writes, those of an
+    interrupt entered before the history aside."""
+    starts, owners = np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+    at = history["cycle"].searchsorted([w[0] for w in writes], "right") - 1
+    found = defaultdict(set)
+    for owner in np.unique(owners[starts.searchsorted(at, "right") - 1]).tolist():
+        irq, top = _within(calls, owner)
+        if irq is not None:
+            found[bool(irq.trigger["nmi"])].add(top)
+    return found
+
+
+def _view(machine):
+    """The memory the CPU reads, with the RAM under the devices."""
+    out = bytearray(machine.ram)
+    for base in BANKED:
+        out[base : base + 0x1000] = bytes(machine.pages[base >> 12][base : base + 0x1000])
+    return out
+
+
+def _caller(image, vector, status):
+    """Put a routine at :data:`STUB` that enters the handler `vector` holds as an interrupt of
+    code with flags `status` does, and whose RTI returns to an RTS."""
+    back = STUB + 14
+    pushes = (b for v in (back >> 8, back & 255, status & 0xEF | 0x20) for b in (0xA9, v, 0x48))
+    image[STUB : back + 1] = bytes([*pushes, 0x78, 0x6C, vector & 255, vector >> 8, 0xEA, 0x60])
+    return STUB
+
+
+def _alone(image, registers, entry, calls, sids):
+    """``(writes of each call to `sids`, device addresses loaded)`` of `entry` called from
+    `registers` once for each of `calls`, the ``(pc, address, value)`` device loads it is given.
+    The writes end at a call that does not return or loads what the machine did not."""
+    memory = ObservableMemory(subject=bytearray(image))
+    mpu = MPU(memory=memory)
+    _, mpu.x, mpu.y, mpu.p = registers
+    out, writes, inputs, missing, reads = [], [], defaultdict(deque), [], set()
+
+    def load(address):
+        given = inputs[mpu.pc, address]
+        reads.add(address)
+        if given:
+            return given.popleft()
+        missing.append((mpu.pc, address))
+        return None
+
+    memory.subscribe_to_read(DEVICES, load)
+    memory.subscribe_to_write(DEVICES, lambda address, value: writes.append((address, value)))
+    for rows in calls:
+        inputs.clear()
+        writes.clear()
+        for pc, address, value in rows:
+            inputs[pc, address].append(value)
+        depth = mpu.sp
+        mpu.run_to_rts(entry, 0, MAX_CYCLES)
+        if missing or mpu.sp != depth:
+            break
+        out.extend(_sounds(writes, sids, (0, len(writes))))
+    return out, tuple(sorted(reads))
+
+
+def _sounds(writes, sids, bounds):
+    """Those of the ``(address, value)`` device `writes` between consecutive `bounds` that set a
+    register of a SID: of the one that fills $D400-$D7FF or those based at `sids`."""
+    return [
+        [
+            (a, v)
+            for a, v in writes[start:stop]
+            if a % SPAN < REGISTERS and (0xD400 <= a < 0xD800 or a - a % SPAN in sids)
+        ]
+        for start, stop in zip(bounds, bounds[1:])
+    ]
+
+
+def _frames(events, cycles):
+    """The interrupt running at each of `cycles`, as its number among `events`; 0 for none."""
+    at, frames, stack, count = [0], [0], [0], 0
+    for cycle, name in events:
+        if name.endswith("_entry"):
+            count += 1
+            stack.append(count)
+        elif name == "rti" and len(stack) > 1:
+            stack.pop()
+        else:
+            continue
+        at.append(cycle)
+        frames.append(stack[-1])
+    return np.array(frames)[np.searchsorted(at, cycles, "right") - 1]
+
+
+def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many-locals
+    """``(image, registers, SID registers set before them, device loads of each call, writes of
+    each to `sids`, whether code outside interrupts makes any, mean cycles between them)`` of
+    the machine's first `count` calls of `entries` that are followed by another: every run of a
+    subroutine, of a `handler` the first in an interrupt. A load is of the call whose interrupt
+    makes it, a write of the latest call."""
+    frame = memmap.video(machine.ntsc).cycles_per_frame
+    end = machine.cycle + (WINDOW + PATIENCE * count) * frame
+    stops = [machine.breakpoint(entry) for entry in entries]
+    machine.run(end)
+    for stop in stops:
+        machine.clear_breakpoint(stop)
+    cpu = machine.mpu
+    held = _held(sidlog.drain_writes(machine))
+    first = _view(machine), (cpu.a, cpu.x, cpu.y, cpu.p), held
+    marks, rows = [machine.cycle], []
+    machine.set_trap(lambda mc: marks.append(mc.cycle), set(entries))
+    machine.access_arm(HISTORY)
+    calls = np.array(marks)
+    while len(calls) <= count and machine.cycle < end and not machine.jammed:
+        machine.run(min(end, machine.cycle + CHUNK * frame))
+        log, _ = machine.access_array()
+        under = ~log["write"] & np.isin(log["addr"], DEVICES)
+        rows.append(log[(np.isin(log["chip"], CHIPS) | under) & ~log["dummy"]])
+        calls, frames = np.array(marks), _frames(machine.events, marks)
+        if handler:
+            _, taken = np.unique(frames, return_index=True)
+            taken.sort()
+            calls, frames = calls[taken], frames[taken]
+    count = min(count, len(calls) - 1)
+    if not count:
+        return *first, [], [], False, 0
+    rows = np.concatenate(rows)
+    rows = rows[rows["cycle"] < calls[-1]]
+    sounds = rows[rows["write"]]
+    audible = sounds[(sounds["cycle"] >= calls[0]) & (sounds["chip"] == SID)]
+    outside = bool((_frames(machine.events, audible["cycle"]) == 0).any())
+    bounds = sounds["cycle"].searchsorted(calls[: count + 1]).tolist()
+    sounds = _sounds(sounds[["addr", "value"]].tolist(), sids, bounds)
+    order = np.lexsort((calls, frames))
+    keys = frames[order] * end + calls[order]
+    loads = rows[~rows["write"]]
+    within = _frames(machine.events, loads["cycle"])
+    slot = keys.searchsorted(within * end + loads["cycle"], "right") - 1
+    owner = np.where((slot >= 0) & (frames[order][slot] == within), order[slot], -1)
+    given = [[] for _ in calls]
+    for call, row in zip(owner.tolist(), loads[["pc", "addr", "value"]].tolist()):
+        if call >= 0:
+            given[call].append(row)
+    period = float(calls[count] - calls[0]) / count
+    return *first, given[:count], sounds, outside, period
+
+
+def _attempt(machine, held, entry, handlers, vector, count):
+    """The :class:`Player` of subroutine `entry`, or where it is None of the installed `handlers`
+    entered through `vector`, on a clone of `machine` whose SIDs were `held`."""
+    sids = set(machine.sids)
+    kind = "handler" if entry is None else "subroutine"
+    entries = handlers if entry is None else [entry]
+    got = _played(machine.clone(), entries, count, sids, entry is None)
+    image, registers, sid, loads, actual, outside, period = got
+    if entry is None:
+        entry = _caller(image, vector, registers[3])
+    writes, reads = _alone(image, registers, entry, loads, sids)
+    if not any(actual) or writes != actual:
+        same = (i for i, (a, b) in enumerate(zip(writes, actual)) if a != b)
+        first = next(same, len(writes))
+        why = "foreground" if outside else "differs" if any(actual) else "silent"
+        return Player(why, None, handlers, calls=len(actual), reads=reads, first=first)
+    sid = tuple({**held, **sid}.items())
+    calls = len(actual), tuple(map(tuple, actual)), period
+    return Player(kind, entry, handlers, bytes(image), registers, sid, *calls, reads)
+
+
+def find(img, song=1, count=CALLS):
+    """The :class:`Player` of 1-based `song` of a SID without a play address, compared with the
+    machine over `count` calls."""
+    machine, _ = interrupt.booted(img, song, False)
+    fresh = machine.clone()
+    begin = machine.cycle
+    history, calls, before, writes = _window(machine)
+    begin = before[-1][0] if before else begin
+    writers = _writers(history, calls, writes) if writes and calls else {}
+    if not writers:
+        return Player("jammed" if machine.jammed else "foreground" if len(before) > 1 else "silent")
+    if len(writers) > 1:
+        return Player("sources")
+    ((nmi, tops),) = writers.items()
+    handlers = _handlers(history, calls, nmi)
+    vector = memmap.CPU_NMI_VECTOR if nmi else memmap.CPU_IRQ_VECTOR
+    entries = (*tops, None) if len(tops) == 1 and None not in tops else (None,)
+    fresh.run(begin)
+    starts = (fresh, _held(before)), (machine, _held(before + writes))
+    for start, entry in product(starts, entries):
+        got = _attempt(*start, entry, handlers, vector, count)
+        if got:
+            break
+    return got

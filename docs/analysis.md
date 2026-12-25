@@ -297,6 +297,28 @@ execution paths, shared RAM and the interrupt return context. Treating
 the handler as an ordinary play subroutine would omit the sample stream.
 Use `sidtrace --detail` to check the interleaving against the lift.
 
+### The player of an interrupt-driven tune
+
+`jennings_handler.player.find(image, song)` finds the routine a SID without a play address
+plays from, as code to call once per interrupt. It takes the call tree of the machine's
+interrupts and picks the outermost subroutine that makes every SID write (`subroutine`), else
+the handler the tune installed, behind a caller that enters it as the CPU does (`handler`).
+Then it calls that routine alone from the RAM of its first call. Each device load gets the
+value the machine read there, whether a timer, the raster or the SID's own oscillator. The
+routine is returned only if its SID writes are the machine's in every compared call.
+
+The calls compared start after the last SID write code outside interrupts makes, or where
+that does not match, once the tune has settled. `registers` and `sid` hold the CPU's and the
+SID's registers at the first of them, `writes` the SID writes of each and `period` the mean
+cycles between them.
+
+The other `kind`s name why the interrupt alone is not the player: `foreground` (code outside
+interrupts writes the SID during the calls, as Soundmonitor's sample loop does), `sources` (an
+IRQ and an NMI both write it), `jammed`, `silent` (the calls write nothing), or `differs`, whose
+`first` is the first call that differs, as where one interrupt arrives inside another.
+
+`tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
+
 ## Snapshots
 
 ```

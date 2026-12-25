@@ -9,3 +9,88 @@ member = "defmon-20201008.d64"
 sha256 = "b1b8ee375b605adeee846fa7a82c8aff3548426dfc32c1e52fe4961f039ded5a"
 filename = "sentinel.tap"
 sources = ["https://archive.org/download/cbm8-ultimate-tape-archive-20250701/tapes/Ultimate_Tape_Archive/Sentinel%2C_The_%281986_Firebird%29_%5B2232%5D/Sentinel%2C_The.tap"]
+
+[fixtures.wonderland-xiii-tune-1]
+sha256 = "8c0fbdffb31016eb3536cce713d1b81ee4f19621cc96f217dba71a02859207a9"
+filename = "Wonderland_XIII_tune_1.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/M/Magnar/Wonderland_XIII_tune_1.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/M/Magnar/Wonderland_XIII_tune_1.sid"]
+
+[fixtures.galdrumway]
+sha256 = "c24273204a1641dd0208f1690d29a996c8ee82050a3047175048db21993ae4d1"
+filename = "Galdrumway.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/M/MC/Galdrumway.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/M/MC/Galdrumway.sid"]
+
+[fixtures.jump-jet]
+sha256 = "80a52a7d657e59886ee5e38820888e60bacd3b76238fe66e2c94ab6027167384"
+filename = "Jump_Jet.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/D/Dunn_David/Jump_Jet.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/D/Dunn_David/Jump_Jet.sid"]
+
+[fixtures.nemesis]
+sha256 = "c87bc7a0c9edc4993ddc6d080b21870ffbea55feb3575ffadcf038370285ca43"
+filename = "Nemesis.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/GAMES/M-R/Nemesis.sid", "https://www.hvsc.c64.org/download/C64Music/GAMES/M-R/Nemesis.sid"]
+
+[fixtures.voyager]
+sha256 = "7601732291c755a71f5d9773dfa3a84b993d7488d6a207d31eec232f75efa800"
+filename = "Voyager.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/GAMES/S-Z/Voyager.sid", "https://www.hvsc.c64.org/download/C64Music/GAMES/S-Z/Voyager.sid"]
+
+[fixtures.mozart-ii]
+sha256 = "b54da65878f435e75a5bb033ba73762eb84005ec0387d44afba17d4d5b6f56cc"
+filename = "Mozart_II.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/B/Becher_Patrick/Mozart_II.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/B/Becher_Patrick/Mozart_II.sid"]
+
+[fixtures.skull-island]
+sha256 = "92e8410e5398da6fde5349553c4dae4561b488e4f8d0c5247672580b47d784d5"
+filename = "Skull_Island.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/R/Reynolds_Daryll/Skull_Island.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/R/Reynolds_Daryll/Skull_Island.sid"]
+
+[fixtures.break-the-chain]
+sha256 = "bb14475c43adfbee5f183a32f8a6ef61324e952443803c78b856ea367b872596"
+filename = "Break_the_Chain.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/M/Mcee/Break_the_Chain.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/M/Mcee/Break_the_Chain.sid"]
+
+[fixtures.amiga-works-ii-part-3]
+sha256 = "860533f5c78ce886096aeac6fe349b83495e24a199e85626c51c25de4aac0911"
+filename = "Amiga_Works_II_part_3.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/W/Walt/Amiga_Works_II_part_3.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/W/Walt/Amiga_Works_II_part_3.sid"]
+
+[fixtures.harcon]
+sha256 = "ffd18396fe7134c549315564edaed3ca6ca982f4871b58477c0f5ac78c947b1a"
+filename = "Harcon.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/GAMES/G-L/Harcon.sid", "https://www.hvsc.c64.org/download/C64Music/GAMES/G-L/Harcon.sid"]
+
+[fixtures.get-up]
+sha256 = "fb36863470d03a98e130101863a3ffd83c24dfb846b172d5d7cc61d20618c6e0"
+filename = "Get_Up.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/M/Madhacker/Get_Up.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/M/Madhacker/Get_Up.sid"]
+
+[fixtures.miniseq-loop-song]
+sha256 = "03f67dc117402bfde2229d53fc6608036dcb9d994a942da897c6ccd6b94891ad"
+filename = "MiniSEQ_Loop_Song.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/0-9/4-Mat/MiniSEQ_Loop_Song.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/0-9/4-Mat/MiniSEQ_Loop_Song.sid"]
+
+[fixtures.3-oversample]
+sha256 = "9188dc6c5cf68269eed402a5c4819d320193e37f1eece60eac876963b3198e3c"
+filename = "3_Oversample.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/DEMOS/0-9/3_Oversample.sid", "https://www.hvsc.c64.org/download/C64Music/DEMOS/0-9/3_Oversample.sid"]
+
+[fixtures.burger-chase]
+sha256 = "d9f2f1c778621ed0dc3631b03d9293e9983d5c49b5358226f4f58e29560234c2"
+filename = "Burger_Chase.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/GAMES/A-F/Burger_Chase.sid", "https://www.hvsc.c64.org/download/C64Music/GAMES/A-F/Burger_Chase.sid"]
+
+[fixtures.lickpipe-tune-3]
+sha256 = "4abeac48333b752411e903e0f0118e957216ded688583d59ac0899b3f065e226"
+filename = "Lickpipe_tune_3.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/D/Daw/Lickpipe_tune_3.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/D/Daw/Lickpipe_tune_3.sid"]
+
+[fixtures.digital-acid]
+sha256 = "d46e363be477cfec149253669ecaf4e792b2d064501f897f6ad23783164f9ef5"
+filename = "Digital_Acid.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/A/Ash_and_Dave/Digital_Acid.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/A/Ash_and_Dave/Digital_Acid.sid"]
+
+[fixtures.mrg-01]
+sha256 = "c4abd7b27d062f422ec2fc432bc51fc85ff73383af107804287043116f55617f"
+filename = "MRG_01.sid"
+sources = ["https://hvsc.brona.dk/HVSC/C64Music/MUSICIANS/M/MRG/MRG_01.sid", "https://www.hvsc.c64.org/download/C64Music/MUSICIANS/M/MRG/MRG_01.sid"]
