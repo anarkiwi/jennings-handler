@@ -11,17 +11,17 @@ from pathlib import Path
 import dejennings
 import pydexomizer
 
-from .debug import _addr as addr
+from .options import addr
 from .load import read_file
 from . import (
     tscrunch,
     boozers,
-    debug,
     drives,
     encoding,
     extract,
     identify,
     inputs,
+    options,
     payload,
     run,
     sfx,
@@ -248,11 +248,11 @@ def unpack(args):
         rows = [] if args.window is not None else list(_raw(args, raw, table))
     else:
         replay = args.all_stages or args.observed
-        img = debug.session_image(args, replay=replay)
+        img = options.image(args, replay=replay)
         rows = list(identify.recover(img, args.proto))
         if replay:
             writes = payload.Written() if args.observed or not rows else None
-            devices = drives.chosen(img, args.drives, args.no_drive)
+            devices = drives.selected(args, img)
             stages = run.stages(
                 img, args.frames, sys.stderr.isatty(), args.inputs, devices, bus=writes
             )
@@ -282,7 +282,7 @@ def unpack(args):
 
 def main(argv, prog):
     ap = argparse.ArgumentParser(prog=prog, description=__doc__)
-    debug.image_options(ap)
+    options.image_options(ap)
     inputs.options(ap)
     drives.options(ap)
     ap.add_argument(
@@ -321,7 +321,7 @@ def main(argv, prog):
     args = ap.parse_intermixed_args(argv)
     try:
         report = unpack(args)
-    except (dejennings.LoadError, debug.CommandError, OSError, ValueError, RuntimeError) as exc:
+    except (dejennings.LoadError, options.CommandError, OSError, ValueError, RuntimeError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(report) if args.json else args.output / "manifest.json")

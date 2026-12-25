@@ -11,50 +11,18 @@ import dejennings
 from vagrant_moses import smc, binmon
 from vice_driver.screen import hex_grid
 
-from . import drives, inputs, live, inspection, buslog, debug_replay
+from . import drives, inputs, live, inspection, buslog, debug_replay, options
 from .expr import ExprError
-from .load import load, load_run
+from .options import CommandError, addr as _addr, count as _count, positive as _positive
 from .drivecpu import cpu_name, tag
-from .media import CRT, TAP
 from .expansion import TAPE_KEYS
 from .session import KINDS, LOOPBACK, PORT, VIEWS, Session, SessionError, known_old, names
 
-__all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
+__all__ = ["COMMANDS", "CommandError", "Debugger", "main", "open_session"]
 
 #: Frames a run, step over, step out or run-to may take by default.
 FRAMES = 100
 _FLAGS = "NV-BDIZC"
-
-
-class CommandError(ValueError):
-    """A command that cannot be parsed or carried out."""
-
-
-def _addr(text):
-    try:
-        v = int(text.lower().lstrip("$").removeprefix("0x"), 16)
-    except ValueError as e:
-        raise CommandError("bad address %r" % text) from e
-    if not 0 <= v <= 0xFFFF:
-        raise CommandError("address out of range: %r" % text)
-    return v
-
-
-def _count(text):
-    try:
-        v = int(text, 0)
-    except ValueError as e:
-        raise CommandError("bad count %r" % text) from e
-    if v < 1:
-        raise CommandError("a count must be at least 1: %r" % text)
-    return v
-
-
-def _positive(text):
-    try:
-        return _count(text)
-    except CommandError as e:
-        raise argparse.ArgumentTypeError(str(e)) from e
 
 
 def _split_if(words):
@@ -679,23 +647,6 @@ def commands(text):
     return out
 
 
-def file_option(group):
-    """``--file NAME``: the file picked from a container."""
-    group.add_argument(
-        "--file", metavar="NAME", help="the file in a disk, tape or archive (name or pattern)"
-    )
-
-
-def image_options(ap, what="any input the app loads"):
-    """IMAGE (``what``) and the options that load it: ``--file``, ``--base``, ``--kind`` and
-    ``--entry``."""
-    ap.add_argument("image", metavar="IMAGE", help=what)
-    file_option(ap)
-    ap.add_argument("--base", metavar="ADDR", help="raw load address")
-    ap.add_argument("--kind", choices=("prg", "vsf", "dump", "raw"))
-    ap.add_argument("--entry", metavar="ADDR", help="enter here instead")
-
-
 def console_options(ap):
     """The options :func:`console` reads: ``--frames``, ``--do``, ``--script``, ``--live``,
     ``--symbols`` and ``--annotations``."""
@@ -744,15 +695,9 @@ def parser(prog):
         "Remote: debug --connect HOST:PORT or debug --vice IMAGE. "
         "Commands: %s." % ", ".join(COMMANDS),
     )
-    image_options(ap)
+    options.image_options(ap)
     ap.add_argument("--resume", help="resume a checkpoint from the same launch")
-    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
-    ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
-    ap.add_argument(
-        "--stub",
-        action="store_true",
-        help="vagrant-moses' ROM-less KERNAL stub instead of the real ROMs: no boot",
-    )
+    options.machine_options(ap)
     ap.add_argument(
         "--interval", type=int, metavar="CYCLES", help="cycles between checkpoints (a frame)"
     )
@@ -762,36 +707,33 @@ def parser(prog):
     return ap
 
 
-def session_image(args, *, replay=False):
-    """Load the selected image and apply an explicit entry point."""
-    base = None if args.base is None else _addr(args.base)
-    if replay:
-        img = load_run(args.image, base, args.kind, args.file)
-    else:
-        img = load(args.image, base, args.kind, args.file, tapes=False)
-    if args.entry is not None:
-        if img.kind in (CRT, TAP):
-            raise CommandError("--entry: a cartridge runs from its reset, a tape from READY")
-        img.entry(_addr(args.entry), "entry")
-    return img
-
-
-def open_session(args, img=None):
-    """The :class:`Session` of parsed ``args``."""
-    if img is None:
-        img = session_image(args)
+def open_session(  # pylint: disable=redefined-outer-name
+    img,
+    *,
+    stub=False,
+    song=None,
+    reu=None,
+    interval=None,
+    inputs=(),
+    drives=(),
+    progress=None,
+    resume=None,
+):
+    """The :class:`Session` on ``img``: ``reu`` a raw REU image's bytes, ``drives`` the
+    ``(unit, model, disk)`` on its serial bus, ``resume`` a saved checkpoint to restore;
+    progress goes to a terminal's stderr unless ``progress`` says."""
     session = Session.from_image(
         img,
-        stub=args.stub,
-        reu=args.reu.read_bytes() if getattr(args, "reu", None) else None,
-        song=args.song,
-        interval=args.interval,
-        progress=sys.stderr.isatty(),
-        inputs=args.inputs,
-        drives=drives.chosen(img, args.drives, args.no_drive),
+        stub=stub,
+        reu=reu,
+        song=song,
+        interval=interval,
+        progress=sys.stderr.isatty() if progress is None else progress,
+        inputs=inputs,
+        drives=drives,
     )
-    if getattr(args, "resume", None):
-        debug_replay.resume(session, args.resume)
+    if resume:
+        debug_replay.resume(session, resume)
     return session
 
 
@@ -812,21 +754,26 @@ def console(session, args, prog="jennings-handler debug", notes=None):
     if args.script:
         script += commands(Path(args.script).read_text(encoding="utf-8"))
     if args.do or args.script:
-        return _batch(d, script, prog)
-    return _interactive(d, prog)
+        return batch(d, script, prog)
+    return interactive(d, prog)
 
 
 def main(argv=None, prog="jennings-handler debug"):
     """Open a session on an image and run :func:`console` on it."""
     args = parser(prog).parse_args(argv)
     try:
-        return console(open_session(args), args, prog)
+        img = options.image(args)
+        session = open_session(
+            img, **options.machine(args, img), interval=args.interval, resume=args.resume
+        )
+        return console(session, args, prog)
     except (dejennings.LoadError, SessionError, CommandError, OSError, UnicodeError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
         return 1
 
 
-def _batch(d, script, prog):
+def batch(d, script, prog):
+    """Run ``script``'s commands on ``d``, echoing each; the exit status."""
     for line in script:
         d.say("> %s" % line)
         try:
@@ -837,7 +784,8 @@ def _batch(d, script, prog):
     return 0
 
 
-def _interactive(d, prog):
+def interactive(d, prog):
+    """Run commands from stdin on ``d`` until it ends or ``quit``; the exit status."""
     tty = sys.stdin.isatty()
     d.where()
     while True:

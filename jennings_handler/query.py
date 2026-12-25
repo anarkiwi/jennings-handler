@@ -16,8 +16,7 @@ from vagrant_moses import memmap
 from . import survey, scanout, history, memory, voices, control, media, temporal
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
-from .debug import CommandError, image_options, session_image
-from .debug import _addr as addr
+from .options import CommandError, addr, image, image_options
 
 __all__ = ["why", "COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
 
@@ -166,7 +165,7 @@ def _writes_parser(prog):
 
 
 def _image(args):
-    img = session_image(args, replay=True)
+    img = image(args, replay=True)
     run.runnable(img)
     if args.frames < 1:
         raise CommandError("--frames must be at least 1")
@@ -179,7 +178,7 @@ def _where(args):
         raise CommandError("--max must be at least 1")
     at = args.at or ("cycle=0", "end")
     img = _image(args)
-    on = drive_options.chosen(img, args.drives, args.no_drive)
+    on = drive_options.selected(args, img)
     got = run.where(img, args.frames, value, at, _tty(), args.inputs, on)
     return where_lines(got, args.max)
 
@@ -189,7 +188,7 @@ def _writes(args):
     if args.limit is not None and args.limit < 1:
         raise CommandError("--limit must be at least 1")
     img = _image(args)
-    on = drive_options.chosen(img, args.drives, args.no_drive)
+    on = drive_options.selected(args, img)
     got = run.who_writes(img, args.frames, lo, hi, args.at, args.limit, _tty(), args.inputs, on)
     if got is None:
         return ["%s not reached" % args.at]
@@ -269,7 +268,7 @@ def _describe(args):
         selection,
         args.frames,
         args.inputs,
-        drive_options.chosen(img, args.drives, args.no_drive),
+        drive_options.selected(args, img),
         analysis,
         args.song,
         _tty(),
@@ -302,7 +301,7 @@ def _why(args):
         args.song,
         calls,
         args.inputs,
-        drive_options.chosen(img, args.drives, args.no_drive),
+        drive_options.selected(args, img),
         analysis,
         args.workers,
         selection=temporal.Selection(args.cycle, args.frame, args.addressed, args.control),

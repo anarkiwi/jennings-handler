@@ -7,11 +7,11 @@ import argparse
 import ipaddress
 import socket
 import sys
-from pathlib import Path
+from functools import partial
 
 import dejennings
 
-from . import debug, drives, inputs
+from . import debug, drives, inputs, options
 from .session import LOOPBACK, MONITOR_HISTORY, PORT, SessionError
 
 __all__ = ["loopback", "main", "parser", "warning"]
@@ -41,19 +41,9 @@ def warning(host):
     )
 
 
-def _u16(what, low=0):
-    """The argparse type of ``what``, ``low`` to 65535."""
-
-    def parse(text):
-        try:
-            v = int(text, 10)
-        except ValueError as e:
-            raise argparse.ArgumentTypeError("bad %s %r" % (what, text)) from e
-        if not low <= v <= 0xFFFF:
-            raise argparse.ArgumentTypeError("%s out of range: %r" % (what, text))
-        return v
-
-    return parse
+def _u16(what):
+    """The argparse type of ``what``, 0 to 65535."""
+    return options.argtype(partial(options.bounded, what))
 
 
 def parser(prog):
@@ -63,12 +53,8 @@ def parser(prog):
         "to VICE binary-monitor clients until one sends QUIT. The protocol has no "
         "authentication: bind only to trusted interfaces.",
     )
-    debug.image_options(ap)
-    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
-    ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
-    ap.add_argument(
-        "--stub", action="store_true", help="vagrant-moses' ROM-less KERNAL stub: no boot"
-    )
+    options.image_options(ap)
+    options.machine_options(ap)
     ap.add_argument(
         "--host", default=LOOPBACK, help="the interface to listen on (default %(default)s)"
     )
@@ -90,9 +76,9 @@ def parser(prog):
 def main(argv=None, prog="jennings-handler serve"):
     """Serve the machine of ``argv``'s image until a client sends QUIT."""
     args = parser(prog).parse_args(argv)
-    args.interval = None
     try:
-        s = debug.open_session(args)
+        img = options.image(args)
+        s = debug.open_session(img, **options.machine(args, img))
         said = warning(args.host)
         if said:
             print(said, file=sys.stderr)
@@ -105,7 +91,7 @@ def main(argv=None, prog="jennings-handler serve"):
             )
 
         s.serve(args.host, args.port, args.history, ready=ready)
-    except (dejennings.LoadError, SessionError, debug.CommandError) as e:
+    except (dejennings.LoadError, SessionError, options.CommandError) as e:
         print("%s: error: %s" % (prog, e), file=sys.stderr)
         return 1
     return 0

@@ -1,7 +1,6 @@
 """Per-cycle memory selections and dynamic definitions."""
 
 import json
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -170,10 +169,9 @@ def test_late_pointer_read(tmp_path):
     assert trace.events["addr"].tolist() == [0x80, 0x81, 0x4400, 0x6000]
     assert trace.roles["screen text"].tolist() == [2]
     assert trace.roles["sprite 0 data"].tolist() == [3]
-    args = SimpleNamespace(access_log=True, save=tmp_path, analysis=SimpleNamespace())
-    with accessfile.capture(args, None) as disk:
+    with accessfile.capture(tmp_path, None) as disk:
         submit(disk)
-    restored = accessfile.restore(tmp_path, args.analysis.transfer_file)
+    restored = accessfile.restore(tmp_path, disk.meta)
     np.testing.assert_array_equal(trace.events, restored.events)
     for key, indices in trace.roles.items():
         np.testing.assert_array_equal(restored.roles.get(key, []), indices)

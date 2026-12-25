@@ -10,7 +10,7 @@ from darc_cyty.because import because
 from vagrant_moses import memmap
 
 from . import mapped, proof, run, triage
-from .debug import _addr as addr
+from .options import addr
 
 
 def answer(query, chain, scope, origin="none", what=None, **extra):

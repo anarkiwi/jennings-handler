@@ -16,7 +16,7 @@ from vagrant_moses import raster, regnames, smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
 from . import activation, alignment, query, run, snapshot, temporal
-from .debug import _count as count
+from .options import count
 from .fetch import generations
 from .temporal import _describe as describe
 

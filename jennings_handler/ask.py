@@ -60,7 +60,7 @@ def _answer(img, args):
     key, _, value = args.question.partition(":")
     frames, calls = _duration(img, args)
     scope = run.scope(calls.items())
-    options = {"inputs": args.inputs, "drives": drives.chosen(img, args.drives, args.no_drive)}
+    options = {"inputs": args.inputs, "drives": drives.selected(args, img)}
     if args.frames < 1:
         raise ValueError("positive frames required")
     if run.interrupt_driven(img) and args.calls:

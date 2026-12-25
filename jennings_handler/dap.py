@@ -14,7 +14,7 @@ from threading import Event, Lock
 import dejennings
 from cloudchaymber.flow.graph import LEN
 
-from . import debug, drives, dap_source, debug_replay
+from . import debug, drives, dap_source, debug_replay, options
 from .session import condition
 
 _CAPABILITIES = {
@@ -73,21 +73,16 @@ def _length(n):
 
 
 def _launch(args):
-    options = argparse.Namespace(
-        image=args["program"],
-        file=args.get("file"),
-        base=args.get("base"),
-        kind=args.get("kind"),
-        entry=args.get("entry"),
-        stub=args.get("stub", False),
-        song=args.get("song"),
-        inputs=(),
-        interval=None,
-        no_drive=args.get("noDrive", False),
-        drives=[drives.spec(d) for d in args.get("drives", ())],
+    img = options.load_image(
+        args["program"], args.get("file"), args.get("base"), args.get("kind"), args.get("entry")
     )
-    debugger = debug.Debugger(debug.open_session(options))
-    debugger.s.progress = False
+    on = drives.chosen(
+        img, [drives.spec(d) for d in args.get("drives", ())], args.get("noDrive", False)
+    )
+    session = debug.open_session(
+        img, stub=args.get("stub", False), song=args.get("song"), drives=on, progress=False
+    )
+    debugger = debug.Debugger(session)
     for path in args.get("symbols", ()):
         debugger.notes.read(path)
     return debugger

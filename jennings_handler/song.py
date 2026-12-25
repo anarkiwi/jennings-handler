@@ -7,6 +7,7 @@ from jennings.devices.mpu6502 import HOME
 from vagrant_moses import smc
 
 from . import sidlog
+from .load import is_ntsc
 
 
 @lru_cache(maxsize=1)
@@ -17,7 +18,7 @@ def ready(ntsc, devices):
 def starts(img, init, play, songs, volatile, *, traces=None, limit=provenance.MAX_CYCLES):
     """Call init on independent forks, retaining RAM, port registers and bus provenance."""
     devices = sidlog.devices(img)
-    base = ready(img.header["clock"] == "NTSC", devices).clone()
+    base = ready(is_ntsc(img), devices).clone()
     if img.kind == "psid":
         freerun.mask(base)
     base.mpu.sp = native.mpu_of().sp

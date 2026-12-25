@@ -6,6 +6,7 @@ import dejennings
 import pydexomizer as exo
 
 from . import pu, boozers, tscrunch, sfx
+from .load import SID_KINDS
 
 # TSX, LDA source,X, STA $00FC,X, DEX, BNE back to LDA.
 _SFX = re.compile(rb"\xba\xbd..\x9d\xfc\x00\xca\xd0\xf7", re.S)
@@ -73,7 +74,7 @@ def identify(img):
     """Return every candidate, preserving SIDId configuration order."""
     if img.kind == "prg":
         return [hit for hit, _ in recover(img)]
-    if img.kind not in ("psid", "rsid"):
+    if img.kind not in SID_KINDS:
         return []
     body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
     load = img.header["load"]

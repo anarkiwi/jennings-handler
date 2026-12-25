@@ -33,6 +33,7 @@ from jennings_handler import inputs as timed
 from jennings_handler import media, sidlog, song as song_init
 from jennings_handler import workers as pool
 from jennings_handler.listing import facts_oracle
+from jennings_handler.load import SID_KINDS, is_ntsc
 
 __all__ = [
     "RunError",
@@ -183,7 +184,7 @@ def chips(img):
 
 
 def _sid(img):
-    return img.kind in ("psid", "rsid") and _at(img, "init") is not None
+    return img.kind in SID_KINDS and _at(img, "init") is not None
 
 
 def program(img):
@@ -215,7 +216,7 @@ def _interrupt(fn, *args):
 
 def interrupt_analysis(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     counts = {s: frames[s] if isinstance(frames, Mapping) else frames for s in songs(img, want)}
-    events = timed.scheduled(run_inputs(img, inputs), img.header["clock"] == "NTSC")
+    events = timed.scheduled(run_inputs(img, inputs), is_ntsc(img))
     data, ends = _interrupt("analyze", img, counts, events, drives, progress)
     return (data, ends) if end else data
 
@@ -243,7 +244,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
         return (data.observed, ends) if end else data.observed
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
-    ntsc = img.header.get("clock") == "NTSC"
+    ntsc = is_ntsc(img)
     try:
         return freerun.play(
             img.mem,
@@ -276,7 +277,7 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
     ``drives`` on the serial bus; a snapshot with chip state (:func:`chips`) resumes with it, a
     cartridge or a tape with it attached (:func:`_media`, :func:`run_inputs`)."""
     start, mem, segments = _start(img)
-    ntsc = img.header.get("clock") == "NTSC"
+    ntsc = is_ntsc(img)
     if isinstance(start, dict) and chips(img) is not None:
         kw["chips"] = chips(img)
     try:
@@ -722,7 +723,7 @@ def documented_calls(img, path, want=()):
 
 def documented(img, path, want=(), fallback=FRAMES):
     """Per-song observation frames and certification calls from HVSC Songlengths.md5."""
-    if img.kind not in ("psid", "rsid"):
+    if img.kind not in SID_KINDS:
         raise RunError("--songlengths needs a .sid")
     try:
         from pysidtracker.songlength import (  # pylint: disable=import-outside-toplevel
@@ -738,7 +739,7 @@ def documented(img, path, want=(), fallback=FRAMES):
     except OSError as e:
         raise RunError("--songlengths: %s" % e) from e
     listed = lengths.get(hashlib.md5(img.sid).hexdigest(), ())
-    video = memmap.video(img.header["clock"] == "NTSC")
+    video = memmap.video(is_ntsc(img))
     period = 1000 * video.cycles_per_frame
     frames, calls = {}, {}
     for song in songs(img, want):
@@ -808,7 +809,7 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     states each keep their own scope, in up to ``workers`` threads. The scope held goes to
     stderr."""
     init, play = _at(img, "init"), _at(img, "play")
-    if img.kind not in ("psid", "rsid") or init is None or play is None:
+    if img.kind not in SID_KINDS or init is None or play is None:
         return []
     counts = call_counts(img, want, calls)
     try:
@@ -843,7 +844,7 @@ def sid_writes(
         songs(img, [song])
         start, play = _at(img, "init"), _at(img, "play")
     try:
-        events = timed.scheduled(run_inputs(img, inputs), img.header.get("clock") == "NTSC")
+        events = timed.scheduled(run_inputs(img, inputs), is_ntsc(img))
         if interrupt_driven(img):
             rows = _interrupt(
                 "record",

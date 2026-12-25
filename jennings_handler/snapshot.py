@@ -35,7 +35,7 @@ def _observed(obs):
     )
 
 
-def _save(args, img, options, listing):
+def _save(args, data, img, options, listing):
     dest = Path(args.save)
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -44,7 +44,6 @@ def _save(args, img, options, listing):
             json.dumps(obj, default=int, sort_keys=True) + "\n", encoding="utf8"
         )
 
-    data = args.analysis
     got = getattr(data, "got", None)
     observed = _observed(data.observed)
     scope = run.scope(data.counts) if got else f"observed {args.frames} frames"
@@ -148,7 +147,7 @@ def save_command(argv, prog, front):
         )
         with contextlib.redirect_stdout(output):
             cli.cmd_dis(full, *context)
-        _save(args, context[0], options, output.getvalue())
+        _save(args, front.run.analysis, context[0], options, output.getvalue())
         if args.command == "dis" and not (
             args.ranges or args.source or args.no_bytes or args.html or args.dot
         ):

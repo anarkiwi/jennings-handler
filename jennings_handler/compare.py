@@ -13,7 +13,7 @@ from cloudchaymber import isa
 from vagrant_moses import smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import alignment, accessfile, debug, drives, fetch, inputs, run, scanout, temporal
+from . import alignment, accessfile, drives, fetch, inputs, options, run, scanout, temporal
 
 _REGS = np.dtype([(key, "u1") for key in ("a", "x", "y", "sp", "p")] + [("via", "u1")])
 _LINES = np.dtype([("frame", "<i8"), ("y", "u1"), ("pixels", "u1", 320)])
@@ -51,22 +51,17 @@ def _replay(args, img, bus, log=None):
         args.frames,
         sys.stderr.isatty(),
         args.inputs,
-        drives.chosen(img, args.drives, args.no_drive),
+        drives.selected(args, img),
         bus=bus,
         accesses=log,
     )
 
 
 def _capture(args, root):
-    img = debug.session_image(args, replay=True)
-    state = SimpleNamespace(
-        save=root,
-        analysis=SimpleNamespace(),
-        access_log=True,
-        run_drives=drives.chosen(img, args.drives, args.no_drive),
-    )
+    img = options.image(args, replay=True)
+    units = [d[0] for d in drives.selected(args, img)]
     with (
-        accessfile.capture(state, None) as log,
+        accessfile.capture(root, None, units) as log,
         (root / "regs").open("wb") as regs,
         (root / "lines").open("wb") as output,
     ):
@@ -80,7 +75,7 @@ def _capture(args, root):
 
         _replay(args, img, observe, log)
         display.finish()
-    trace = accessfile.restore(root, state.analysis.transfer_file)
+    trace = accessfile.restore(root, log.meta)
     registers = accessfile.column(root / "regs", _REGS)
     if len(trace.history) != len(registers):
         raise run.RunError("incomplete register history")
@@ -385,7 +380,7 @@ def differences(left, right, explain=False):
 
 def main(argv, prog):
     ap = argparse.ArgumentParser(prog=prog, description=__doc__)
-    debug.image_options(ap)
+    options.image_options(ap)
     ap.add_argument("other")
     inputs.options(ap)
     drives.options(ap)
@@ -406,7 +401,7 @@ def main(argv, prog):
                 pixel["sources"] = [_sources(args, r, pixel) for r in (left, right)]
             if args.explain:
                 _explain(result)
-    except (dejennings.LoadError, debug.CommandError, ValueError, RuntimeError, OSError) as exc:
+    except (dejennings.LoadError, options.CommandError, ValueError, RuntimeError, OSError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=None if args.json else 2))
