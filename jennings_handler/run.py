@@ -51,6 +51,7 @@ __all__ = [
     "end_state",
     "entry",
     "extents",
+    "image_oracle",
     "interrupt_analysis",
     "interrupt_driven",
     "name_entries",
@@ -613,6 +614,42 @@ def restrict(given, pcs):
         accesses={k: v for k, v in given.accesses.items() if k[0] in pcs},
         entries=given.entries & pcs,
         entry_kinds={a: k for a, k in given.entry_kinds.items() if a in pcs},
+    )
+
+
+def _shown(insns, start, target):
+    """Whether decoding ``insns`` shows ``start`` pass to ``target``: a static successor or
+    callee, a return behind an executed call, or an ``RTI``, which resumes whatever it left."""
+    insn = insns[start]
+    if insn.mn == "RTS":
+        call = insns.get((target - 3) & 0xFFFF)
+        return call is not None and call.mn == "JSR"
+    return insn.mn == "RTI" or target == insn.target or target in (t for _, t in insn.succ)
+
+
+def image_oracle(img, facts):
+    """The dejennings ``Oracle`` that lists ``img`` offline with what a run's ``facts`` add to
+    its bytes: the starts in its segments fetched from RAM with the opcode it holds, under the
+    mappings that fetched it (:func:`keyed`; a start the run kept no mapping of counts as RAM),
+    the interrupt entries among them, their accesses, the opcodes of a start that ran several,
+    and the edges decoding ``img`` does not show. An edge to an interrupt entry is left out."""
+    loaded, held = img.loaded(), img.mem.tolist()
+    rows = [*facts.bank_fetches.items()]
+    mapped = {pc for (pc, _), _ in rows}
+    rows += [((pc, None), ops) for pc, ops in facts.fetches.items() if pc not in mapped]
+    views = {
+        (pc, v)
+        for (pc, v), ops in rows
+        if loaded[pc] and held[pc] in ops and (v is None or crt.chip_at(pc, v & 7, v)[0] == "ram")
+    }
+    given = keyed(facts, views)
+    insns = {pc: dejennings.decode(img.mem, pc) for pc in given.executed}
+    return dataclasses.replace(
+        given,
+        edges=frozenset(
+            e for e in given.edges if e[1] not in facts.entries and not _shown(insns, *e)
+        ),
+        fetches={pc: ops for pc, ops in given.fetches.items() if len(ops) > 1},
     )
 
 
