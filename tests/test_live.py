@@ -288,6 +288,25 @@ def test_console_on_a_running_machine(tmp_path, capsys):
     assert [(r.start, r.end, r.kind) for r in regions] == [(0x3000, 0x3004, "words")]
 
 
+def test_console_takes_notes_unless_a_file_is_named(tmp_path, capsys):
+    s = stub()
+    notes = ram_notes({0x1000: "main"}, {0x1000: "loop"}, [(0x3000, 0x3004, "words")])
+    path = tmp_path / "named.json"
+    ram_notes({0x1000: "saved"}).save(path)
+    parser = argparse.ArgumentParser()
+    debug.console_options(parser)
+    edit = ["--do", "label 1000 renamed; unregion 3000; region; dis 1000 1"]
+    assert debug.console(Session(s.m), parser.parse_args(edit), notes=notes) == 0
+    out = capsys.readouterr().out
+    assert "renamed:  ; loop" in out and "$3000" not in out
+    assert [name for _, name in notes.symbols] == ["main"]
+    assert [r.start for spans in notes.regions.values() for r in spans] == [0x3000]
+    args = parser.parse_args(["--annotations", str(path), "--do", "dis 1000 1; region"])
+    assert debug.console(Session(s.m), args, notes=notes) == 0
+    out = capsys.readouterr().out
+    assert "saved:" in out and "loop" not in out and "$3000" not in out
+
+
 @pytest.mark.parametrize(
     "notes",
     [

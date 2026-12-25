@@ -261,8 +261,19 @@ def test_who_writes_names_the_last_writer_of_each_byte():
     assert len(run.who_writes(smc(), 1, 0x1008, limit=1).log) == 1
 
 
+@needs_roms
+def test_states_gives_the_machine_at_each_cut():
+    end, never, first = run.states(smc(), 1, ("end", "pc=$2000", "pc=$1002"))
+    assert never is None and (first.pc, end.pc) == (0x1002, 0x1009)
+    assert 0 < first.cycle < end.cycle and end.ram[0x1008] == LOOP[0] != first.ram[0x1008]
+    (last,) = run.states(smc(), 1)
+    assert (last.pc, last.cycle) == (end.pc, end.cycle)
+
+
 def test_queries_need_a_program_that_is_not_a_sid_and_a_cut():
     img = jh.sid_image(sid())
+    with pytest.raises(run.RunError, match="states needs a program that is not a .sid"):
+        run.states(img, 1)
     with pytest.raises(run.RunError, match="where needs a program that is not a .sid"):
         run.where(img, 1, b"\x01")
     with pytest.raises(run.RunError, match="who-writes needs a program"):

@@ -28,6 +28,7 @@ __all__ = [
     "load_bytes",
     "load_run",
     "members",
+    "read_file",
     "read_input",
     "sid_image",
 ]
@@ -288,6 +289,17 @@ def read_input(path):
         return p.name, p.read_bytes()
     except OSError as e:
         raise dejennings.LoadError(str(e)) from e
+
+
+def read_file(path, file):
+    """``(path, bytes)`` of the file ``file`` in the container at ``path``, named as
+    :func:`load_bytes` names it, a TAP's KERNAL files included.
+
+    Raises:
+      dejennings.LoadError: ``path`` holds no file, or ``file`` names none or several.
+    """
+    name, data = read_input(path)
+    return _pick(_members(name, data), name, file)[:2]
 
 
 def disk_images(path, file=None):

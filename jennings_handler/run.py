@@ -67,6 +67,7 @@ __all__ = [
     "songs",
     "sid_writes",
     "stages",
+    "states",
     "where",
     "who_writes",
 ]
@@ -305,7 +306,7 @@ def end_state(img, frames, progress=False, inputs=(), drives=()):
     jammed, if it did) with ``inputs`` and ``drives``, None for a ``.sid``."""
     if _sid(img):
         return None
-    return _replayed(freerun.states, img, frames, progress, inputs=inputs, drives=drives)[0]
+    return states(img, frames, progress=progress, inputs=inputs, drives=drives)[0]
 
 
 def stages(
@@ -361,11 +362,23 @@ def _cuts(at):
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def states(img, frames, at=("end",), progress=False, inputs=(), drives=()):
+    """The ``freerun.RunState`` at each cut of ``at`` (``freerun.cut`` text) of ``img``'s run
+    of ``frames`` frames with ``inputs`` and ``drives``, None for one the run never reaches.
+
+    Raises:
+      RunError: ``img`` is a ``.sid``, a cut is not one, or the run cannot be made.
+    """
+    _not_sid(img, "states")
+    kw = {"at": _cuts(at), "inputs": inputs, "drives": drives}
+    return _replayed(freerun.states, img, frames, progress, **kw)
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), drives=()):
     """``[(cut, RunState or None, [address, ...] or None)]``: where ``value`` (a byte string)
-    lives in RAM at each cut of ``at`` (``freerun.cut`` text) of ``img``'s run of ``frames``
-    frames with ``inputs`` and ``drives`` (``freerun.states`` then ``freerun.where``), None
-    where the run never reaches it.
+    lives in RAM at each cut of ``at`` in ``img``'s run (:func:`states`, then
+    ``freerun.where``), None where the run never reaches it.
 
     Raises:
       RunError: ``img`` is a ``.sid``, ``value`` is empty, a cut is not one, or the run
@@ -374,8 +387,7 @@ def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), 
     _not_sid(img, "where")
     if not value:
         raise RunError("where needs a value")
-    cuts = _cuts(at)
-    got = _replayed(freerun.states, img, frames, progress, at=cuts, inputs=inputs, drives=drives)
+    got = states(img, frames, at, progress, inputs, drives)
     return list(zip(at, got, freerun.where(got, bytes(value))))
 
 
@@ -734,8 +746,8 @@ def certified_layout(img, counts, workers=pool.DEFAULT):
     """Detect the play layout from (song, call limit) pairs, without synthetic runs."""
     init, play = _at(img, "init"), _at(img, "play")
     wanted = [song for song, _ in counts]
-    states = song_init.starts(img, init, play, wanted, VOLATILE)
-    images = [bytes(s.memory) for s in states]
+    begun = song_init.starts(img, init, play, wanted, VOLATILE)
+    images = [bytes(s.memory) for s in begun]
     got = pool.certify(images, play, VOLATILE, [n for _, n in counts], workers)
     return layout.layout(
         got,

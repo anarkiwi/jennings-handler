@@ -12,6 +12,7 @@ import dejennings
 import pydexomizer
 
 from .debug import _addr as addr
+from .load import read_file
 from . import (
     tscrunch,
     boozers,
@@ -239,8 +240,11 @@ def unpack(args):
     _validate(args)
     raw = Path(args.image).read_bytes()
     table = args.encoding.read_bytes() if args.encoding else None
+    report = {"source": args.image, "sha256": hashlib.sha256(raw).hexdigest()}
     stages = None
     if args.format:
+        if args.file is not None:
+            report["file"], raw = read_file(args.image, args.file)
         rows = [] if args.window is not None else list(_raw(args, raw, table))
     else:
         replay = args.all_stages or args.observed
@@ -259,11 +263,7 @@ def unpack(args):
     root = args.output
     if args.window is None:
         root.mkdir(parents=True)
-    report = {
-        "source": args.image,
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "payloads": [_window(args, raw)] if args.window is not None else [],
-    }
+    report["payloads"] = [_window(args, raw)] if args.window is not None else []
     if args.encoding:
         report["encoding_sha256"] = hashlib.sha256(table).hexdigest()
     if args.offset_lengths:

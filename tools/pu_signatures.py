@@ -6,15 +6,20 @@ import sys
 from pathlib import Path
 from itertools import pairwise
 
-FIELDS = "SizeLo EndLo InposLo EscValue OutposLo EscBits MaxGamma ExtraBits"
+FIELDS = "SizeLo EndLo InposLo EscValue OutposLo EscBits MaxGamma ExtraBits Ranks RankBits"
+# CPX #ranks, BCC, TXA, LDX #4: a byte value past the rank table keeps its low bits in the stream.
+_RANKS = bytes.fromhex("e01090068aa204")
 
 
 def signatures(header):
     for name, data in re.findall(r"header(C64\w*)\[\] = \{(.*?)\};", header, re.S):
         table = header.split(f"fixTable{name}[] = {{")[1].split("};")[0]
         raw = bytearray(int(n, 16) for n in re.findall(r"0x([0-9a-fA-F]{2})\b", data))[:-15]
-        fields = {}
-        mask = []
+        ranks = raw.index(_RANKS)
+        fields = {"Ranks": ranks + 1, "RankBits": ranks + 6}
+        mask = list(fields.values())
+        for offset in mask:
+            raw[offset] = 0
         for key, a, b in re.findall(r"\{ft(\w+),\s*(0x\w+)\s*-\s*(0x\w+)", table):
             offset = int(a, 16) - int(b, 16)
             fields[key] = offset
