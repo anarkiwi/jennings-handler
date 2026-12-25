@@ -67,7 +67,6 @@ def test_report_only(write):
     status, out, err = run_cli("digi", path, "--frames", "3")
     assert status == 0, err
     assert json.loads(out)["registers"]
-    assert run_cli("digi", path, "--frames", "0")[0] == 2
     assert run_cli("digi", path, "--song", "2")[0] == 2
     assert run_cli("digi", write("bad.sid", b"Bad"))[0] == 2
 

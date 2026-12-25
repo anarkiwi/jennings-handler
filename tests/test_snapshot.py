@@ -1,7 +1,11 @@
 import json
+import pickle
+from types import SimpleNamespace
 
 from conftest import BASIC, PLAYER, prg, sid
 from test_cli import run_main
+
+from jennings_handler import records, snapshot
 
 
 def test_save_diff_restore(write, capsys, tmp_path):
@@ -81,3 +85,22 @@ def test_html_preserves_text_snapshot(write, capsys, tmp_path):
     assert 'class="run"' in page and "observed rmw" in page
     listing = (directory / "listing.s").read_text()
     assert "080D" in listing and "<article" not in listing
+
+
+def test_restore_types_a_run_saved_as_a_namespace(tmp_path):
+    song = SimpleNamespace(startup=None, handlers={}, sites={}, cycles=5)
+    saved = {
+        "program": SimpleNamespace(observed=None, frames=3, writers=None, stage_rows=[()]),
+        "interrupt": SimpleNamespace(observed=None, interrupts={2: song}, scope="song 2"),
+    }
+    restored = {}
+    for name, data in saved.items():
+        (tmp_path / name).mkdir()
+        with (tmp_path / name / "run.pkl").open("wb") as stream:
+            pickle.dump((None, data), stream)
+        restored[name] = snapshot.restore(tmp_path / name)[1]
+    program, interrupt = restored["program"], restored["interrupt"]
+    assert isinstance(program, records.ProgramRun) and program.scope == "observed 3 frames"
+    assert program.stage_rows == [()] and program.initial is None and program.transfers is None
+    assert isinstance(interrupt, records.InterruptRun) and interrupt.scope == "song 2"
+    assert interrupt.interrupts[2] == records.InterruptSong(None, {}, {}, 5)

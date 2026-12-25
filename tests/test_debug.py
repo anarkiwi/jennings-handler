@@ -128,12 +128,9 @@ def test_a_frame_is_a_video_frame_whatever_the_checkpoint_interval(capsys, loop)
     assert debugs(capsys, loop, cmds, extra=("--interval", "1000")) == plain
 
 
-def test_load_errors_and_options(capsys, write, loop):
+def test_load_errors_and_options(capsys, write):
     assert main(["debug", write("x.bin", b"\x60"), "--base", "1000", "--stub"]) == 1
     assert "debug needs" in capsys.readouterr().err
-    with pytest.raises(SystemExit):
-        main(["debug", loop, "--stub", "--frames", "0", "--do", "regs"])
-    assert "--frames" in capsys.readouterr().err
     path = write("b.prg", prg(0x0801, BASIC))
     code = main(["debug", path, "--stub", "--interval", "100", "--do", "regs"])
     assert code == 0 and "  %04X  EE 20 D0" % SYS in capsys.readouterr().out

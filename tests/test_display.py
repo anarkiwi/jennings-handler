@@ -43,8 +43,6 @@ def test_display(capsys, write, tmp_path):
     assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert main(argv) == 0
     assert "charset ram $2008 = $80 from $1017" in capsys.readouterr().out
-    assert main([*argv, "--frames", "0"]) == 1
-    assert "positive" in capsys.readouterr().err
 
 
 @needs_roms

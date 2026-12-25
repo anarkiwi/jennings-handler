@@ -15,7 +15,7 @@ from pypsid import SidFile, SidFormatError
 from tqdm import tqdm
 from vagrant_moses import memmap, sidstream
 
-from . import digistream
+from . import digistream, options
 
 
 def _role(reg):
@@ -174,8 +174,8 @@ def analyze(args):
     tune = SidFile.parse(args.image.read_bytes())
     header = tune.header
     song = header.start_song if args.song is None else args.song
-    if args.frames <= 0 or not 1 <= song <= header.songs:
-        raise ValueError("expected positive frames and a valid 1-based song")
+    if not 1 <= song <= header.songs:
+        raise ValueError("expected a valid 1-based song")
     host = InterruptHost(header, tune.image, song - 1)
     with ExitStack() as stack:
         capture = Capture(host, header, args)
@@ -193,7 +193,7 @@ def analyze(args):
 def main(argv, prog):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--frames", type=int, default=600)
+    options.frames_option(parser, 600)
     parser.add_argument("--song", type=int)
     parser.add_argument("--writes", type=Path, help="all timed writes, including repeated values")
     parser.add_argument("--trace", type=Path, help="sidtrace CSV or CSV.zst with interrupt events")

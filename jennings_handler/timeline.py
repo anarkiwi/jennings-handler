@@ -253,7 +253,7 @@ def _results(args, saved):
 def _context(args):
     _, data = snapshot.restore(args.saved)
     trace = temporal.transfers(data)
-    raster = getattr(data, "raster", None)
+    raster = data.raster
     calls = activation.collect(trace) if len(trace.history) else []
     edges = Counter((calls[c.parent].key, c.key, c.kind) for c in calls if c.parent >= 0)
     info = {"edges": [(*edge, n) for edge, n in edges.items()], "pixels": [], "origins": []}

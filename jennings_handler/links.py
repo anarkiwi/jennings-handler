@@ -148,7 +148,7 @@ def _cell(data, query, text):
     return answer(
         query,
         [f"cell ${a:02X}: {_ranges(vals)}", f"domain {dom.kind(a)}: {_ranges(pool)}"],
-        run.scope(data.counts),
+        data.scope,
         origin="song" if vals else "synthetic",
     )
 
@@ -211,7 +211,7 @@ def explain(data, query, img=None):
         return _cell(data, query, text)
     src = Sources(data.synthetic or data.got)
     origins = set()
-    scope = run.scope(data.counts)
+    scope = data.scope
     if kind == "side":
         return _single_side(data, query, text, src, origins, scope)
     if text == "sides" and not kind:
@@ -357,7 +357,7 @@ def _mapped_cell(data, query, text, img):
         f"cell ${a:02X} bank {bank} {region} {how}: {_ranges(values)}"
         for (bank, region, how), values in sorted(groups.items())
     ]
-    return answer(query, lines, run.scope(data.counts), origin=triage.strongest(origins))
+    return answer(query, lines, data.scope, origin=triage.strongest(origins))
 
 
 def access_range(query, span, store, observed, scope, analysis=None):

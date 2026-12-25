@@ -14,7 +14,6 @@ import contextlib
 import io
 import sys
 from dataclasses import dataclass, field, replace
-from types import SimpleNamespace
 from typing import Any
 
 import dejennings
@@ -23,7 +22,7 @@ from dejennings.cli import main as dejennings_main
 
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
-from . import digi, disk, identify, run, workers
+from . import digi, disk, identify, records, run, workers
 from . import remote, inspection, extract, accessfile, compare, timeline, dap, unpack, options
 from .load import SID_KINDS, load, load_run
 
@@ -79,12 +78,10 @@ class Front(FrontEnd):
             "cut at each first execution of a byte it wrote, each from its memory at the cut "
             "and its own facts",
         )
-        group.add_argument(
-            "--frames",
-            type=int,
-            default=FRAMES,
-            metavar="N",
-            help="with --run: frames per song (.sid), else frames from the entry, a cartridge's "
+        options.frames_option(
+            group,
+            FRAMES,
+            "with --run: frames per song (.sid), else frames from the entry, a cartridge's "
             "reset or a tape's READY (default %(default)s)",
         )
         group.add_argument(
@@ -166,8 +163,6 @@ class Front(FrontEnd):
         if not args.run:
             _needs_run(args)
             return None, []
-        if args.frames < 1:
-            raise run.RunError("--frames must be at least 1")
         got = self.run
         progress = sys.stderr.isatty()
         got.drives = drives.selected(args, img)
@@ -270,9 +265,7 @@ class Front(FrontEnd):
                 img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=self.run.drives
             )
             initial = replace(img, mem=img.mem.copy(), entries=dict(img.entries))
-            self.run.analysis = SimpleNamespace(
-                writers=writers, frames=args.frames, initial=initial
-            )
+            self.run.analysis = records.ProgramRun(None, args.frames, writers, initial)
 
     def _sid_facts(self, args, img, frames, progress):
         options_ = (img, frames, args.song, progress, args.inputs, self.run.drives)

@@ -1,10 +1,11 @@
 """Disk-backed capture columns for saved program runs."""
 
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass, field, fields
 from shutil import copyfileobj
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 from tqdm import tqdm
@@ -20,6 +21,21 @@ def column(path, dtype, mode="r"):
     if path.stat().st_size:
         return np.memmap(path, dtype=dtype, mode=mode)
     return np.empty(0, dtype=dtype)
+
+
+@dataclass
+class Columns:
+    """The columns of a saved access log: each one's size in bytes, the role names, the
+    video timing and first cycle, the drive units logged, the calls of a hosted song and the
+    inputs scheduled."""
+
+    sizes: list
+    names: list
+    timing: Any
+    zero: int
+    units: list = field(default_factory=list)
+    scheduled: Any = ()
+    calls: list = field(default_factory=list)
 
 
 class _Capture(temporal.Recorder):  # pylint: disable=too-many-instance-attributes
@@ -103,14 +119,8 @@ class _Capture(temporal.Recorder):  # pylint: disable=too-many-instance-attribut
                 with path.open("rb") as source:
                     copyfileobj(source, output)
         (self.root / "access.bin").replace(dest / "access.bin")
-        return SimpleNamespace(
-            sizes=sizes,
-            units=list(self.drives),
-            names=list(roles),
-            timing=self.timing,
-            zero=self.zero,
-            calls=[],
-            scheduled=self.scheduled,
+        return Columns(
+            sizes, list(roles), self.timing, self.zero, list(self.drives), self.scheduled
         )
 
 
@@ -128,8 +138,13 @@ def capture(dest, entry, units=()):
 
 
 def restore(directory, meta):
+    """The :class:`~jennings_handler.temporal.Trace` of the access log in ``directory`` that
+    ``meta`` (:class:`Columns`, or the namespace an earlier snapshot saved) describes."""
+    if not isinstance(meta, Columns):
+        kept = vars(meta)
+        meta = Columns(**{f.name: kept[f.name] for f in fields(Columns) if f.name in kept})
     path = Path(directory) / "access.bin"
-    units = getattr(meta, "units", ())
+    units = meta.units
     types = _DTYPES + ("<i8",) * len(meta.names) + (EXECUTION_DTYPE,) * len(units)
     if len(meta.sizes) != len(types) or sum(meta.sizes) != path.stat().st_size:
         raise ValueError("incomplete access log")
@@ -161,5 +176,5 @@ def restore(directory, meta):
         timing=meta.timing,
         zero=meta.zero,
         calls=meta.calls,
-        scheduled=getattr(meta, "scheduled", ()),
+        scheduled=meta.scheduled,
     )

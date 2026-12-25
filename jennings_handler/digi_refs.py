@@ -12,7 +12,7 @@ from urllib.request import urlopen
 from pypsid import SidFile
 from tqdm import tqdm
 
-from . import cli, digi, run
+from . import cli, digi, options, run
 from .load import load_run
 
 PLAYERS = {
@@ -107,7 +107,7 @@ def main(argv=None):
     parser.add_argument("--hvsc", type=Path, default=os.getenv("HVSC_ROOT"))
     parser.add_argument("--output", type=Path, default=Path("build/digi"))
     parser.add_argument("--player", choices=PLAYERS)
-    parser.add_argument("--frames", type=int, default=600)
+    options.frames_option(parser, 600)
     parser.add_argument("--c", action="store_true", help="also translate entry points to C")
     args = parser.parse_args(argv)
     players = [args.player] if args.player else PLAYERS

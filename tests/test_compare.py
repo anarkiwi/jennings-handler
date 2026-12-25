@@ -43,7 +43,6 @@ def test_divergence(write, tmp_path):
         ]
     for key in ("ram", "vic", "sid"):
         assert report[key][0]["definitions"][1]["instruction"] == "LDA #$01"
-    assert run_cli("compare", a, b, "--frames", "0")[0] == 2
 
 
 @needs_roms

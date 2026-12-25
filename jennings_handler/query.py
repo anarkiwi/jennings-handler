@@ -17,8 +17,9 @@ from . import survey, scanout, history, memory, voices, control, media, temporal
 from . import routine, variables
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
-from .options import CommandError, addr, image, image_options
-from .result import answer, observed_scope
+from .options import CommandError, addr, frames_option, image, image_options
+from .records import observed_scope
+from .result import answer
 
 __all__ = ["why", "COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
 
@@ -117,13 +118,7 @@ def writes_lines(got, lo, hi=None, log=False):
 
 def _common(ap, what="any input the app loads but a .sid"):
     image_options(ap, what)
-    ap.add_argument(
-        "--frames",
-        type=int,
-        default=run.FRAMES,
-        metavar="N",
-        help="frames the run takes from the entry (default %(default)s)",
-    )
+    frames_option(ap, run.FRAMES, "frames the run takes from the entry (default %(default)s)")
     input_options.options(ap)
     drive_options.options(ap)
 
@@ -169,8 +164,6 @@ def _writes_parser(prog):
 def _image(args):
     img = image(args, replay=True)
     run.runnable(img)
-    if args.frames < 1:
-        raise CommandError("--frames must be at least 1")
     return img
 
 
@@ -347,10 +340,10 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
     point = query.startswith("pixel:")
     a = None if point else addr(query.removeprefix("pc:"))
     if analysis:
-        evidence = getattr(analysis, "raster", None)
+        evidence = analysis.raster
         frames = analysis.frames
         observed = analysis.observed
-        rows = getattr(analysis, "rows", ())
+        rows = analysis.rows
     else:
         bus = scanout.Scanout()
         observed, rows = run.program_rows(img, frames, inputs, drives, bus=bus)
@@ -376,7 +369,7 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
             chain.append(f"colour RAM ${cell:04X} {kind} at ${site:04X}")
     if not pc:
         chain.extend(_row_lines(rows, a))
-        for k, group in enumerate(getattr(analysis, "stage_rows", ())):
+        for k, group in enumerate(analysis.stage_rows if analysis else ()):
             chain.extend(_row_lines(group, a, f"stage{k} "))
         got = (
             analysis.writers
@@ -414,7 +407,7 @@ def _execution(img, query, frames, inputs, drives, analysis, want, selection):
         if analysis is None:
             facts = run.observe(img, frames, progress=_tty(), inputs=inputs, drives=drives)
         else:
-            if not hasattr(analysis, "initial"):
+            if analysis.initial is None:
                 raise run.RunError("saved run lacks the initial image")
             img, facts, frames = analysis.initial, analysis.observed, analysis.frames
         return control.explain(img, query, address, facts, frames, _tty())
@@ -422,7 +415,7 @@ def _execution(img, query, frames, inputs, drives, analysis, want, selection):
         raise run.RunError("history needs a program")
     pc = addr(query[8:])
     if analysis is not None:
-        sites = getattr(analysis, "history", None)
+        sites = analysis.history
         if sites is None:
             raise run.RunError("saved run lacks instruction history")
         return history.explain(query, pc, sites, analysis.observed, analysis.frames)
@@ -515,9 +508,7 @@ def why(
 
 def _certified_why(query, analysis, img, span, store):
     if span:
-        return links.access_range(
-            query, span, store, analysis.observed, run.scope(analysis.counts), analysis
-        )
+        return links.access_range(query, span, store, analysis.observed, analysis.scope, analysis)
     return links.explain(analysis, query, img)
 
 

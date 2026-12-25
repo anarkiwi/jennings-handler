@@ -17,6 +17,7 @@ __all__ = [
     "bounded",
     "count",
     "file_option",
+    "frames_option",
     "image",
     "image_options",
     "load_image",
@@ -66,6 +67,11 @@ def argtype(parse):
 
 #: :func:`count` as an argparse type.
 positive = argtype(count)
+
+
+def frames_option(ap, default, help=None):  # pylint: disable=redefined-builtin
+    """Add ``--frames N`` to ``ap``: a count of video frames, at least 1."""
+    return ap.add_argument("--frames", type=positive, default=default, metavar="N", help=help)
 
 
 def bounded(what, text, low=0, high=0xFFFF):
