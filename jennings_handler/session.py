@@ -23,6 +23,7 @@ from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
 from . import media, run, traps
+from .load import SID_KINDS, is_ntsc
 from .drivecpu import REGS, drive_names, drive_step, drop_all, entered, reg, registers, tag, unstep
 from .drivestops import STEP_BUDGET, DriveStops
 from .expansion import CART_CHIPS, Expansion, SessionError
@@ -221,7 +222,7 @@ class Session(Expansion, DriveStops):
                 raise SessionError(f"REU size in KiB must be one of {SIZES}")
         if img.kind in (media.CRT, media.TAP):
             return cls.from_media(img, stub, **kw)
-        ntsc = img.header.get("clock") == "NTSC"
+        ntsc = is_ntsc(img)
         try:
             roms = vroms.rom_less() if stub else freerun.real_roms()
         except RomFetchError as e:
@@ -565,7 +566,7 @@ class Session(Expansion, DriveStops):
         return self._go(limit)
 
     def _go(self, limit=None, extra=None, until=None, done="done"):
-        limit = self.interval * 100 if limit is None else limit
+        limit = self.frame * 100 if limit is None else limit
         end = self.m.cycle + limit
         self._arm(set(self.breaks) | set(extra or ()))
         starts = {u: self._clock(u) for u in self.units}
@@ -913,7 +914,7 @@ def _tallied(got):
 def _entry(img, song):
     """``({pc, a, ...}, $01 or None)`` the program is entered with."""
     init = next((a for a, w in img.entries.items() if w == "init"), None)
-    if img.kind in ("psid", "rsid") and init is not None:
+    if img.kind in SID_KINDS and init is not None:
         want = run.songs(img, [song] if song else [img.header.get("start", 1) or 1])
         return {"pc": init, "a": want[0] - 1}, img.ports.get(init)
     try:

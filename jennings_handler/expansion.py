@@ -14,6 +14,7 @@ from vagrant_moses.machine import Machine
 from vagrant_moses.roms import RomFetchError
 
 from . import media
+from .load import is_ntsc
 
 __all__ = ["CART_CHIPS", "Expansion", "SessionError", "TAPE_KEYS"]
 
@@ -57,7 +58,7 @@ class Expansion:
             roms = freerun.real_roms()
         except RomFetchError as e:
             raise SessionError("no ROMs: %s" % e) from e
-        m = Machine(ntsc=img.header.get("clock") == "NTSC", roms=roms)
+        m = Machine(ntsc=is_ntsc(img), roms=roms)
         try:
             if img.kind == media.CRT:
                 m.attach_cartridge(img.crt)

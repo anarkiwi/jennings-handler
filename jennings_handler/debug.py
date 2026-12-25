@@ -500,14 +500,7 @@ def _tape(d, args):
 def _serve(d, args):
     if len(args) > 1:
         raise d.usage("serve")
-    port = PORT
-    if args:
-        try:
-            port = int(args[0], 10)
-        except ValueError as e:
-            raise CommandError("bad port %r" % args[0]) from e
-        if not 0 <= port <= 0xFFFF:
-            raise CommandError("port out of range: %r" % args[0])
+    port = options.bounded("port", args[0]) if args else PORT
 
     def ready(address):
         d.say("serving on %s:%d until QUIT (VICE binary monitor)" % address)
