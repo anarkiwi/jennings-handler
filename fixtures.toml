@@ -1,0 +1,11 @@
+[fixtures.defmon]
+sha256 = "b938847880a009c688d6d9b3f9b8fbea6ce93723772f31cf8c5b9a41b4db06e3"
+filename = "defmon-20201008.d64"
+archive = "https://defmon.vandervecken.com/lib/exe/fetch.php?media=download:defmon-20201008.zip"
+archive_sha256 = "6ec5bcd5d80cdd171fe4a83ccc4b3e010eed1a51ac48eb041c3b85dfc44d0b12"
+member = "defmon-20201008.d64"
+
+[fixtures.sentinel]
+sha256 = "b1b8ee375b605adeee846fa7a82c8aff3548426dfc32c1e52fe4961f039ded5a"
+filename = "sentinel.tap"
+sources = ["https://archive.org/download/cbm8-ultimate-tape-archive-20250701/tapes/Ultimate_Tape_Archive/Sentinel%2C_The_%281986_Firebird%29_%5B2232%5D/Sentinel%2C_The.tap"]
