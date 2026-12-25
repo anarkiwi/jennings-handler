@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 import dejennings
 import numpy as np
-from cloudchaymber import isa
 from vagrant_moses import smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
@@ -17,7 +16,6 @@ from . import alignment, accessfile, drives, fetch, inputs, options, run, scanou
 
 _REGS = np.dtype([(key, "u1") for key in ("a", "x", "y", "sp", "p")] + [("via", "u1")])
 _LINES = np.dtype([("frame", "<i8"), ("y", "u1"), ("pixels", "u1", 320)])
-_BRANCH = np.array([isa.is_branch(op) for op in range(256)])
 _BLOCK = 65536
 
 
@@ -201,13 +199,13 @@ def _batches(trace, kind, *, untimed=False):
             indices = np.arange(start, start + len(block))
             values = block
         elif branch:
-            indices = start + np.flatnonzero(_BRANCH[block["bytes"][:, 0]])
+            indices = start + np.flatnonzero(fetch.branches()[block["bytes"][:, 0]])
             values = np.column_stack(
                 (rows["cycle"][indices], rows["pc"][indices], rows["pc"][indices + 1])
             )
         else:
             mask = (
-                block["op"] == 256
+                block["op"] == fetch.INTERRUPT
                 if kind == "interrupt"
                 else (block["chip"] == ACCESS_CHIPS.index(kind)) & block["write"]
             )
@@ -239,7 +237,7 @@ def _divergence(left, right):
 
 def _transfer(trace, k, explain):
     row = temporal.event(trace, k)
-    if explain and row["write"] and not row["dummy"] and row["op"] < 256:
+    if explain and fetch.stores(row):
         return temporal.origin(trace, k, temporal.Selection(addressed=True, control=True))[1]
     return row
 

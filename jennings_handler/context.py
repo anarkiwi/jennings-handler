@@ -3,10 +3,12 @@
 import numpy as np
 from vagrant_moses.machine import ACCESS_CHIPS
 
+from .fetch import INTERRUPT
+
 
 def _frames(history, events):
     vectors = events[
-        ((events["op"] == 256) | (events["op"] == 0))
+        ((events["op"] == INTERRUPT) | (events["op"] == 0))
         & ~events["write"]
         & np.isin(events["addr"], [0xFFFA, 0xFFFE])
     ]
@@ -62,10 +64,9 @@ def _bank(history, events):
     }
 
 
-def _inputs(trace, definitions):
-    changes = getattr(trace, "scheduled", ())
-    if not changes:
-        return
+def schedule(trace, definitions):
+    """Attach to each CIA1 port read the joystick and key state scheduled before it."""
+    changes = trace.scheduled
     for node in definitions:
         for item in node["inputs"]:
             read = item.get("read")
@@ -81,7 +82,7 @@ def _inputs(trace, definitions):
                 item["scheduled_inputs"] = list(latest.values())
 
 
-def evidence(trace, k, definitions):
+def evidence(trace, k):
     cycle = trace.events["start"][k]
     history = trace.history
     events = trace.events
@@ -90,7 +91,6 @@ def evidence(trace, k, definitions):
     rows = history[a:b]
     end = b + int(b < len(history) and history["cycle"][b] == cycle)
     lo, hi = events["cycle"].searchsorted([start, cycle])
-    _inputs(trace, definitions)
     return {
         "interrupts": list(_frames(rows, events[lo:hi])),
         "bank_change": _bank(history[a:end], events[lo:hi]),

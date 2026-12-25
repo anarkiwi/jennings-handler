@@ -10,7 +10,7 @@ import dejennings
 from fixturecache import Cache, Entry
 from tqdm import tqdm
 
-from jennings_handler import temporal
+from jennings_handler import routine, temporal
 from jennings_handler.load import load_bytes, load_run
 
 
@@ -40,8 +40,8 @@ def check(root, case, cache):
     listing = dejennings.descend(img)
     dejennings.roundtrip(listing)
     assembled = perf_counter()
-    report = temporal.query_run(
-        img, "describe", (None, None, None), frames, (), (), None, [case.get("song", 1)], False
+    report = routine.describe(
+        *temporal.trace_for(img, frames, (), (), None, [case.get("song", 1)], False)
     )
     elapsed = perf_counter() - assembled
     patterns = [

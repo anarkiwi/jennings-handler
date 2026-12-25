@@ -12,10 +12,10 @@ import numpy as np
 from awhbitahl.components import MAX_CYCLES
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import ObservableMemory
-from vagrant_moses import cartridge, memmap
+from vagrant_moses import memmap
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import activation, interrupt, sidlog
+from . import activation, fetch, interrupt, sidlog
 
 __all__ = ["CALLS", "Player", "find"]
 
@@ -74,7 +74,7 @@ def _window(machine):
     history = machine.history_array()
     machine.history_disarm()
     entered = [
-        (256, cycle, name == "nmi_entry")
+        (fetch.INTERRUPT, cycle, name == "nmi_entry")
         for cycle, name in machine.events
         if name.endswith("_entry") and cycle >= begin
     ]
@@ -96,7 +96,7 @@ def _installed(history, start):
     in the vector, past any ROM dispatch."""
     for row in history[start:]:
         pc, mapping = int(row["pc"]), int(row["mapping"])
-        if cartridge.chip_at(pc, mapping & 7, mapping)[0] == "ram":
+        if fetch.device(pc, mapping) == "ram":
             return pc
     return None
 

@@ -11,7 +11,6 @@ import sys
 from collections import defaultdict
 from dataclasses import replace
 from importlib.metadata import version
-from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +19,7 @@ from dejennings import cli
 
 from . import run, triage, accessfile
 from .load import load
+from .result import address_ranges
 
 _LIBS = "awhbitahl darc-cyty cloudchaymber dejennings pypsid vagrant-moses jennings numpy"
 _FIELDS = "entry form kind closed calls scope claim exact"
@@ -233,12 +233,6 @@ def _stage(directory):
     }
 
 
-def _ranges(values):
-    for _, pairs in groupby(enumerate(sorted(values)), lambda p: p[1] - p[0]):
-        seq = [v for _, v in pairs]
-        yield f"${seq[0]:04X}" + (f"-${seq[-1]:04X}" if len(seq) > 1 else "")
-
-
 def _facts(a, b):
     lines = []
     for source in ("certified", "observed"):
@@ -254,7 +248,9 @@ def _facts(a, b):
                     if kind == "access":
                         pc, store = prefix
                         what = f"{'store' if store else 'load'} ${pc:04X} of"
-                    lines.append(f"{source} {what} {', '.join(_ranges(values))} {how}")
+                    lines.append(
+                        f"{source} {what} {', '.join(address_ranges(sorted(values)))} {how}"
+                    )
     if a["certificates"] != b["certificates"]:
         lines.append("certificate records changed")
     return lines

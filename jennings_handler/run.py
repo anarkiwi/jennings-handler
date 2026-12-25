@@ -30,7 +30,7 @@ from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
-from jennings_handler import media, sidlog, song as song_init
+from jennings_handler import fetch, media, sidlog, song as song_init
 from jennings_handler import workers as pool
 from jennings_handler.listing import facts_oracle
 from jennings_handler.load import SID_KINDS, is_ntsc
@@ -486,7 +486,7 @@ def copies(facts):
         rows = sorted(
             tuple(row)
             for (pc, mapping), blocks in sites.items()
-            if crt.chip_at(pc, mapping & 7, mapping)[0] not in ("kernal", "basic")
+            if fetch.device(pc, mapping) not in ("kernal", "basic")
             for row in blocks
         )
     return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in rows))
@@ -638,7 +638,7 @@ def image_oracle(img, facts):
     views = {
         (pc, v)
         for (pc, v), ops in rows
-        if loaded[pc] and held[pc] in ops and (v is None or crt.chip_at(pc, v & 7, v)[0] == "ram")
+        if loaded[pc] and held[pc] in ops and (v is None or fetch.device(pc, v) == "ram")
     }
     given = keyed(facts, views)
     insns = {pc: dejennings.decode(img.mem, pc) for pc in given.executed}

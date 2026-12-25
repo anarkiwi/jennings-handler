@@ -7,9 +7,8 @@ from pathlib import Path
 import numpy as np
 from cloudchaymber.flow.graph import LEN
 from tqdm import tqdm
-from vagrant_moses import cartridge
 
-from . import media, payload, run
+from . import fetch, media, payload, run
 
 
 def _ranges(mask):
@@ -31,7 +30,7 @@ def _executed(facts):
                 width = select(LEN[op] for op in ops)
             for offset in range(width):
                 addr = (pc + offset) & 65535
-                if cartridge.chip_at(addr, mapping & 7, mapping)[0] == "ram":
+                if fetch.device(addr, mapping) == "ram":
                     mask[addr] = True
     return mask
 

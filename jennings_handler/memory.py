@@ -5,7 +5,8 @@ from collections import defaultdict
 from vagrant_moses import memmap
 from vagrant_moses.regnames import lookup, SID_VOICE_FIELDS
 
-from . import links, run
+from . import run
+from .result import address_ranges, answer
 
 
 def _registers(addresses, bank):
@@ -132,9 +133,7 @@ def _lines(report):
     for row in report["sites"]:
         direction = "store" if row["store"] else "load"
         bank = f' bank {row["bank"]}' if "bank" in row else ""
-        yield f'{direction} ${row["pc"]:04X}{bank} ' + ", ".join(
-            links.address_ranges(row["addresses"], 1)
-        )
+        yield f'{direction} ${row["pc"]:04X}{bank} ' + ", ".join(address_ranges(row["addresses"]))
         if ext := row.get("extent"):
             yield f'  base ${ext["base"]:04X} stride {ext["stride"]} end ${ext["end"]:04X}'
         for sink in row["sinks"]:
@@ -145,21 +144,21 @@ def _lines(report):
             index = "" if reg["index"] is None else f'({reg["index"]})'
             yield f'  ${reg["address"]:04X} {reg["name"]}{index}'
     if report.get("scratch"):
-        yield "scratch " + ", ".join(links.address_ranges(report["scratch"], 1))
+        yield "scratch " + ", ".join(address_ranges(report["scratch"]))
     for patch in report.get("patches", ()):
         role = "opcode" if not patch["offset"] else f'operand +{patch["offset"]}'
         yield f'written ${patch["address"]:04X} is {role} of ${patch["pc"]:04X}'
     for pair in report.get("splits", ()):
         yield f'split ${pair["low"]:04X}/${pair["high"]:04X} ({pair["entries"]} entries)'
     for ptr in report.get("pointers", ()):
-        yield f'indirect ${ptr["pc"]:04X} targets ' + ", ".join(
-            links.address_ranges(ptr["targets"], 1)
-        )
+        yield f'indirect ${ptr["pc"]:04X} targets ' + ", ".join(address_ranges(ptr["targets"]))
 
 
 def explain(query, layout, counts, span):
     report = evidence(layout, span)
-    return links.answer(query, list(_lines(report)), run.scope(counts), "song", "memory", **report)
+    return answer(
+        query, list(_lines(report)), run.scope(counts), origin="song", what="memory", **report
+    )
 
 
 def _slot(number, addresses, bases):
@@ -219,4 +218,4 @@ def access(query, layout, counts, pc):
                 by_base[pair["base"]].append(pair["index"])
             for base, values in by_base.items():
                 lines.append(f"    ${base:04X} index " + ", ".join(map(str, values)))
-    return links.answer(query, lines, run.scope(counts), "song", "access", pc=pc, sites=rows)
+    return answer(query, lines, run.scope(counts), origin="song", what="access", pc=pc, sites=rows)

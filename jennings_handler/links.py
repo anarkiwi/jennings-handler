@@ -2,21 +2,28 @@
 
 from collections import defaultdict
 from itertools import groupby
+import sys
+
 from awhbitahl import coverage, synth, explain as slicing, synthdomain
 from awhbitahl.factsources import Sources
 from darc_cyty import cells
 from darc_cyty.because import because
-
+from tqdm import tqdm
 from vagrant_moses import memmap
 
 from . import mapped, proof, run, triage
 from .options import addr
+from .result import address_ranges, answer
 
 
-def answer(query, chain, scope, origin="none", what=None, **extra):
-    if not chain:
-        raise run.RunError(f"no answer for {query}")
-    return {"query": query, "is": what, "chain": chain, "scope": scope, "origin": origin, **extra}
+def _calls(count, state):
+    return tqdm(
+        range(count),
+        desc=f"Replaying song {state.label + 1}",
+        unit="call",
+        leave=False,
+        disable=not sys.stderr.isatty(),
+    )
 
 
 def recurrence(states, play, limit):
@@ -37,7 +44,7 @@ def recurrence(states, play, limit):
             else f"open within {n} calls"
         )
         lines.append(f"song {song}: {desc}")
-    return answer("repeat", lines, "whole state", "song", repeats=repeats)
+    return answer("repeat", lines, "whole state", origin="song", repeats=repeats)
 
 
 def _access(pc, store, a):
@@ -69,7 +76,7 @@ def _slice(data, pc):
             continue
         mpu = slicing.TraceMPU()
         mpu.memory[:] = state.memory
-        for _ in range(rec["calls"]):
+        for _ in _calls(rec["calls"], state):
             mpu.trace.clear()
             coverage.call(mpu, data.play)
             i = next((i for i, r in enumerate(mpu.trace) if r[0] == pc), None)
@@ -133,7 +140,7 @@ def _cell(data, query, text):
         for state, (_, count), rec in zip(data.states, data.counts, data.got.certificates):
             mpu = Sample()
             mpu.memory[:] = state.memory
-            for _ in range(count or rec["calls"]):
+            for _ in _calls(count or rec["calls"], state):
                 coverage.call(mpu, data.play)
     pool = {v for v in range(256) if dom.holds(a, v)}
     if not vals and (sep or not pool):
@@ -142,7 +149,7 @@ def _cell(data, query, text):
         query,
         [f"cell ${a:02X}: {_ranges(vals)}", f"domain {dom.kind(a)}: {_ranges(pool)}"],
         run.scope(data.counts),
-        "song" if vals else "synthetic",
+        origin="song" if vals else "synthetic",
     )
 
 
@@ -211,7 +218,7 @@ def explain(data, query, img=None):
         if data.synthetic is None:
             raise run.RunError("banked play has no synthetic side analysis")
         lines = [_side(data, k, src, origins)[0] for k in sorted(data.sides)]
-        return answer(query, lines or ["no one-way sides"], scope, triage.strongest(origins))
+        return answer(query, lines or ["no one-way sides"], scope, origin=triage.strongest(origins))
     if kind not in ("pc", "end", ""):
         raise run.RunError(f"unknown query {query}")
     a = addr(text)
@@ -230,7 +237,7 @@ def explain(data, query, img=None):
             out.extend(_side(data, k, src, origins)[0] for k in sorted(keys))
     out.extend(_accesses(src, a, pc, origins))
     out.extend(_dispatch(data, a, pc))
-    return answer(query, out, scope, triage.strongest(origins), what)
+    return answer(query, out, scope, origin=triage.strongest(origins), what=what)
 
 
 def _single_side(data, query, text, src, origins, scope):
@@ -246,7 +253,9 @@ def _single_side(data, query, text, src, origins, scope):
         report = synth.explain(data.synthetic, *key)
         lines.extend(_evidence(report))
         report = report._asdict()
-    return answer(query, lines, scope, triage.strongest(origins), outcome=outcome, proof=report)
+    return answer(
+        query, lines, scope, origin=triage.strongest(origins), outcome=outcome, proof=report
+    )
 
 
 def _evidence(rec):
@@ -314,7 +323,7 @@ def interrupt_links(data, query, a, pc):
             if (site if pc else cell) == a:
                 who = f"{source} handler ${handler:04X}" if source else "outside handler"
                 chain.append(f"{prefix} {who}: {_access(site,True,cell)} ({count} writes)")
-    return answer(query, chain, data.scope, "observed")
+    return answer(query, chain, data.scope, origin="observed")
 
 
 def _region(a, bank, store=False):
@@ -348,14 +357,7 @@ def _mapped_cell(data, query, text, img):
         f"cell ${a:02X} bank {bank} {region} {how}: {_ranges(values)}"
         for (bank, region, how), values in sorted(groups.items())
     ]
-    return answer(query, lines, run.scope(data.counts), triage.strongest(origins))
-
-
-def address_ranges(addresses, stride):
-    for _, rows in groupby(enumerate(addresses), lambda p: p[1] - p[0] * stride):
-        chunk = [a for _, a in rows]
-        start, end = chunk[0], chunk[-1]
-        yield f"${start:04X}" if start == end else f"${start:04X}-${end:04X}"
+    return answer(query, lines, run.scope(data.counts), origin=triage.strongest(origins))
 
 
 def access_range(query, span, store, observed, scope, analysis=None):
@@ -408,5 +410,12 @@ def access_range(query, span, store, observed, scope, analysis=None):
     if chain and span.step > 1:
         chain.insert(0, f"stride {span.step} from ${span.start:04X}")
     return answer(
-        query, chain, scope, origin, "range", stride=span.step, selected=len(span), groups=groups
+        query,
+        chain,
+        scope,
+        origin=origin,
+        what="range",
+        stride=span.step,
+        selected=len(span),
+        groups=groups,
     )

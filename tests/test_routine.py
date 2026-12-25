@@ -1,7 +1,6 @@
 """Observed call sites, branch loops and physical effects."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from conftest import sid, run_cli
@@ -11,7 +10,7 @@ from test_temporal import _why
 from jennings import acme
 from vagrant_moses.machine import Machine
 
-from jennings_handler import routine, run
+from jennings_handler import routine, run, temporal
 
 
 def test_direct_calls():
@@ -96,7 +95,7 @@ def _run(source):
     m.run(m.cycle + 300)
     events, lost = m.access_array()
     assert not lost
-    return SimpleNamespace(history=m.history_array(), events=events, calls=[]), labels
+    return temporal.Trace(m.history_array(), events), labels
 
 
 def test_recursive_dispatch_and_tail():

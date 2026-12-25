@@ -7,14 +7,9 @@ import numpy as np
 from tqdm import tqdm
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import activation, links, patterns, run, variables, voices
-
-
-def _segments(starts, stops):
-    """Concatenate disjoint integer ranges without materializing each one."""
-    lengths = stops - starts
-    offsets = np.cumsum(lengths)
-    return np.arange(offsets[-1]) + np.repeat(stops - offsets, lengths)
+from . import activation, fetch, patterns, run, variables
+from .loops import back_edges, loop_body
+from .result import answer
 
 
 def _loops(rows, calls, spans):
@@ -22,18 +17,18 @@ def _loops(rows, calls, spans):
     for c in calls:
         for (_, end), (start, _) in zip(c.spans, c.spans[1:]):
             flow[int(rows["pc"][end - 1]), int(rows["pc"][start])] += 1
-    source = _segments(spans[:, 0], spans[:, 1] - 1)
-    edges = (rows["pc"][source].astype(np.uint32) << 16) | rows["pc"][source + 1]
-    unique, counts = np.unique(edges, return_counts=True)
+    source = activation.segments(spans[:, 0], spans[:, 1] - 1)
+    steps = (rows["pc"][source].astype(np.uint32) << 16) | rows["pc"][source + 1]
+    unique, counts = np.unique(steps, return_counts=True)
     for key, n in zip(unique.tolist(), counts.tolist()):
         flow[divmod(key, 65536)] += n
     graph = nx.DiGraph()
     graph.add_edge(-1, calls[0].entry)
     graph.add_edges_from(flow)
-    edges = []
+    latches = []
     loops = []
-    for tail, head in sorted(voices.back_edges(graph)):
-        body = voices.loop_body(graph, tail, head)
+    for tail, head in sorted(back_edges(graph)):
+        body = loop_body(graph, tail, head)
         exits = [
             {"pc": pc, "next": q, "count": flow[pc, q]}
             for pc in sorted(body)
@@ -41,11 +36,11 @@ def _loops(rows, calls, spans):
             if q not in body
         ]
         edge = {"header": head, "latch": tail, "count": flow[tail, head]}
-        edges.append(edge)
+        latches.append(edge)
         loops.append(
             {"kind": "loop", "evidence": "observed", **edge, "body": sorted(body), "exits": exits}
         )
-    return edges, loops
+    return latches, loops
 
 
 def _effects(trace, spans):
@@ -53,8 +48,8 @@ def _effects(trace, spans):
     cycles = trace.history["cycle"]
     limits = events["cycle"].searchsorted(cycles[spans.clip(max=len(cycles) - 1)])
     limits[spans == len(cycles)] = len(events)
-    rows = events[_segments(limits[:, 0], limits[:, 1])]
-    rows = rows[~rows["dummy"] & (rows["op"] < 256)]
+    rows = events[activation.segments(limits[:, 0], limits[:, 1])]
+    rows = rows[fetch.real(rows)]
     keys = (
         (rows["chip"].astype(np.uint32) << 17)
         | (rows["write"].astype(np.uint32) << 16)
@@ -102,11 +97,11 @@ def _profile(trace, calls):
     missing = np.isin(stops, np.append(cycles.searchsorted(trace.calls), len(cycles)))
     duration = cycles[stops - missing] - cycles[starts]
     rows, effects = _effects(trace, spans)
-    positions = _segments(starts, stops)
-    loops, summaries = _loops(trace.history, calls, spans)
+    positions = activation.segments(starts, stops)
+    latches, loops = _loops(trace.history, calls, spans)
     evidence, expressions, conditions = patterns.summarize(trace.history, rows, spans, positions)
     return {
-        "patterns": summaries + evidence,
+        "patterns": loops + evidence,
         "expressions": expressions,
         "conditions": conditions,
         "variables": variables.classify(trace.history, rows)[0],
@@ -114,7 +109,7 @@ def _profile(trace, calls):
         "instructions": len(positions),
         "cycles": int(duration.sum()),
         "untimed": int(missing.sum()),
-        "loops": loops,
+        "loops": latches,
     }
 
 
@@ -202,7 +197,7 @@ def describe(trace, scope, address=None, *, mapping=None, generation=None, body=
         )
         lines.extend(_lines(report))
         data.extend({**calls[indices[0]].identity(), **item} for item in report["variables"])
-    return links.answer(
+    return answer(
         "describe",
         lines,
         scope,
@@ -221,6 +216,6 @@ def explain(query, trace, address, scope):
     report["variants"] = [
         {**activation.identity(calls[ids[0]]), "calls": len(ids)} for ids in groups.values()
     ]
-    return links.answer(
+    return answer(
         query, list(_lines(report)), scope, origin="observed", what="routine", routine=report
     )
