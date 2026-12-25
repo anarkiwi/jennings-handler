@@ -106,6 +106,16 @@ def test_drive_back_returns_to_the_same_machine(mw):
 
 
 @needs_roms
+def test_a_session_takes_over_an_attached_drive(mw):
+    s, stop = at_code(mw)
+    taken = Session(s.m, drives=s.units.items())
+    taken.select(8)
+    assert taken.pc == stop.pc
+    taken.step()
+    assert taken.regs()["a"] == VALUE and taken.back().pc == stop.pc
+
+
+@needs_roms
 def test_drive_back_after_the_c64_ran_on(mw):
     s, _ = at_code(mw)
     s.select(None)

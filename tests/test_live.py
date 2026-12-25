@@ -1,5 +1,6 @@
 """Live disassembly follows recorded execution and the machine's current mapping."""
 
+import argparse
 import io
 import json
 
@@ -11,7 +12,8 @@ from test_session import LOOP, needs_roms, stub
 
 from jennings_handler import debug
 from jennings_handler.cli import main
-from jennings_handler.live import listing
+from jennings_handler.live import listing, ram_annotations, ram_notes
+from jennings_handler.session import Session, SessionError
 
 
 @pytest.fixture(name="loop")
@@ -266,3 +268,35 @@ def test_project_listing(write, tmp_path, capsys):
     project.write_text("{}")
     assert main(args) == 1
     assert "invalid annotations" in capsys.readouterr().err
+
+
+def test_console_on_a_running_machine(tmp_path, capsys):
+    s = stub()
+    s.step(2)
+    path = tmp_path / "notes.json"
+    ram_notes({0x1000: "main"}, {0x1000: "frame loop"}, [(0x3000, 0x3004, "words")]).save(path)
+    parser = argparse.ArgumentParser()
+    debug.console_options(parser)
+    cycle = s.cycle
+    args = parser.parse_args(["--annotations", str(path), "--do", "dis main 1; region; step; back"])
+    assert debug.console(Session(s.m), args) == 0
+    out = capsys.readouterr().out
+    assert "main:  ; frame loop" in out and "3000" in out
+    assert f"cycle {cycle}" in out.splitlines()[-1]
+    names, comments, regions = ram_annotations(path)
+    assert (names[0x1000], comments[0x1000]) == ("main", ["frame loop"])
+    assert [(r.start, r.end, r.kind) for r in regions] == [(0x3000, 0x3004, "words")]
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        ({0x1000: "2bad"},),
+        ({0x1000: "same", 0x1001: "same"},),
+        ({}, {0x1000: "two\nlines"}),
+        ({}, {}, [(0x3000, 0x3003, "words")]),
+    ],
+)
+def test_invalid_ram_notes(notes):
+    with pytest.raises(SessionError):
+        ram_notes(*notes)

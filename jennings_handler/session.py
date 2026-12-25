@@ -143,7 +143,7 @@ def condition(text, access=False):
 
 
 class Session(Expansion, DriveStops):
-    """A machine under debug, its C64 and the drives on its serial bus (``drives``).
+    """A C64 under debug; ``drives``: ``(unit, model, disk)``, or ``(unit, model)`` if attached.
 
     Checkpoints are kept every ``interval`` cycles where no CPU owes a stop; ``cpu`` is the
     CPU commands act on (None the C64's, else a drive unit; :meth:`select`).
@@ -160,7 +160,7 @@ class Session(Expansion, DriveStops):
         self.keep, self.progress = keep, progress
         self.pause_requested = None
         self.breaks, self.watches = {}, []
-        self.units = {unit: model for unit, model, _ in drives}
+        self.units = {drive[0]: drive[1] for drive in drives}
         self.cpu = None
         self.cart, self.tape = machine.cart_state() is not None, None
         self._live, self.cps, self.refused = machine, None, None
@@ -168,7 +168,7 @@ class Session(Expansion, DriveStops):
         self._controls = []
         self.edits = []
         try:
-            peripherals.attach(machine, drives)
+            peripherals.attach(machine, [d for d in drives if len(d) > 2])
         except (ValueError, RomFetchError, NotImplementedError) as e:
             raise SessionError("drives: %s" % e) from e
         self._record({})

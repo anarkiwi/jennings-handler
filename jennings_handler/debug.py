@@ -50,6 +50,13 @@ def _count(text):
     return v
 
 
+def _positive(text):
+    try:
+        return _count(text)
+    except CommandError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
 def _split_if(words):
     if "if" in words:
         k = words.index("if")
@@ -689,34 +696,15 @@ def image_options(ap, what="any input the app loads"):
     ap.add_argument("--entry", metavar="ADDR", help="enter here instead")
 
 
-def parser(prog):
-    ap = argparse.ArgumentParser(
-        prog=prog,
-        description="A debugger session on a booted C64 (vagrant-moses) and its disk drives' "
-        "CPUs: run, step into, over and out, breakpoints with conditions, read and write "
-        "watchpoints, reverse steps, who wrote a byte, banked memory views and a profile. "
-        "A .crt is attached and reset; a .tap is in the datasette of a C64 booted to READY. "
-        "Remote: debug --connect HOST:PORT or debug --vice IMAGE. "
-        "Commands: %s." % ", ".join(COMMANDS),
-    )
-    image_options(ap)
-    ap.add_argument("--resume", help="resume a checkpoint from the same launch")
-    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
-    ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
-    ap.add_argument(
-        "--stub",
-        action="store_true",
-        help="vagrant-moses' ROM-less KERNAL stub instead of the real ROMs: no boot",
-    )
+def console_options(ap):
+    """The options :func:`console` reads: ``--frames``, ``--do``, ``--script``, ``--live``,
+    ``--symbols`` and ``--annotations``."""
     ap.add_argument(
         "--frames",
-        type=int,
+        type=_positive,
         default=FRAMES,
         metavar="N",
         help="the most a run, next, finish or until runs (default %(default)s)",
-    )
-    ap.add_argument(
-        "--interval", type=int, metavar="CYCLES", help="cycles between checkpoints (a frame)"
     )
     ap.add_argument(
         "--do", action="append", default=[], metavar="CMDS", help="commands, ';'-separated"
@@ -738,11 +726,37 @@ def parser(prog):
         "--live",
         nargs="?",
         const=8,
-        type=int,
+        default=0,
+        type=_positive,
         metavar="N",
         help="show the last N and next N instructions at each stop (default 8)",
     )
     ap.add_argument("--script", metavar="FILE", help="a file of commands")
+
+
+def parser(prog):
+    ap = argparse.ArgumentParser(
+        prog=prog,
+        description="A debugger session on a booted C64 (vagrant-moses) and its disk drives' "
+        "CPUs: run, step into, over and out, breakpoints with conditions, read and write "
+        "watchpoints, reverse steps, who wrote a byte, banked memory views and a profile. "
+        "A .crt is attached and reset; a .tap is in the datasette of a C64 booted to READY. "
+        "Remote: debug --connect HOST:PORT or debug --vice IMAGE. "
+        "Commands: %s." % ", ".join(COMMANDS),
+    )
+    image_options(ap)
+    ap.add_argument("--resume", help="resume a checkpoint from the same launch")
+    ap.add_argument("--reu", type=Path, help="attach a raw REU image")
+    ap.add_argument("--song", type=int, metavar="N", help="a .sid's song, from 1")
+    ap.add_argument(
+        "--stub",
+        action="store_true",
+        help="vagrant-moses' ROM-less KERNAL stub instead of the real ROMs: no boot",
+    )
+    ap.add_argument(
+        "--interval", type=int, metavar="CYCLES", help="cycles between checkpoints (a frame)"
+    )
+    console_options(ap)
     inputs.options(ap)
     drives.options(ap)
     return ap
@@ -781,31 +795,32 @@ def open_session(args, img=None):
     return session
 
 
-def main(argv=None, prog="jennings-handler debug"):
-    """Run the debugger's commands from ``--do`` and ``--script``, else from stdin."""
-    args = parser(prog).parse_args(argv)
-    try:
-        if args.frames < 1:
-            raise CommandError("--frames must be at least 1")
-        d = Debugger(open_session(args), args.frames)
-        if args.live is not None:
-            d.window = _count(str(args.live))
-        if args.annotations:
-            d.notes.load(args.annotations)
-        for path in args.symbols:
-            d.notes.read(path)
-    except (dejennings.LoadError, SessionError, CommandError, OSError, UnicodeError) as e:
-        print("%s: error: %s" % (prog, e), file=sys.stderr)
-        return 1
-    script = []
-    for text in args.do:
-        script += commands(text)
+def console(session, args, prog="jennings-handler debug"):
+    """Run the debugger's commands on ``session`` from ``args`` (:func:`console_options`), else
+    from stdin; the exit status. Raise :class:`CommandError`, :class:`SessionError` or
+    ``OSError`` before the first command when an option cannot be carried out."""
+    d = Debugger(session, args.frames)
+    d.window = args.live
+    if args.annotations:
+        d.notes.load(args.annotations)
+    for path in args.symbols:
+        d.notes.read(path)
+    script = [command for text in args.do for command in commands(text)]
     if args.script:
-        with open(args.script, encoding="utf-8") as f:
-            script += commands(f.read())
+        script += commands(Path(args.script).read_text(encoding="utf-8"))
     if args.do or args.script:
         return _batch(d, script, prog)
     return _interactive(d, prog)
+
+
+def main(argv=None, prog="jennings-handler debug"):
+    """Open a session on an image and run :func:`console` on it."""
+    args = parser(prog).parse_args(argv)
+    try:
+        return console(open_session(args), args, prog)
+    except (dejennings.LoadError, SessionError, CommandError, OSError, UnicodeError) as e:
+        print("%s: error: %s" % (prog, e), file=sys.stderr)
+        return 1
 
 
 def _batch(d, script, prog):
