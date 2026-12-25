@@ -151,7 +151,6 @@ class Session(Expansion, DriveStops):
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self, machine, roms=None, interval=None, keep=KEEP, progress=False, inputs=(), drives=()
     ):
@@ -420,7 +419,6 @@ class Session(Expansion, DriveStops):
         elif self.breaks.pop((self.cpu, pc & 0xFFFF), None) is None:
             raise SessionError("no breakpoint %sat $%04X" % (tag(self.cpu), pc))
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def watch(self, lo, hi=None, cond=None, kind="w", dummy=False):
         """Stop after the current CPU reads (``r``), writes (``w``) or either (``rw``) lo..hi.
 

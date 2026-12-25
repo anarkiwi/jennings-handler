@@ -60,7 +60,6 @@ def _writes_for_chip(base, chip):
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def record(
     img,
     start,

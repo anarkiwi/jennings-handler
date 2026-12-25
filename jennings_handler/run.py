@@ -40,6 +40,7 @@ __all__ = [
     "TAPE_PLAY",
     "banked",
     "beams",
+    "call_counts",
     "cart_stages",
     "capture_frame",
     "chips",
@@ -197,7 +198,6 @@ def joined(stages_):
     return functools.reduce(lambda a, b: a.union(b), (s.facts for s in stages_))
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def interrupt_driven(img):
     return _sid(img) and _at(img, "play") is None
 
@@ -362,7 +362,6 @@ def _cuts(at):
         raise RunError(str(e)) from e
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def states(img, frames, at=("end",), progress=False, inputs=(), drives=()):
     """The ``freerun.RunState`` at each cut of ``at`` (``freerun.cut`` text) of ``img``'s run
     of ``frames`` frames with ``inputs`` and ``drives``, None for one the run never reaches.
@@ -375,7 +374,6 @@ def states(img, frames, at=("end",), progress=False, inputs=(), drives=()):
     return _replayed(freerun.states, img, frames, progress, **kw)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), drives=()):
     """``[(cut, RunState or None, [address, ...] or None)]``: where ``value`` (a byte string)
     lives in RAM at each cut of ``at`` in ``img``'s run (:func:`states`, then
@@ -392,7 +390,6 @@ def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), 
     return list(zip(at, got, freerun.where(got, bytes(value))))
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def who_writes(
     img, frames, lo, hi=None, at="end", limit=None, progress=False, inputs=(), drives=()
 ):
@@ -703,6 +700,13 @@ def oracle(facts):
     return facts_oracle(facts)
 
 
+def call_counts(img, want=(), calls=None):
+    """``[(song, calls)]`` of the songs to certify (:func:`songs`): ``calls`` play calls for
+    every song, a song's own of a ``{song: calls}`` map, or None for forever."""
+    each = calls if isinstance(calls, Mapping) else dict.fromkeys(songs(img, want), calls)
+    return [(s, each.get(s)) for s in songs(img, want)]
+
+
 def scope(counts):
     """What play's certification holds per song of ``counts`` ``[(song, calls)]``: that many
     play calls, or every call (``forever``) where ``calls`` is None."""
@@ -806,8 +810,7 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     init, play = _at(img, "init"), _at(img, "play")
     if img.kind not in ("psid", "rsid") or init is None or play is None:
         return []
-    wanted = songs(img, want)
-    counts = [(s, (calls or {}).get(s)) for s in wanted]
+    counts = call_counts(img, want, calls)
     try:
         lay = certified_layout(img, counts, workers)
     except (certified.Unproven, RuntimeError) as e:

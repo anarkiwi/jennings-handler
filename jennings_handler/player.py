@@ -222,7 +222,7 @@ class _Frames:
         return running[at.searchsorted(cycles, "right") - 1]
 
 
-def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many-locals
+def _played(machine, entries, count, sids, handler):
     """``(image, registers, SID registers set before them, device loads of each call, writes of
     each to `sids`, whether code outside interrupts makes any, mean cycles between them)`` of
     the machine's first `count` calls of `entries` that are followed by another: every run of a

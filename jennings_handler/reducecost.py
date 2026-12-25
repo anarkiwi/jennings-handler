@@ -57,13 +57,10 @@ def _mapped(memory, pc, args):
     )
 
 
-def _orbit(memory, pc, args, explore):
-    limit = args.calls
-    for limit in (*(n for n in (64, TRACE_CALLS) if n < args.calls), args.calls):
-        cpu = native.mpu_of(memory)
-        status, n, accesses, edges = cpu.orbit(pc, 0, args.max_cycles, limit, keep=RAM, volatile=IO)
-        if status != "open" or cpu.processorCycles > args.calls * args.mean_cycles:
-            break
+def footprint(memory, pc, accesses, edges):
+    """``(keys, starts, code, mapped)`` of a flat ``orbit`` of ``pc`` on ``memory``: its
+    access keys, the masks of the instruction starts and bytes it ran, and whether those need
+    the C64's banking (:func:`workers.needs_map`)."""
     edges = np.asarray(edges, np.uint64)
     starts = _mask(edges & ADDR)
     starts[edges >> 16] = True
@@ -71,9 +68,21 @@ def _orbit(memory, pc, args, explore):
     code = instruction_bytes(memory, starts)
     keys = np.asarray(accesses, np.int64)
     loads = keys & STORE == 0
-    bits = (memory[1] | ~memory[0]) & 7
+    mapped = workers.needs_map(
+        workers.bank_bits(memory), code | _mask(keys[loads] & ADDR), _mask(keys[~loads] & ADDR)
+    )
+    return keys, starts, code, mapped
+
+
+def _orbit(memory, pc, args, explore):
+    limit = args.calls
+    for limit in (*(n for n in (64, TRACE_CALLS) if n < args.calls), args.calls):
+        cpu = native.mpu_of(memory)
+        status, n, accesses, edges = cpu.orbit(pc, 0, args.max_cycles, limit, keep=RAM, volatile=IO)
+        if status != "open" or cpu.processorCycles > args.calls * args.mean_cycles:
+            break
+    keys, starts, code, mapped = footprint(memory, pc, accesses, edges)
     valid = status in ("open", "closed")
-    mapped = workers.needs_map(bits, code | _mask(keys[loads] & ADDR), _mask(keys[~loads] & ADDR))
     if not explore and (mapped or not valid):
         return _mapped(memory, pc, args)
     if not valid:

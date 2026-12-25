@@ -99,7 +99,7 @@ def psid_parts(data):
     return s.load, s.header.init_address or s.load, s.header.play_address, s.image
 
 
-def trace_psid(  # pylint: disable=too-many-arguments
+def trace_psid(
     data,
     frames,
     watch=None,

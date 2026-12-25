@@ -437,10 +437,7 @@ def _memory_why(query, img, want, calls, workers, analysis):
         lo, hi = parse_range(value) if query != "memory" else (0, 65535)
         selection = range(lo, (lo if hi is None else hi) + 1)
     if analysis is None:
-        counts = [
-            (s, calls if isinstance(calls, int) else (calls or {}).get(s))
-            for s in run.songs(img, want)
-        ]
+        counts = run.call_counts(img, want, calls)
         layout = run.certified_layout(img, counts, workers)
     else:
         layout, counts = analysis.lay, analysis.counts
@@ -492,8 +489,6 @@ def why(
     if run.program(img):
         return _program_why(img, query, frames, inputs, drives, analysis, span, store)
     if analysis is None:
-        if isinstance(calls, int):
-            calls = dict.fromkeys(run.songs(img, want), calls)
         observed = run.observe(img, frames, want, _tty(), inputs, drives)
         analysis = proof.analyze(img, observed, want, calls, workers)
     return _certified_why(query, analysis, img, span, store)
