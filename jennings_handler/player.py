@@ -44,7 +44,8 @@ class Player:  # pylint: disable=too-many-instance-attributes
     """``kind`` is ``subroutine`` (``entry`` returns by RTS) or ``handler`` (``entry`` is a
     caller in ``image`` that enters the handler as the CPU does), else why there is none:
     ``silent``, ``jammed``, ``foreground`` (code outside interrupts writes the SID),
-    ``sources`` (an NMI and an IRQ do) or ``differs`` (at call ``first``). ``image`` is the
+    ``sources`` (an NMI and an IRQ do) or ``differs`` (at call ``first``), as known at the first
+    difference: a ``foreground`` write after it is not seen. ``image`` is the
     memory the CPU reads at the first call, ``registers`` its A, X, Y and P then, ``sid`` the
     ``(address, value)`` each SID register was last set to before it, ``writes`` the
     ``(address, value)`` SID writes of each call, ``period`` the mean cycles from one call to
@@ -317,10 +318,10 @@ def _played(machine, entries, count, sids, handler):
     yield _taken(given, sounds, range(done, settled)), outside, starts[settled]
 
 
-def _attempt(machine, held, entry, handlers, vector, count, last):
+def _attempt(machine, held, entry, handlers, vector, count):
     """The :class:`Player` of subroutine `entry`, or where it is None of the installed `handlers`
     entered through `vector`, on a clone of `machine` whose SIDs were `held`. The machine stops
-    at the first call that differs, or in the `last` attempt once it is certain why."""
+    at the first call that differs."""
     sids = set(machine.sids)
     kind = "handler" if entry is None else "subroutine"
     entries = handlers if entry is None else [entry]
@@ -335,11 +336,11 @@ def _attempt(machine, held, entry, handlers, vector, count, last):
             if first is None and call(loads) != writes:
                 first = len(actual)
             actual.append(writes)
-        if first is not None and (outside or not last):
+        if first is not None:
             break
     reads = tuple(sorted(reads))
     if first is not None or not any(actual):
-        why = "foreground" if outside else "differs" if any(actual) else "silent"
+        why = "foreground" if outside else "silent" if first is None else "differs"
         first = len(actual) if first is None else first
         return Player(why, None, handlers, calls=len(actual), reads=reads, first=first)
     sid = tuple({**held, **sid}.items())
@@ -367,10 +368,8 @@ def find(img, song=1, count=CALLS):
     entries = (*tops, None) if len(tops) == 1 and None not in tops else (None,)
     fresh.run(begin)
     starts = (fresh, _held(before)), (machine, _held(before + writes))
-    attempts = list(product(starts, entries))
-    for attempt in attempts:
-        (start, entry), last = attempt, attempt is attempts[-1]
-        got = _attempt(*start, entry, handlers, vector, count, last)
+    for start, entry in product(starts, entries):
+        got = _attempt(*start, entry, handlers, vector, count)
         if got:
             break
     return got

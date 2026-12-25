@@ -171,13 +171,11 @@ def _attempts(monkeypatch):
 
 
 def test_the_machine_is_not_run_past_a_difference(attempts):
-    """The last attempt alone runs on, as code outside interrupts may yet write the SID."""
     fed = tune(f"208010 ad0ddc {EXIT}", play="ad0011 8d00d4 60", main="ee0011 4c0b10")
     got = player.find(fed, count=600)
-    assert (got.kind, got.calls) == ("differs", 600)
+    assert got.kind == "differs" and got.first < got.calls < 600
     assert [entries for entries, _ in attempts] == [(0x1080,), (0x1040,)] * 2
-    *early, last = [frames for _, frames in attempts]
-    assert max(early) < 2 * player.CHUNK < 4 * player.CHUNK < last
+    assert max(frames for _, frames in attempts) < 2 * player.CHUNK
 
 
 def test_a_player_is_compared_in_one_attempt(attempts):
@@ -185,23 +183,24 @@ def test_a_player_is_compared_in_one_attempt(attempts):
     assert (got.kind, got.calls, len(attempts)) == ("subroutine", 300, 1)
 
 
-def test_the_foreground_may_be_heard_after_a_difference():
-    """The last attempt stops there."""
-    main = f"a90c a200 a000 {SPIN.format('ee0011')} 8d18d4 4c2010"
+@pytest.mark.parametrize("turns, kind", [("08", "foreground"), ("0c", "differs")])
+def test_the_foreground_counts_where_it_is_heard_by_the_difference(turns, kind):
+    """The main program feeds play from the start and writes the SID after `turns`."""
+    main = f"a9{turns} a200 a000 {SPIN.format('ee0011')} 8d18d4 4c2010"
     img = tune(f"208010 ad0ddc {EXIT}", play="ad0011 8d00d4 60", main=main)
     got = player.find(img, count=600)
-    assert got.kind == "foreground" and got.first < 20 < got.calls < 600
+    assert got.kind == kind and got.first < 20 < got.calls < 600
 
 
-@pytest.mark.parametrize("turns, kind", [("09", "differs"), ("00", "silent")])
-def test_a_silent_tune_that_differs_may_sound_later(turns, kind):
+@pytest.mark.parametrize("turns", ["09", "00"])
+def test_a_silent_tune_that_differs_may_sound_later(turns):
     """Play sounds once it has counted to 5, which the main program holds back from the third
-    second on, for `turns` or for good."""
+    second on, for `turns` or for good: called alone it sounds where the machine is silent."""
     hold = f"a9{turns} {SPIN.format('4e0111')} 4c3010"
     main = f"a903 a200 a000 {SPIN.format('ee2011')} {hold}"
     play = "ee0111 ad0111 c905 9003 8d00d4 60"
     got = player.find(tune(f"208010 ad0ddc {EXIT}", play=play, main=main))
-    assert (got.kind, got.calls) == (kind, player.CALLS) and got.first < 10
+    assert got.kind == "differs" and got.first < 10 < got.calls < player.CALLS
 
 
 def test_an_irq_and_an_nmi_are_two_sources():
@@ -252,4 +251,7 @@ def test_hvsc(name, fixture_cache):
     got = player.find(load_bytes(fixture_cache(name).read_bytes()))
     assert (got.kind, got.entry) == (kind, entry)
     assert handler is None or handler in got.handlers
-    assert got.calls == (0 if kind in ("foreground", "jammed", "sources") else player.CALLS)
+    if kind == "differs":
+        assert got.first < got.calls < player.CALLS
+    else:
+        assert got.calls == (player.CALLS if got else 0)
