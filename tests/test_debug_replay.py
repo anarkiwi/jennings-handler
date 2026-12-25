@@ -9,9 +9,10 @@ from asm import assemble
 from conftest import d64, run_cli
 from test_media import border_tap, session, needs_roms
 from test_session import LOOP, stub
+from vagrant_moses import smc
 
 from jennings_handler import debug_replay
-from jennings_handler.session import SessionError
+from jennings_handler.session import Session, SessionError
 
 
 def test_debug_resume(tmp_path, write):
@@ -113,3 +114,15 @@ def test_native_checkpoint(tmp_path, monkeypatch):
     path.write_bytes(path.read_bytes()[:200])
     with pytest.raises(SessionError):
         debug_replay.resume(stub(), path)
+
+
+@pytest.mark.parametrize("suffix", ["json", "jhs"])
+def test_resume_needs_a_cloneable_machine(tmp_path, suffix):
+    saved = stub()
+    saved.step(3)
+    path = tmp_path / f"saved.{suffix}"
+    debug_replay.save(saved, path)
+    m = stub().m
+    smc.Recorder(m, bytes(m.ram)).begin()
+    with pytest.raises(SessionError, match="cloneable"):
+        debug_replay.resume(Session(m), path)

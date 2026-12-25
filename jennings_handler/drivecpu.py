@@ -1,5 +1,5 @@
-"""A disk drive's CPU under debug: the names of its model's address space, and one instruction
-run by vagrant-moses' native drive step."""
+"""A CPU under debug: its registers and clock, and for a disk drive's the names of its model's
+address space and one instruction run by vagrant-moses' native drive step."""
 
 from __future__ import annotations
 
@@ -7,10 +7,42 @@ from functools import lru_cache
 
 from dejennings.space import space as address_space
 
-__all__ = ["cpu_name", "drive_names", "drive_step", "drop_all", "entered", "tag", "unstep"]
+__all__ = [
+    "REGS",
+    "cpu_name",
+    "drive_names",
+    "drive_step",
+    "drop_all",
+    "entered",
+    "reg",
+    "registers",
+    "tag",
+    "unstep",
+]
 
 #: The 6502's NMI and IRQ vectors, where an interrupt the drive takes enters.
 VECTORS = ((0xFFFA, "nmi"), (0xFFFE, "irq"))
+
+
+#: A CPU's registers and ``cycle``, its own clock, as a session lists them.
+REGS = ("a", "x", "y", "sp", "p", "pc", "cycle")
+#: The order of vagrant-moses ``drive_cpu``.
+_DRIVE_CPU = ("pc", "a", "x", "y", "sp", "p", "cycle")
+
+
+def reg(m, unit, name):
+    """``name`` (of :data:`REGS`) on ``m``'s C64 (``unit`` None) or on its drive ``unit``."""
+    if unit is not None:
+        return m.drive_cpu(unit)[_DRIVE_CPU.index(name)]
+    return m.cycle if name == "cycle" else getattr(m.mpu, name)
+
+
+def registers(m, unit):
+    """``{name: value}`` of :data:`REGS` on ``m``'s C64 (``unit`` None) or its drive ``unit``."""
+    if unit is None:
+        return {name: reg(m, None, name) for name in REGS}
+    got = dict(zip(_DRIVE_CPU, m.drive_cpu(unit)))
+    return {name: got[name] for name in REGS}
 
 
 @lru_cache(maxsize=None)
@@ -62,14 +94,14 @@ def drive_step(m, unit, end, units):
     The step's stop (``step``, ``interrupt`` on entering a handler, or the unit's own hit
     there); None when the C64 reaches cycle ``end`` or jams first.
     """
-    t0 = m.drive_cpu(unit)[6]
+    t0 = reg(m, unit, "cycle")
     drop_all(m, units)
     others = [u for u in (None, *units) if u != unit]
     while not m.jammed:
         hit = m.drive_step(unit, limit=end)
         if hit is None:
             break
-        if hit.unit == unit and m.pending_step(unit) is None and m.drive_cpu(unit)[6] > t0:
+        if hit.unit == unit and m.pending_step(unit) is None and reg(m, unit, "cycle") > t0:
             drop_all(m, units)
             return hit
         for u in others:
