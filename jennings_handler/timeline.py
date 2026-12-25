@@ -15,7 +15,7 @@ from tqdm import tqdm
 from vagrant_moses import raster, regnames, smc, video
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import activation, alignment, display, query, run, snapshot, temporal
+from . import activation, alignment, query, run, snapshot, temporal
 from .debug import _count as count
 from .fetch import generations
 from .temporal import _describe as describe
@@ -294,7 +294,7 @@ def screen(evidence):
             sources[name] = runs
     return {
         "frame": int(trace.frame),
-        "palette": display.PALETTE.tolist(),
+        "palette": video.PALETTE.tolist(),
         "pixels": np.where(visible, frame.pixels, 255).astype(np.uint8).tobytes().hex(),
         "sources": sources,
     }
