@@ -2,6 +2,7 @@
 kept only where calling it alone, from the RAM of its first call and given what the machine read
 from its devices, repeats the machine's SID writes."""
 
+from array import array
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from itertools import product
@@ -79,7 +80,7 @@ def _window(machine):
     ]
     trace = SimpleNamespace(history=history, events=np.array(entered, INTERRUPT), calls=[])
     writes = [w for w in sidlog.drain_writes(machine) if w[0] >= begin]
-    frames = _frames(machine.events, [w[0] for w in writes])
+    frames = _Frames(machine.clone())([w[0] for w in writes])
     outside = np.flatnonzero(frames == 0)
     cut = int(outside[-1]) + 1 if len(outside) else 0
     return history, activation.collect(trace), writes[:cut], writes[cut:]
@@ -195,20 +196,30 @@ def _sounds(writes, sids, bounds):
     ]
 
 
-def _frames(events, cycles):
-    """The interrupt running at each of `cycles`, as its number among `events`; 0 for none."""
-    at, frames, stack, count = [0], [0], [0], 0
-    for cycle, name in events:
-        if name.endswith("_entry"):
-            count += 1
-            stack.append(count)
-        elif name == "rti" and len(stack) > 1:
-            stack.pop()
-        else:
-            continue
-        at.append(cycle)
-        frames.append(stack[-1])
-    return np.array(frames)[np.searchsorted(at, cycles, "right") - 1]
+class _Frames:
+    """The interrupt running at a cycle, as its number among those of `machine` since its boot; 0
+    for none. The machine's events are taken from it as they are read."""
+
+    def __init__(self, machine):
+        self.machine = machine
+        self.at, self.running, self.stack = array("q", [0]), array("q", [0]), [0]
+        self.count = 0
+
+    def __call__(self, cycles):
+        events = self.machine.events
+        self.machine.clear_events()
+        for cycle, name in events:
+            if name.endswith("_entry"):
+                self.count += 1
+                self.stack.append(self.count)
+            elif name == "rti" and len(self.stack) > 1:
+                self.stack.pop()
+            else:
+                continue
+            self.at.append(cycle)
+            self.running.append(self.stack[-1])
+        at, running = (np.frombuffer(a, np.int64) for a in (self.at, self.running))
+        return running[at.searchsorted(cycles, "right") - 1]
 
 
 def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many-locals
@@ -229,13 +240,13 @@ def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many
     marks, rows = [machine.cycle], []
     machine.set_trap(lambda mc: marks.append(mc.cycle), set(entries))
     machine.access_arm(HISTORY)
-    calls = np.array(marks)
+    calls, running = np.array(marks), _Frames(machine)
     while len(calls) <= count and machine.cycle < end and not machine.jammed:
         machine.run(min(end, machine.cycle + CHUNK * frame))
         log, _ = machine.access_array()
         under = ~log["write"] & np.isin(log["addr"], DEVICES)
         rows.append(log[(np.isin(log["chip"], CHIPS) | under) & ~log["dummy"]])
-        calls, frames = np.array(marks), _frames(machine.events, marks)
+        calls, frames = np.array(marks), running(marks)
         if handler:
             _, taken = np.unique(frames, return_index=True)
             taken.sort()
@@ -247,13 +258,13 @@ def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many
     rows = rows[rows["cycle"] < calls[-1]]
     sounds = rows[rows["write"]]
     audible = sounds[(sounds["cycle"] >= calls[0]) & (sounds["chip"] == SID)]
-    outside = bool((_frames(machine.events, audible["cycle"]) == 0).any())
+    outside = bool((running(audible["cycle"]) == 0).any())
     bounds = sounds["cycle"].searchsorted(calls[: count + 1]).tolist()
     sounds = _sounds(sounds[["addr", "value"]].tolist(), sids, bounds)
     order = np.lexsort((calls, frames))
     keys = frames[order] * end + calls[order]
     loads = rows[~rows["write"]]
-    within = _frames(machine.events, loads["cycle"])
+    within = running(loads["cycle"])
     slot = keys.searchsorted(within * end + loads["cycle"], "right") - 1
     owner = np.where((slot >= 0) & (frames[order][slot] == within), order[slot], -1)
     given = [[] for _ in calls]
