@@ -27,7 +27,8 @@ and file formats.
 | A drive's RAM at the run's end | awhbitahl `RunState.drives` (`{unit: peripherals.DriveState}`: `ram` from address 0, registers) of the end state; a `.sid`'s per song from `freerun.play(..., end=True)`, the observing pass itself |
 | A drive's address space listed (`driveUNIT`) | dejennings `Image(space=MODEL).place(0, ram)` (the space's ROM range from `space.space(MODEL).rom`, its ROM code by `--roms` from `verified_roms`), `listing.facts_oracle` of the drive's `Facts.drives[unit]`, through `cli.FrontEnd.spaces` into `sections.listings(spaces=...)`; a drive whose starts all lie in its DOS ROM is not listed |
 | A snapshot's chip state on resume | awhbitahl `freerun.resume`, `states`, `stages`, `who_writes` with `chips=` (the snapshot's bytes, checked by vagrant-moses `vsf.chips`); `debug`: vagrant-moses `vsf.machine` |
-| Value search at cuts (`where`) | awhbitahl `freerun.cut`, `freerun.states(at=...)`, `freerun.where` |
+| The machine at each cut (`run.states`) | awhbitahl `freerun.cut`, `freerun.states(at=...)` |
+| Value search at cuts (`where`) | awhbitahl `freerun.where` over those states |
 | Who wrote a range up to a cut (`who-writes`) | awhbitahl `freerun.who_writes` (`WhoWrites`: `last`, `log`, `dropped`) |
 | The run's end state, a jammed CPU | awhbitahl `freerun.stages(..., end=True)`: the stages and the end `RunState` (registers, `$00`/`$01`, RAM, `jammed`, beam, drives) from one replay |
 | The end state's facts, each address by its last generation | dejennings `end_facts` over awhbitahl `freerun.stages` |

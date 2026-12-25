@@ -15,7 +15,8 @@ jennings-handler unpack bitmap.lz --format doynamite --base 2000 --output pictur
 
 Choose a new directory. The manifest names each extracted PRG, its start
 address, byte count and recognition evidence. The source hash covers the
-input file. Each payload hash covers decoded bytes before the PRG load word.
+input file. With `--format`, `--file NAME` decodes that file of a disk, tape
+or archive, named in the manifest as `file`. Each payload hash covers decoded bytes before the PRG load word.
 Each recovered PRG gets a matching ACME `source` file. Dejennings
 disassembles from known entry points, preserving other bytes as data.
 Jennings checks that assembling the source reproduces the exact address
@@ -53,7 +54,7 @@ region. These are candidates for inspection, with no inferred packer name.
 | Format | Accepted input |
 |---|---|
 | Exomizer | BASIC SFX and forward or backward mem PRGs. Explicit raw, level and SFX formats are described below. |
-| Pucrunch | Standalone `-c0` or a matching C64 loader with a complete token stream. Uses the execution address when present. The BASIC loader has no jump operand. |
+| Pucrunch | Standalone `-c0` or a matching C64 loader with a complete token stream. The loader gives the size of its rank table. Uses the execution address when present. The BASIC loader has no jump operand. |
 | ByteBoozer 2 | C64 executables (`-c`, `-e`) report the loader's jump target. Use `--format b2` for regular and relocated (`-r`) streams or `--format b2-clipped` for `-b` output with only the destination word. |
 | Doynamite 1.0 | `--format doynamite --base HEX` with optional page, window and offset settings. |
 | [TSCrunch](tscrunch.md) | C64 executables, in-place PRGs or memory streams with an explicit destination. |

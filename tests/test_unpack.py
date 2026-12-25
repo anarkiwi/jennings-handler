@@ -1,13 +1,19 @@
+import hashlib
 import json
 import shutil
 import subprocess
 
 import c64prot
+import dejennings
 import pytest
 from conftest import prg, run_cli
 from test_identify import needs_exomizer
 from test_run import needs_roms
 from test_temporal import _program
+from vagrant_moses import media
+
+from jennings_handler.identify import recover
+from jennings_handler.pu_headers import SIGNATURES
 
 
 def test_pu(write, tmp_path):
@@ -93,6 +99,59 @@ def test_reference_encoder(tool, options, tmp_path):
         bad = tmp_path / "bad.prg"
         bad.write_bytes(invalid)
         assert "unknown" in run_cli("unpack", str(bad), "--output", str(root))[2]
+
+
+def _code(value, gamma):
+    """``value`` as Pucrunch's limited Elias gamma code."""
+    n = value.bit_length() - 1
+    return "1" * n + "0" * (n < gamma) + format(value, "b")[1:]
+
+
+def test_pucrunch_wide_rank_table(tmp_path):
+    """A loader whose rank table takes 31 bytes: a run's byte is ranked past the usual 15, or
+    given by a code and its low three bits."""
+    binary = shutil.which("pucrunch")
+    if not binary:
+        pytest.skip("needs pucrunch")
+    src, dest = tmp_path / "input.prg", tmp_path / "packed.prg"
+    src.write_bytes(prg(0x2000, bytes(range(256)) * 4))
+    subprocess.run([binary, "-ffast", "-x8192", src, dest], check=True)
+    n, fields = next((n, f) for name, n, _, _, f, _ in SIGNATURES if name == "C64F")
+    size, end, source, esc, _, bits, width, _, ranks, low = fields
+    stub = bytearray(dest.read_bytes()[:n])
+    table = bytes(range(100, 131))
+    stub[ranks], stub[low] = 32, 3
+    word = [int.from_bytes(stub[k : k + 2], "little") for k in (size, end)]
+    at = (n + len(table) + word[1] - word[0] + 0x801 - 2) & 0xFFFF
+    stub[source : source + 2] = at.to_bytes(2, "little")
+    gamma, escape = stub[width] - 1, format(stub[esc], "b").zfill(stub[bits])[-stub[bits] :]
+    runs = [(4, _code(20, gamma)), (2, _code(32 + (203 >> 3), gamma) + format(203 & 7, "03b"))]
+    stream = "".join(escape + _code(1, gamma) + "11" + _code(n, gamma) + key for n, key in runs)
+    stream += escape + _code(2, gamma) + _code((2 << gamma) - 1, gamma)
+    stream += "0" * (-len(stream) % 8)
+    packed = bytes(stub) + table + int(stream, 2).to_bytes(len(stream) // 8, "big")
+    ((hit, data),) = recover(dejennings.load_bytes(packed, kind="prg"))
+    assert (hit["variant"], hit["output_start"], hit["entry"]) == ("C64F", 0x2000, 0x2000)
+    assert data == bytes([table[19]] * 5 + [203] * 3)
+    stub[low] = 4
+    assert not list(recover(dejennings.load_bytes(bytes(stub) + packed[n:], kind="prg")))
+
+
+def test_format_takes_a_containers_file(tmp_path):
+    packed = bytes.fromhex("e80901085b68656c6c6fffe2ff7f97fffc")
+    disk, root = tmp_path / "disk.d64", tmp_path / "out"
+    image = media.format("d64", "TEST", "01")
+    media.write_file(image, "OTHER", b"abcd")
+    media.write_file(image, "ART", packed)
+    disk.write_bytes(image)
+    args = ["unpack", str(disk), "--format", "b2", "--output", str(root), "--file"]
+    assert "matches nothing" in run_cli(*args, "NONE")[2]
+    status, _, err = run_cli(*args, "ART")
+    assert status == 0, err
+    assert (root / "payload0.prg").read_bytes() == prg(0x801, b"hello" * 100)
+    report = json.loads((root / "manifest.json").read_text())
+    assert report["file"] == "disk.d64/ART"
+    assert report["sha256"] == hashlib.sha256(disk.read_bytes()).hexdigest()
 
 
 def test_window(write, tmp_path):

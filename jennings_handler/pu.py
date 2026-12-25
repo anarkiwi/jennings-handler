@@ -27,17 +27,20 @@ class _Bits:
             n += 1
         return (1 << n) + self.take(n)
 
-    def repeat(self, table):
+    def repeat(self, table, low):
+        """A run: its byte is ranked in ``table`` or, past ``256 >> low`` ranks, given by its
+        high bits in the code and its ``low`` bits."""
+        ranks = 256 >> low
         n = self.code()
         if n >= 1 << self.gamma:
-            low = 8 - self.gamma
-            n = ((n - (1 << self.gamma)) << low) + self.take(low) + ((self.code() - 1) << 8)
+            rest = 8 - self.gamma
+            n = ((n - (1 << self.gamma)) << rest) + self.take(rest) + ((self.code() - 1) << 8)
         key = self.code()
-        byte = table[key - 1] if key < 16 else ((key - 16) << 4) + self.take(4)
+        byte = table[key - 1] if key < ranks else ((key - ranks) << low) + self.take(low)
         return bytes([byte]) * (n + 1)
 
 
-def _decode(stream, table, esc, bits, width, extra, limit):
+def _decode(stream, table, esc, bits, width, extra, low, limit):
     src = _Bits(stream, width - 1)
     out = bytearray()
     while len(out) <= limit:
@@ -61,7 +64,7 @@ def _decode(stream, table, esc, bits, width, extra, limit):
                 high = (high << extra) + src.take(extra)
         elif src.take(1):
             if src.take(1):
-                out.extend(src.repeat(table))
+                out.extend(src.repeat(table, low))
             else:
                 esc = src.take(bits)
                 out.append((tag << (8 - bits)) + src.take(8 - bits))
@@ -85,7 +88,7 @@ def _header(prg, load):
             and limit == 1 << (width - 1)
             and end + 256 - load == len(prg) - 16 - count
         ):
-            yield "-c0", 16, count, start, esc, bits, width, extra, word(13)
+            yield "-c0", 16, count, start, esc, bits, width, extra, 4, word(13)
     if load != 0x801:
         return
     for name, n, digest, mask, offsets, entry in SIGNATURES:
@@ -95,17 +98,18 @@ def _header(prg, load):
         for i in accumulate(bytes.fromhex(mask)):
             code[i] = 0
         if sha256(code).hexdigest() == digest:
-            size, end, source, esc, start, bits, width, extra = offsets
+            size, end, source, esc, start, bits, width, extra, ranks, low = offsets
+            if prg[ranks] != 256 >> prg[low]:
+                continue
             count = ((word(size) - word(end) + word(source) - load + 2) & 65535) - n
-            yield name, n, count, word(start), prg[esc], prg[bits], prg[width], prg[extra], (
-                word(entry) if entry is not None else None
-            )
+            params = (prg[i] for i in (esc, bits, width, extra, low))
+            yield name, n, count, word(start), *params, None if entry is None else word(entry)
 
 
 def recover(prg, load):
-    for name, n, count, start, esc, bits, width, extra, entry in _header(prg, load):
+    for name, n, count, start, esc, bits, width, extra, low, entry in _header(prg, load):
         if not (
-            0 <= count <= 15
+            0 <= count < 256 >> low
             and 0 <= bits <= 8
             and esc < 1 << bits
             and 6 <= width <= 8
@@ -113,9 +117,8 @@ def recover(prg, load):
         ):
             continue
         try:
-            data = _decode(
-                prg[n + count :], prg[n : n + count], esc, bits, width, extra, 65536 - start
-            )
+            stream, table = prg[n + count :], prg[n : n + count]
+            data = _decode(stream, table, esc, bits, width, extra, low, 65536 - start)
         except (ValueError, IndexError):
             continue
         hit = {

@@ -182,6 +182,12 @@ class Notes:
         ]
         _write(path, {"schema": 1, "labels": rows, "comments": comments, "regions": regions})
 
+    def take(self, notes):
+        """Replace the annotations with a copy of those of ``notes``."""
+        self.symbols, self.comments = dict(notes.symbols), dict(notes.comments)
+        self.regions = {key: list(spans) for key, spans in notes.regions.items()}
+        self._labels = None
+
     def load(self, path):
         """Replace annotations only after validating the entire file."""
         try:

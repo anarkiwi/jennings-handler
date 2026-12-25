@@ -795,14 +795,17 @@ def open_session(args, img=None):
     return session
 
 
-def console(session, args, prog="jennings-handler debug"):
+def console(session, args, prog="jennings-handler debug", notes=None):
     """Run the debugger's commands on ``session`` from ``args`` (:func:`console_options`), else
-    from stdin; the exit status. Raise :class:`CommandError`, :class:`SessionError` or
+    from stdin; the exit status. ``notes`` (:func:`jennings_handler.live.ram_notes`) annotate it
+    unless ``--annotations`` does. Raise :class:`CommandError`, :class:`SessionError` or
     ``OSError`` before the first command when an option cannot be carried out."""
     d = Debugger(session, args.frames)
     d.window = args.live
     if args.annotations:
         d.notes.load(args.annotations)
+    elif notes is not None:
+        d.notes.take(notes)
     for path in args.symbols:
         d.notes.read(path)
     script = [command for text in args.do for command in commands(text)]

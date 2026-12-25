@@ -11,7 +11,7 @@ from conftest import prg, run_cli
 from vagrant_moses import roms
 
 import jennings_handler as jh
-from jennings_handler import run
+from jennings_handler import identify, run
 
 pytestmark = pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
 
@@ -52,6 +52,17 @@ def test_defmon_starts_from_its_unpacked_image(defmon, tmp_path):
     assert code == 0 and EDITOR in out
 
 
+def test_defmon_unpacks_without_running(defmon, tmp_path):
+    packed = dict(jh.members("disk", defmon.read_bytes()))["disk/" + DEFMON]
+    sfx, root = pydexomizer.decrunch_sfx(packed), tmp_path / "out"
+    code, _, err = run_cli("unpack", str(defmon), "--file", DEFMON, "--output", str(root))
+    assert code == 0, err
+    ((hit, data),) = identify.recover(jh.load(defmon, file=DEFMON))
+    assert (hit["variant"], hit["entry"]) == ("C64F", DEFMON_START)
+    assert data == bytes(sfx.data)
+    assert (root / "payload0.prg").read_bytes() == prg(sfx.start, data)
+
+
 def test_the_sentinel_lists_its_tape(sentinel):
     with pytest.raises(dejennings.LoadError, match="pick one with --file"):
         jh.load(sentinel)
@@ -61,6 +72,6 @@ def test_the_sentinel_lists_its_tape(sentinel):
 
 def test_the_sentinel_loads_and_decrypts_itself(sentinel):
     image = jh.load(sentinel, tapes=False)
-    ((_, state, _),) = run.where(image, TAPE_FRAMES, b"\0", ["pc=$%04x" % DECRYPTED])
+    (state,) = run.states(image, TAPE_FRAMES, ["pc=$%04x" % DECRYPTED])
     engine = np.asarray(state.ram, np.uint8)[ENGINE].tobytes()
     assert hashlib.sha256(engine).hexdigest() == ENGINE_SHA256
