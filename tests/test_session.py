@@ -577,6 +577,15 @@ def test_a_prg_sid_and_snapshot_on_the_stub():
         Session.from_image(jh.load_bytes(b"\x60", base=0x1000), stub=True)
 
 
+@needs_roms
+def test_a_prg_without_a_sys_line_is_placed_as_it_is():
+    code = bytes([0xA2, 0xFF, 0x9A, 0x78, 0x20, 0x00, 0x10, 0x00, 0x60])
+    img = jh.load_bytes(prg(0x0800, code))
+    img.entry(0x0800, "entry")
+    s = Session.from_image(img)
+    assert s.pc == 0x0800 and bytes(s.peek(0x0800 + i) for i in range(len(code))) == code
+
+
 def test_rom_names():
     assert names(0xF1CA) == "NBSOUT" and names(0x1000) is None
 
