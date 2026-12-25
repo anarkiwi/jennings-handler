@@ -1,11 +1,15 @@
 """Trace the sidplayfp driver's interrupt dispatch on the native C64."""
 
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from heapq import merge
 from itertools import takewhile, zip_longest
-from pathlib import Path
+from math import ceil
 from operator import itemgetter
+from pathlib import Path
 
+import numpy as np
 from awhbitahl import freerun, peripherals, trace
 from pysidtracker.irqhost import boot, resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
@@ -17,9 +21,12 @@ from vagrant_moses.machine import Machine
 from vagrant_moses import memmap
 
 from . import sidlog
-from .records import InterruptRun, InterruptSong
+from .records import InterruptFetches, InterruptRun, InterruptSong
 
-__all__ = ["record", "analyze", "verify_translation", "SidError"]
+__all__ = ["record", "analyze", "fetched", "verify_translation", "SidError"]
+
+#: The video frames whose instructions are kept at a time.
+SPAN = 50
 
 
 def _dispatch(machine, end, vectors):
@@ -54,10 +61,16 @@ def _attribute(writes, events, vectors, entries=None):
             stack.append(stack[-1] if event == "brk_entry" else (event[:-6], -1, row[0]))
 
 
-def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
-    source = {TriggerSource.CIA_TIMER: "cia_irq", TriggerSource.NMI_TIMER: "nmi"}.get(
-        cadence.source, "video_irq"
-    )
+def _entry(cadence):
+    """The event of an interrupt of the cadence's source."""
+    source = {TriggerSource.CIA_TIMER: "cia_irq", TriggerSource.NMI_TIMER: "nmi"}
+    return source.get(cadence.source, "video_irq") + "_entry"
+
+
+def _boundaries(machine, cadence, frames, frame_pc, progress, advance):
+    """``(the cycles of the calls, the events)`` of the machine run by ``advance(end)`` through
+    ``frames`` complete calls of the cadence's source or of ``frame_pc``."""
+    entry = _entry(cadence)
     marks = []
     if frame_pc is not None:
         machine.set_trap(lambda mc: marks.append(mc.cycle) or False, {frame_pc})
@@ -69,10 +82,10 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
     with tqdm(total=frames, disable=not progress, desc="sidtrace") as meter:
         while len(marks) <= frames and machine.cycle < limit and not machine.jammed:
             chunk = min(cadence.clock_hz, (frames + 1 - len(marks)) * period)
-            _dispatch(machine, min(limit, machine.cycle + chunk), vectors)
+            advance(min(limit, machine.cycle + chunk))
             if frame_pc is None:
                 batch = machine.events
-                marks.extend(c for c, event in batch if event == source + "_entry")
+                marks.extend(c for c, event in batch if event == entry)
                 events.extend(batch)
                 machine.clear_events()
             meter.update(max(0, min(len(marks) - 1, frames) - meter.n))
@@ -113,7 +126,8 @@ def record(
     replay = machine.clone() if capture is not None else None
     _watch(machine, detail)
     vectors = []
-    marks, events = _boundaries(machine, cadence, frames, frame_pc, progress, vectors)
+    advance = partial(_dispatch, machine, vectors=vectors)
+    marks, events = _boundaries(machine, cadence, frames, frame_pc, progress, advance)
     writes = sidlog.drain_writes(machine)
     if replay is not None:
         host = freerun.FrameHost(replay)
@@ -140,7 +154,8 @@ def _scan(machine, cadence, count, progress):
         events = machine.events
         first = next((c for c, name in events if name.endswith("_entry")), end)
     else:
-        marks, events = _boundaries(machine, cadence, count, None, progress, vectors)
+        advance = partial(_dispatch, machine, vectors=vectors)
+        marks, events = _boundaries(machine, cadence, count, None, progress, advance)
         first, end = marks[0], marks[count]
     return first, end, events, vectors
 
@@ -191,6 +206,79 @@ def analyze(img, counts, inputs, drives, progress):
         observed = observed.union(facts)
     scope = ", ".join(f"song {s} for {n} frames" for s, n in counts.items())
     return InterruptRun(observed, interrupts, scope), ends
+
+
+class _Fetched:
+    """The opcodes the instructions of ``machine`` fetch at each PC, as a set of flags. The
+    instructions of the last :meth:`run` are held back until :meth:`close` says where they end."""
+
+    def __init__(self, machine):
+        self.machine, self.step = machine, SPAN * memmap.video(machine.ntsc).cycles_per_frame
+        self.seen, self.held = np.zeros(1 << 24, bool), []
+        machine.history_arm(self.step + 2)
+
+    def run(self, end):
+        self._fold(self.held)
+        self.held = []
+        while self.machine.cycle < end and not self.machine.jammed:
+            self.machine.run(min(end, self.machine.cycle + self.step))
+            self.held.append(self.machine.history_array(take=True))
+
+    def _fold(self, batches):
+        for rows in batches:
+            self.seen[rows["pc"].astype(np.int64) << 8 | rows["bytes"][:, 0]] = True
+
+    def close(self, end):
+        self._fold([rows[rows["cycle"] < end] for rows in self.held])
+        self.machine.history_disarm()
+        return self.seen
+
+
+def _fetched(img, song, calls, seconds, progress):
+    """``(opcode flags, cycles, calls)`` of `song` run for `calls`, or where None `seconds`,
+    its calls then those that begin in them."""
+    machine, start, cadence = _prepare(img, song, (), (), False)
+    period = cadence.cycles_per_call
+    if (calls if seconds is None else seconds) <= 0:
+        raise ValueError("positive length required")
+    fetches = _Fetched(machine)
+    if seconds is not None or cadence.source is None:
+        length = calls * period if seconds is None else round(seconds * cadence.clock_hz)
+        end = start + length
+        fetches.run(end)
+        if cadence.source is None:
+            calls = ceil(length / period)
+        else:
+            calls = sum(name == _entry(cadence) and at < end for at, name in machine.events)
+    else:
+        marks, _ = _boundaries(machine, cadence, calls, None, progress, fetches.run)
+        end = marks[calls]
+    return fetches.close(end), end - start, calls
+
+
+def fetched(img, calls=None, seconds=None, workers=1, progress=False):
+    """The :class:`.records.InterruptFetches` of the songs of `calls` (``{song: number}``), or of
+    `seconds`, `workers` of them run at a time, the longest first."""
+    asked = calls if seconds is None else seconds
+    songs = sorted(asked, key=lambda s: -asked[s])
+    alone = progress and len(songs) == 1
+
+    def one(song):
+        spans = (d and d[song] for d in (calls, seconds))
+        return _fetched(img, song, *spans, alone)
+
+    seen, cycles, counts = np.zeros(1 << 24, bool), {}, {}
+    with ThreadPoolExecutor(workers) as pool:
+        got = tqdm(pool.map(one, songs), "songs", len(songs), disable=not progress or alone)
+        for song, (ran, cycles[song], counts[song]) in zip(songs, got):
+            seen |= ran
+    fetches = defaultdict(list)
+    for site in np.flatnonzero(seen).tolist():
+        fetches[site >> 8].append(site & 0xFF)
+    order = sorted(songs)
+    return InterruptFetches(
+        dict(fetches), {s: cycles[s] for s in order}, {s: counts[s] for s in order}
+    )
 
 
 def verify_translation(img, song, cycles, library, progress=False):

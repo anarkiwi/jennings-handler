@@ -55,6 +55,7 @@ __all__ = [
     "extents",
     "image_oracle",
     "interrupt_analysis",
+    "interrupt_fetches",
     "interrupt_driven",
     "name_entries",
     "observe",
@@ -219,6 +220,12 @@ def interrupt_analysis(img, frames, want=(), progress=False, inputs=(), drives=(
     events = timed.scheduled(run_inputs(img, inputs), is_ntsc(img))
     data, ends = _interrupt("analyze", img, counts, events, drives, progress)
     return (data, ends) if end else data
+
+
+def interrupt_fetches(img, *, calls=None, seconds=None, workers=1, progress=False):
+    """The :class:`.records.InterruptFetches` of ``img``'s songs, each run once for its number of
+    ``calls`` or its ``seconds`` (``{song: number}``), ``workers`` songs at a time."""
+    return _interrupt("fetched", img, calls, seconds, workers, progress)
 
 
 def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):

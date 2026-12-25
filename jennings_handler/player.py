@@ -21,7 +21,8 @@ __all__ = ["CALLS", "Player", "find"]
 
 #: Video frames looked at from the end of init, and those compared at a time.
 WINDOW, CHUNK = 250, 100
-#: Calls compared by default, and the video frames each may take to come.
+#: Calls compared by default, and the times the mean from one to the next, at most a video
+#: frame, that each may take to come.
 CALLS, PATIENCE = 300, 4
 #: Instructions and data accesses a window holds at most.
 HISTORY = 1 << 23
@@ -34,6 +35,9 @@ DEVICES = range(0xD000, 0xE000)
 CHIPS = [ACCESS_CHIPS.index(c) for c in ("vic", "sid", "colour", "cia1", "cia2", "io1", "io2")]
 SID = ACCESS_CHIPS.index("sid")
 REGISTERS, SPAN = 25, 32
+CPU = ("pc", "a", "x", "y", "sp", "p")
+#: What a call lacking a load that may yet come returns.
+WAITING = object()
 #: The end of an interrupt that has not returned.
 OPEN = np.iinfo(np.int64).max
 INTERRUPT = np.dtype([("op", "u2"), ("start", "u8"), ("nmi", "?")])
@@ -155,11 +159,13 @@ def _caller(image, vector, status):
 
 
 def _alone(image, registers, entry, sids):
-    """``(call, reads)``: ``call`` runs `entry`, from `registers` at first, given a call's
-    ``(pc, address, value)`` device loads, and returns its writes to `sids`, or None where it
-    does not return or loads what the machine did not; ``reads`` collects the device addresses
+    """``(call, reads)``: ``call`` runs `entry`, from `registers` at first, given a call's ``(pc,
+    address, value)`` device loads, and returns its writes to `sids`, or None where it does not
+    return or loads what the machine did not. Where the loads given are not yet all, one that
+    lacks a load is undone and is :data:`WAITING`. ``reads`` collects the device addresses
     loaded."""
-    memory = ObservableMemory(subject=bytearray(image))
+    ram = bytearray(image)
+    memory = ObservableMemory(subject=ram)
     mpu = MPU(memory=memory)
     _, mpu.x, mpu.y, mpu.p = registers
     writes, inputs, missing, reads = [], defaultdict(deque), [], set()
@@ -172,13 +178,21 @@ def _alone(image, registers, entry, sids):
         missing.append((mpu.pc, address))
         return None
 
-    def call(rows):
+    def call(rows, whole=True):
         inputs.clear()
         writes.clear()
         for pc, address, value in rows:
             inputs[pc, address].append(value)
+        held = None if whole else (bytes(ram), [getattr(mpu, r) for r in CPU], set(reads))
         depth = mpu.sp
         mpu.run_to_rts(entry, 0, MAX_CYCLES)
+        if missing and held:
+            missing.clear()
+            ram[:] = held[0]
+            for register, value in zip(CPU, held[1]):
+                setattr(mpu, register, value)
+            reads.intersection_update(held[2])
+            return WAITING
         if missing or mpu.sp != depth:
             return None
         return _sounds(writes, sids, (0, len(writes)))[0]
@@ -231,12 +245,6 @@ class _Frames:
         return np.frombuffer(self.ends, np.int64)[frames] <= cycle
 
 
-def _taken(given, sounds, calls):
-    """``(device loads, writes)`` of each of the numbered `calls`, dropped from `given` and from
-    the front of `sounds`."""
-    return [(given.pop(call, ()), sounds.popleft()) for call in calls]
-
-
 def _begin(machine, entries, end):
     """Run to the first of `entries`, or `end`: ``(image, registers, SID registers set before
     it, cycle)`` there."""
@@ -259,11 +267,12 @@ def _accesses(machine):
 def _played(machine, entries, count, sids, handler):
     """Run the machine through its first `count` calls of `entries` that are followed by another:
     every run of a subroutine, of a `handler` the first in an interrupt. Yields ``(image,
-    registers, SID registers set before them, cycle of the first)``, then as it runs ``((device
-    loads, writes to `sids`) of each call settled since, whether code outside interrupts has made
-    any, cycle of the call after them)``. A load is of the call whose interrupt makes it, a write
-    of the latest call: a call is settled once another follows it and its interrupt has returned
-    or made a later one."""
+    registers, SID registers set before them, cycle of the first)``, then as it runs ``(calls,
+    whole, outside, starts)``: a deque of the ``(device loads, writes to `sids`)`` of the calls
+    another follows, for the caller to take from the front, the number of calls whose loads are
+    all there, whether code outside interrupts has made any writes, and the cycles the calls
+    start at. A load is of the call whose interrupt makes it, a write of the latest call; a
+    call's loads are all there once its interrupt has returned or made a later call."""
     frame = memmap.video(machine.ntsc).cycles_per_frame
     end = machine.cycle + (WINDOW + PATIENCE * count) * frame
     yield _begin(machine, entries, end)
@@ -273,9 +282,9 @@ def _played(machine, entries, count, sids, handler):
     running = _Frames(machine)
     # The number, start and interrupt of each call that may still load.
     live = np.array([[0], starts, running(starts)])
-    given, sounds, outside, done = defaultdict(list), deque(), False, 0
-    while len(starts) <= count and machine.cycle < end and not machine.jammed:
-        machine.run(min(end, machine.cycle + CHUNK * frame))
+    given, calls, outside, limit = {}, deque(), False, end
+    while len(starts) <= count and machine.cycle < limit and not machine.jammed:
+        machine.run(min(limit, machine.cycle + CHUNK * frame))
         rows.append(_accesses(machine))
         fresh = np.array([marks, running(marks)], np.int64)
         marks.clear()
@@ -287,8 +296,10 @@ def _played(machine, entries, count, sids, handler):
             continue
         numbers = np.arange(len(starts), len(starts) + fresh.shape[1])
         live = np.hstack([live, [numbers, *fresh]])
-        begun = [starts[-1], *fresh[0].tolist()]
+        first, begun = len(starts) - 1, [starts[-1], *fresh[0].tolist()]
         starts += begun[1:]
+        pace = min(frame, (starts[-1] - starts[0]) / (len(starts) - 1))
+        limit = min(end, starts[0] + int(WINDOW * frame + PATIENCE * count * pace))
         rows = np.concatenate(rows)
         cut = rows["cycle"].searchsorted(starts[-1])
         ready, rows = rows[:cut], [rows[cut:]]
@@ -297,7 +308,11 @@ def _played(machine, entries, count, sids, handler):
         audible = writes["cycle"][writes["chip"] == SID]
         outside = outside or bool((running(audible) == 0).any())
         bounds = writes["cycle"].searchsorted(begun).tolist()
-        sounds += _sounds(writes[["addr", "value"]].tolist(), sids, bounds)
+        sounds = _sounds(writes[["addr", "value"]].tolist(), sids, bounds)
+        given = {n: given[n] for n in range(first - len(calls), first)}
+        for number, made in enumerate(sounds[: max(count - first, 0)], first):
+            given[number] = []
+            calls.append((given[number], made))
 
         live = live[:, np.lexsort(live[1:])]
         loads = ready[~ready["write"]]
@@ -307,15 +322,13 @@ def _played(machine, entries, count, sids, handler):
         owned = (slot >= 0) & (live[2][slot] == within)
         loads = loads[owned][["pc", "addr", "value"]].tolist()
         for call, row in zip(live[0][slot[owned]].tolist(), loads):
-            given[call].append(row)
+            if call in given:
+                given[call].append(row)
 
         latest = np.append(live[2][1:] != live[2][:-1], True)
         live = live[:, latest & ~running.over(live[2], starts[-1])]
-        settled = min(count, int(live[0].min()))
-        yield _taken(given, sounds, range(done, settled)), outside, starts[settled]
-        done = settled
-    settled = min(count, len(starts) - 1)
-    yield _taken(given, sounds, range(done, settled)), outside, starts[settled]
+        yield calls, int(live[0].min()), outside, starts
+    yield calls, len(starts), outside, starts
 
 
 def _attempt(machine, held, entry, handlers, vector, count):
@@ -330,13 +343,19 @@ def _attempt(machine, held, entry, handlers, vector, count):
     if entry is None:
         entry = _caller(image, vector, registers[3])
     call, reads = _alone(image, registers, entry, sids)
-    actual, first, outside, end = [], None, False, begin
-    for calls, outside, end in played:
-        for loads, writes in calls:
-            if first is None and call(loads) != writes:
+    actual, first, outside, starts = [], None, False, [begin]
+    for calls, whole, outside, starts in played:
+        while calls and first is None:
+            loads, writes = calls[0]
+            got = call(loads, len(actual) < whole)
+            if got is WAITING:
+                break
+            if got != writes:
                 first = len(actual)
             actual.append(writes)
+            calls.popleft()
         if first is not None:
+            actual += [writes for _, writes in calls]
             break
     reads = tuple(sorted(reads))
     if first is not None or not any(actual):
@@ -344,7 +363,7 @@ def _attempt(machine, held, entry, handlers, vector, count):
         first = len(actual) if first is None else first
         return Player(why, None, handlers, calls=len(actual), reads=reads, first=first)
     sid = tuple({**held, **sid}.items())
-    period = float(end - begin) / len(actual)
+    period = float(starts[len(actual)] - begin) / len(actual)
     calls = len(actual), tuple(map(tuple, actual)), period
     return Player(kind, entry, handlers, bytes(image), registers, sid, *calls, reads)
 
