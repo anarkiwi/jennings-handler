@@ -3,7 +3,6 @@
 from collections import Counter, defaultdict
 from heapq import merge
 from itertools import takewhile, zip_longest
-from types import SimpleNamespace
 from pathlib import Path
 from operator import itemgetter
 
@@ -18,6 +17,7 @@ from vagrant_moses.machine import Machine
 from vagrant_moses import memmap
 
 from . import sidlog
+from .records import InterruptRun, InterruptSong
 
 __all__ = ["record", "analyze", "verify_translation", "SidError"]
 
@@ -187,12 +187,10 @@ def analyze(img, counts, inputs, drives, progress):
             machine, roms, end - start, progress=progress, end=drives
         )
         handlers, sites = _evidence(machine, scout, events, vectors, end, facts)
-        interrupts[song] = SimpleNamespace(
-            startup=startup, handlers=handlers, sites=sites, cycles=end - start
-        )
+        interrupts[song] = InterruptSong(startup, handlers, sites, end - start)
         observed = observed.union(facts)
     scope = ", ".join(f"song {s} for {n} frames" for s, n in counts.items())
-    return SimpleNamespace(observed=observed, interrupts=interrupts, scope=scope), ends
+    return InterruptRun(observed, interrupts, scope), ends
 
 
 def verify_translation(img, song, cycles, library, progress=False):

@@ -9,7 +9,7 @@ import dejennings
 import numpy as np
 from vagrant_moses import sidorder, memmap
 
-from . import drives, inputs, run, sidlog
+from . import drives, inputs, options, run, sidlog
 from .options import addr
 from .load import load_run, SID_KINDS, is_ntsc
 
@@ -173,7 +173,7 @@ def main(argv, prog):
     parser.add_argument("images", nargs="+")
     parser.add_argument("--song", type=int, action="append", default=[])
     duration = parser.add_mutually_exclusive_group()
-    duration.add_argument("--frames", type=int, default=run.FRAMES)
+    options.frames_option(duration, run.FRAMES)
     duration.add_argument("--songlengths")
     duration.add_argument("--capture", metavar="CSV.zst")
     logs = parser.add_mutually_exclusive_group()

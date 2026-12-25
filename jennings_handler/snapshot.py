@@ -17,7 +17,8 @@ from types import SimpleNamespace
 from awhbitahl import facts, factsdiff
 from dejennings import cli
 
-from . import run, triage, accessfile
+from . import accessfile, proof, run, triage
+from .records import InterruptRun, ProgramRun, typed
 from .load import load
 from .result import address_ranges
 
@@ -44,11 +45,10 @@ def _save(args, data, img, options, listing):
             json.dumps(obj, default=int, sort_keys=True) + "\n", encoding="utf8"
         )
 
-    got = getattr(data, "got", None)
+    certified = data if isinstance(data, proof.Analysis) else None
+    got = certified and certified.got
     observed = _observed(data.observed)
-    scope = run.scope(data.counts) if got else f"observed {args.frames} frames"
-    if hasattr(data, "interrupts"):
-        scope = data.scope
+    if isinstance(data, InterruptRun):
         dump(
             "interrupts",
             {
@@ -74,7 +74,7 @@ def _save(args, data, img, options, listing):
         {
             "sha256": hashlib.sha256(raw).hexdigest(),
             "options": options,
-            "scope": scope,
+            "scope": data.scope,
             "versions": {lib: version(lib) for lib in _LIBS.split()},
         },
     )
@@ -82,7 +82,7 @@ def _save(args, data, img, options, listing):
         "states",
         [
             {"song": s.label + 1, "sha256": hashlib.sha256(bytes(s.memory)).hexdigest()}
-            for s in getattr(data, "states", ())
+            for s in (certified.states if certified else ())
         ],
     )
     records = []
@@ -101,9 +101,12 @@ def _save(args, data, img, options, listing):
     )
     dump(
         "sides",
-        {f"${pc:04X}-${target:04X}": v for (pc, target), v in getattr(data, "sides", {}).items()},
+        {
+            f"${pc:04X}-${target:04X}": v
+            for (pc, target), v in (certified.sides if certified else {}).items()
+        },
     )
-    lay = getattr(data, "lay", None)
+    lay = certified and certified.lay
     addresses = {a for lo, hi in img.merged() for a in range(lo, hi)}
     for f in (observed, got):
         if f:
@@ -114,7 +117,7 @@ def _save(args, data, img, options, listing):
         dump(section, model.get(section, {}))
     for name, obj in (
         ("facts", {"observed": data.observed, "certified": got}),
-        ("synth", getattr(data, "synthetic", None)),
+        ("synth", certified and certified.synthetic),
         ("run", (img if not run.program(img) else replace(img), data)),
     ):
         with (dest / (name + ".pkl")).open("wb") as stream:
@@ -173,7 +176,9 @@ class _Reader(pickle.Unpickler):
             "numpy.core.multiarray": "_reconstruct scalar",
             "dejennings.load": "Image",
             "dejennings.model": "Extent",
+            "jennings_handler.accessfile": "Columns",
             "jennings_handler.proof": "Analysis",
+            "jennings_handler.records": "ProgramRun InterruptRun InterruptSong",
             "jennings_handler.scanout": "Evidence",
             "vagrant_moses.raster": "Raster",
             "vagrant_moses.memmap": "Video",
@@ -200,7 +205,8 @@ def _read(path):
 def restore(directory):
     try:
         img, data = _read(Path(directory) / "run.pkl")
-        if hasattr(data, "transfer_file"):
+        data = typed(data)
+        if isinstance(data, ProgramRun) and data.transfer_file is not None:
             data.transfers = accessfile.restore(directory, data.transfer_file)
         return img, data
     except (pickle.PickleError, EOFError, ImportError, AttributeError) as exc:

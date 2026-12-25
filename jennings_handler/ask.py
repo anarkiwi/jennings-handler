@@ -11,6 +11,7 @@ import dejennings
 from awhbitahl import facts
 
 from . import drives, inputs, predicates, proof, query, run, workers
+from .options import frames_option
 from .load import load_run
 
 
@@ -61,8 +62,6 @@ def _answer(img, args):
     frames, calls = _duration(img, args)
     scope = run.scope(calls.items())
     options = {"inputs": args.inputs, "drives": drives.selected(args, img)}
-    if args.frames < 1:
-        raise ValueError("positive frames required")
     if run.interrupt_driven(img) and args.calls:
         frames = calls
     if key == "fact" and value.endswith("@observed"):
@@ -174,7 +173,7 @@ def _parser(prog):
     ap.add_argument("--set", type=Path)
     ap.add_argument("--stack", action="append", default=[])
     ap.add_argument("--unlike")
-    ap.add_argument("--frames", type=int, default=run.FRAMES)
+    frames_option(ap, run.FRAMES)
     ap.add_argument("--song", type=int, action="append", default=[])
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--calls")

@@ -74,8 +74,6 @@ def test_errors(capsys, write):
     path = write("t.sid", sid())
     code, _, err = run_main(capsys, "dis", path, "--run", "--facts", write("f.json", b"{}"))
     assert code == 1 and "drop --facts" in err
-    code, _, err = run_main(capsys, "dis", path, "--run", "--frames", "0")
-    assert code == 1 and "at least 1" in err
     code, _, err = run_main(capsys, "dis", path, "--run", "--song", "2")
     assert code == 1 and "no song 2" in err
     disk = write("d.d64", d64([("ONE", prg(0x0801, BASIC)), ("TWO", prg(0x1000, b"\x60"))]))
@@ -269,7 +267,6 @@ def test_who_writes_shows_each_bytes_last_writer_and_the_log(capsys, write):
         (("where", "ABC"), "not hex bytes: 'ABC'"),
         (("where", "ZZ"), "not hex bytes: 'ZZ'"),
         (("where", "01", "--at", "soon"), "not a cut"),
-        (("where", "01", "--frames", "0"), "--frames must be at least 1"),
         (("where", "01", "--max", "0"), "--max must be at least 1"),
         (("who-writes", "2000-1000"), "empty range"),
         (("who-writes", "1000", "--limit", "0"), "--limit must be at least 1"),

@@ -22,6 +22,10 @@ class Analysis:  # pylint: disable=too-many-instance-attributes
     play: int
 
     @property
+    def scope(self):
+        return run.scope(self.counts)
+
+    @property
     def joined(self):
         both = self.got if self.synthetic is None else synth.join(self.got, self.synthetic)
         return self.observed.union(

@@ -9,7 +9,8 @@ from vagrant_moses import memmap, raster, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
 from . import context, fetch, origins, run
-from .result import answer, observed_scope
+from .records import ProgramRun, observed_scope
+from .result import answer
 
 _COLOUR = ACCESS_CHIPS.index("colour")
 _BASE = {"ram": raster.RAM, "vic": raster.VIC, "cia2": raster.CIA}
@@ -75,10 +76,9 @@ class Trace:  # pylint: disable=too-many-instance-attributes
 
 def transfers(data, label="saved run"):
     """The trace of a restored run."""
-    trace = getattr(data, "transfers", None)
-    if trace is None:
+    if not isinstance(data, ProgramRun) or data.transfers is None:
         raise run.RunError(f"{label} lacks --access-log")
-    return trace
+    return data.transfers
 
 
 class Recorder:
@@ -329,7 +329,7 @@ def trace_for(img, frames, inputs, drives, analysis, want, progress, address=Non
 
     A program replay keeps only the transfers at ``address`` when one is given."""
     if analysis is not None:
-        return transfers(analysis), observed_scope(analysis.frames)
+        return transfers(analysis), analysis.scope
     if run.program(img):
         recorder = Recorder(address)
         run.stages(img, frames, progress, inputs, drives, accesses=recorder)

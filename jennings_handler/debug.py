@@ -13,7 +13,7 @@ from vice_driver.screen import hex_grid
 
 from . import drives, inputs, live, inspection, buslog, debug_replay, options
 from .expr import ExprError
-from .options import CommandError, addr as _addr, count as _count, positive as _positive
+from .options import CommandError, addr as _addr, count as _count, frames_option
 from .drivecpu import cpu_name, tag
 from .expansion import TAPE_KEYS
 from .session import (
@@ -625,13 +625,7 @@ def commands(text):
 def console_options(ap):
     """The options :func:`console` reads: ``--frames``, ``--do``, ``--script``, ``--live``,
     ``--symbols`` and ``--annotations``."""
-    ap.add_argument(
-        "--frames",
-        type=_positive,
-        default=FRAMES,
-        metavar="N",
-        help="the most a run, next, finish or until runs (default %(default)s)",
-    )
+    frames_option(ap, FRAMES, "the most a run, next, finish or until runs (default %(default)s)")
     ap.add_argument(
         "--do", action="append", default=[], metavar="CMDS", help="commands, ';'-separated"
     )
@@ -653,7 +647,7 @@ def console_options(ap):
         nargs="?",
         const=8,
         default=0,
-        type=_positive,
+        type=options.positive,
         metavar="N",
         help="show the last N and next N instructions at each stop (default 8)",
     )

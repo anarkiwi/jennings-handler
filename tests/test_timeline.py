@@ -13,12 +13,13 @@ from test_temporal import _program
 from vagrant_moses import smc
 from vagrant_moses.machine import ACCESS_DTYPE, HISTORY_DTYPE
 
-from jennings_handler import temporal, timeline
+from jennings_handler import accessfile, temporal, timeline
+from jennings_handler.records import ProgramRun
 
 
 def _record(folder, trace=None):
     """Save a run whose access log holds the trace, or a run without one."""
-    data = SimpleNamespace()
+    data = ProgramRun(None, 1, None)
     if trace is not None:
         columns = [
             np.asarray(column, dtype).tobytes()
@@ -30,12 +31,8 @@ def _record(folder, trace=None):
             )
         ]
         (folder / "access.bin").write_bytes(b"".join(columns))
-        data.transfer_file = SimpleNamespace(
-            sizes=list(map(len, columns)),
-            names=list(trace.roles),
-            timing=trace.timing,
-            zero=trace.zero,
-            calls=trace.calls,
+        data.transfer_file = accessfile.Columns(
+            list(map(len, columns)), list(trace.roles), trace.timing, trace.zero, calls=trace.calls
         )
     with (folder / "run.pkl").open("wb") as stream:
         pickle.dump((None, data), stream)

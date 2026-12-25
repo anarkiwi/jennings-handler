@@ -216,8 +216,8 @@ def _validate(args):
         args.offset_lengths = encoding.offset_lengths(
             args.offset_tables.read_text(encoding="ascii")
         )
-    if args.frames < 1 or not 0 <= args.proto < 64:
-        raise ValueError("expected positive --frames and --proto in 0..63")
+    if not 0 <= args.proto < 64:
+        raise ValueError("expected --proto in 0..63")
     if (
         args.window is not None or args.per_page or args.offset_lengths is not None
     ) and args.format != "doynamite":
@@ -310,7 +310,7 @@ def main(argv, prog):
     ap.add_argument("--window", type=lambda n: int(n, 0))
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--frames", type=int, default=1)
+    options.frames_option(ap, 1)
     ap.add_argument("--all-stages", action="store_true")
     ap.add_argument(
         "--observed", action="store_true", help="recover executed RAM runs from the replay"

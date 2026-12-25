@@ -41,7 +41,7 @@ def edit(s, key, value):
         regs = s.regs()
         regs[key] = value
         state = tuple(regs[k] for k in _REGS)
-        s.m._monitor_set_regs(s.cpu or 0, state)  # pylint: disable=protected-access
+        s.m.monitor_set_regs(s.cpu or 0, state)
     else:
         data = bytes.fromhex(value)
         if not 0 <= key <= 65535 or key + len(data) > 65536:
@@ -49,7 +49,7 @@ def edit(s, key, value):
         if not data:
             return
         if s.cpu is None:
-            s.m._monitor_write(key, 0, data)  # pylint: disable=protected-access
+            s.m.monitor_write(key, 0, data)
         else:
             s.m.drive_write(s.cpu, key, data)
     s.edits.append((position, key, value))

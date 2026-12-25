@@ -6,7 +6,8 @@ import numpy as np
 from vagrant_moses import smc
 
 from . import fetch, run
-from .result import answer, observed_scope
+from .records import observed_scope
+from .result import answer
 
 
 class Recorder:

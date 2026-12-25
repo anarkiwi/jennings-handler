@@ -382,13 +382,11 @@ def main(argv, prog):
     ap.add_argument("other")
     inputs.options(ap)
     drives.options(ap)
-    ap.add_argument("--frames", type=int, default=1)
+    options.frames_option(ap, 1)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--explain", action="store_true")
     args = ap.parse_intermixed_args(argv)
     try:
-        if args.frames < 1:
-            raise ValueError("--frames must be positive")
         with TemporaryDirectory() as temp:
             left = _capture(args, Path(temp) / "a")
             args.image = args.other

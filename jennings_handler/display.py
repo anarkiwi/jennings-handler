@@ -74,7 +74,7 @@ def main(argv=None, prog="jennings-handler display"):
     options.machine_options(ap)
     inputs.options(ap)
     drives.options(ap)
-    ap.add_argument("--frames", type=int, default=1)
+    options.frames_option(ap, 1)
     ap.add_argument("--png", metavar="FILE", help="write the 320x200 active window")
     ap.add_argument("--pixel", nargs=2, type=int, metavar=("X", "Y"), action="append", default=[])
     ap.add_argument("--json", action="store_true", help="include the register timeline")
