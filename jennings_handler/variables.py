@@ -4,9 +4,9 @@ from functools import cache
 
 import numpy as np
 from cloudchaymber.flow.semantics import role as opcode_role, roles
-from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import fetch, links, run
+from . import activation, fetch, run
+from .result import answer
 
 _TAGS = ("direct", "indexed", "pointer low", "pointer high", "indirect target")
 
@@ -24,7 +24,7 @@ def _opcodes():
 def _uses(events):
     direct, indirect, indexed, _ = _opcodes()
     ops = events["op"]
-    ram = (events["chip"] == ACCESS_CHIPS.index("ram")) & direct[ops]
+    ram = (events["chip"] == fetch.RAM) & direct[ops]
     positions = np.arange(len(events))
     start = np.r_[True, events["start"][1:] != events["start"][:-1]]
     ordinal = positions - np.maximum.accumulate(np.where(start, positions, 0))
@@ -41,8 +41,7 @@ def _witness(history, events, i, use):
         idx = history["cycle"].searchsorted(row["start"])
         mode = opcode_role(int(row["op"])).mode
         if idx < len(history) and history[idx]["cycle"] == row["start"]:
-            raw = history[idx]["bytes"]
-            base = int(raw[1]) | (int(raw[2]) << 8 if mode.startswith("abs") else 0)
+            base = int(fetch.base(history[idx]["bytes"], row["op"]))
             offset = (int(row["addr"]) - base) & 255
             entry.update(index=mode[-1].upper(), base=base, offset=offset)
     elif use in ("pointer low", "pointer high", "indirect target"):
@@ -101,9 +100,7 @@ def classify(history, events, address=None):
 def explain(query, trace, address, scope):
     events = trace.events
     starts = events["start"][events["addr"] == address]
-    selected = events[
-        ~events["dummy"] & (events["op"] < 256) & np.isin(events["start"], starts, kind="sort")
-    ]
+    selected = events[fetch.real(events) & np.isin(events["start"], starts, kind="sort")]
     records, rows = classify(trace.history, selected, address)
     if not records:
         raise run.RunError(f"no observed RAM variable at ${address:04X}")
@@ -118,7 +115,7 @@ def explain(query, trace, address, scope):
     lines.extend(
         f"  ${site['pc']:04X} map ${site['mapping']:02X} x{site['count']}" for site in sites
     )
-    return links.answer(
+    return answer(
         query,
         lines,
         scope,
@@ -136,7 +133,7 @@ def _writers(events, external):
     addresses = events["addr"]
     writes = events["write"]
     ids = np.arange(len(events))
-    if external is not None and len(external):
+    if len(external):
         insert = events["cycle"].searchsorted(external["cycle"], "right")
         addresses = np.insert(addresses, insert, external["addr"])
         writes = np.insert(writes, insert, True)
@@ -156,13 +153,13 @@ def _writers(events, external):
 def interfaces(trace, calls):
     """Direct RAM data reads before definition, writes and resumed caller reads."""
     rows = trace.events
-    events = rows[rows["chip"] == ACCESS_CHIPS.index("ram")]
-    start, owner = np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+    events = rows[rows["chip"] == fetch.RAM]
+    start, owner = activation.owners(calls)
     pos = trace.history["cycle"].searchsorted(events["start"])
     spans = start.searchsorted(pos, "right") - 1
     invocation = owner[spans]
-    previous = _writers(events, getattr(trace, "external", None))
-    valid = ~events["dummy"] & (events["op"] < 256) & _opcodes()[0][events["op"] % 256]
+    previous = _writers(events, trace.external)
+    valid = fetch.real(events) & _opcodes()[0][events["op"] % 256]
     read = valid & ~events["write"]
     entry = np.array([c.start for c in calls])
     inputs = read & ((previous < 0) | (pos[previous] < entry[invocation]))
@@ -189,9 +186,7 @@ def interface(evidence, indices):
     for kind, (owners, events) in evidence.items():
         lo = owners.searchsorted(indices)
         hi = owners.searchsorted(indices, "right")
-        lengths = hi - lo
-        offsets = np.cumsum(lengths)
-        seen = events[np.arange(offsets[-1]) + np.repeat(hi - offsets, lengths)]
+        seen = events[activation.segments(lo, hi)]
         addresses, first, counts = np.unique(seen["addr"], return_index=True, return_counts=True)
         result[kind] = [
             {

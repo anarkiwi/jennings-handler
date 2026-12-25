@@ -14,10 +14,12 @@ import dejennings
 from vagrant_moses import memmap
 
 from . import survey, scanout, history, memory, voices, control, media, temporal
+from . import routine, variables
 from . import drives as drive_options, inputs as input_options, run, tracks, proof, links
 from . import workers as pool
 from .debug import CommandError, image_options, session_image
 from .debug import _addr as addr
+from .result import answer, observed_scope
 
 __all__ = ["why", "COMMANDS", "main", "parse_range", "parse_value", "where_lines", "writes_lines"]
 
@@ -262,17 +264,22 @@ def _analysis(args):
 
 def _describe(args):
     img, analysis = _analysis(args)
-    selection = (args.routine, args.mapping, args.generation, args.body)
-    result = temporal.query_run(
+    trace, scope = temporal.trace_for(
         img,
-        "describe",
-        selection,
         args.frames,
         args.inputs,
         drive_options.chosen(img, args.drives, args.no_drive),
         analysis,
         args.song,
         _tty(),
+    )
+    result = routine.describe(
+        trace,
+        scope,
+        args.routine,
+        mapping=args.mapping,
+        generation=args.generation,
+        body=args.body,
     )
     if args.variables != args.routines:
         if args.variables:
@@ -336,7 +343,7 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
             observed = run.observe(img, frames, (), _tty(), inputs, drives)
         else:
             observed, frames = analysis.observed, analysis.frames
-        return links.access_range(query, span, store, observed, f"observed {frames} frames")
+        return links.access_range(query, span, store, observed, observed_scope(frames))
     pc = query.startswith("pc:")
     point = query.startswith("pixel:")
     a = None if point else addr(query.removeprefix("pc:"))
@@ -354,10 +361,10 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
             raise run.RunError("saved run lacks raster evidence")
         x, y = map(int, query[6:].split(","))
         pixel = evidence.pixel(x, y)
-        return links.answer(
+        return answer(
             query,
             list(scanout.pixel_lines(pixel)),
-            f"observed {frames} frames",
+            observed_scope(frames),
             origin="observed",
             what="pixel",
             pixel=pixel,
@@ -378,15 +385,28 @@ def _program_why(img, query, frames, inputs, drives, analysis, span, store):
             else run.who_writes(img, frames, a, inputs=inputs, drives=drives)
         )
         chain.extend(writes_lines(got, a))
-    return links.answer(query, chain, f"observed {frames} frames")
+    return answer(query, chain, observed_scope(frames))
 
 
 def _execution(img, query, frames, inputs, drives, analysis, want, selection):
     if query.startswith(("origin:", "access:", "routine:", "variable:")):
-        address = addr(query.split(":", 1)[1])
-        return temporal.query_run(
-            img, query, address, frames, inputs, drives, analysis, want, _tty(), selection
+        kind, _, text = query.partition(":")
+        address = addr(text)
+        trace, scope = temporal.trace_for(
+            img,
+            frames,
+            inputs,
+            drives,
+            analysis,
+            want,
+            _tty(),
+            address if kind == "access" else None,
         )
+        if kind == "routine":
+            return routine.explain(query, trace, address, scope)
+        if kind == "variable":
+            return variables.explain(query, trace, address, scope)
+        return temporal.explain(query, trace, address, scope, selection)
 
     if query.startswith(("unreachable:", "indirect:")):
         address = addr(query.split(":", 1)[1])

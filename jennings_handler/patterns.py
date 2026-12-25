@@ -4,15 +4,26 @@ from functools import cache
 
 import numpy as np
 from awhbitahl.copies import MEMORY
-from cloudchaymber.flow.graph import LEN, branch_target
+from cloudchaymber.flow.graph import branch_target
 from cloudchaymber.flow.semantics import deps, roles
 from vagrant_moses import regnames
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from .fetch import addressing, normalize
+from .fetch import RAM, addressing, base as operand, branches, normalize, touches
 
-_RAM = ACCESS_CHIPS.index("ram")
 _REGS = ("A", "X", "Y")
+_VALUES = ("load", "step", "arith", "logic", "shift", "compare", "move")
+
+
+@cache
+def _masks():
+    """Memory step, value-producing and accumulator shift tables by opcode."""
+    table = roles()
+    return (
+        np.array([r.mstep for r in table]),
+        np.array([r.value in _VALUES for r in table]),
+        np.array([r.mode == "acc" and r.mn in ("ASL", "LSR") for r in table]),
+    )
 
 
 def _groups(*columns):
@@ -57,11 +68,10 @@ def _devices(events):
 
 
 def _memory(history, events):
-    table = roles()
     indirect, indexed = addressing()
-    step = np.array([r.mstep for r in table])
+    step = _masks()[0]
     ops = events["op"]
-    ram = events["chip"] == _RAM
+    ram = events["chip"] == RAM
     positions = np.flatnonzero(ram & events["write"] & (step[ops] != 0))
     for ids in _groups(*(events[k][positions] for k in ("pc", "mapping", "addr", "op"))):
         indices = positions[ids]
@@ -72,7 +82,7 @@ def _memory(history, events):
             (prior["start"] == events["start"][indices])
             & (prior["addr"] == row["addr"])
             & (~prior["write"])
-            & (prior["chip"] == _RAM)
+            & (prior["chip"] == RAM)
         )
         if matched.all() and np.all(
             (prior["value"].astype(int) + delta) & 255 == events["value"][indices]
@@ -104,8 +114,7 @@ def _memory(history, events):
         }
     rows = events[ram & indexed[ops]]
     fetch = history["cycle"].searchsorted(rows["start"])
-    raw = history["bytes"][fetch]
-    base = raw[:, 1].astype(int) + (raw[:, 2].astype(int) << 8) * (LEN[rows["op"]] == 3)
+    base = operand(history["bytes"][fetch], rows["op"])
     for ids in _groups(*(rows[k] for k in ("pc", "mapping", "op", "write")), base):
         row = rows[ids[0]]
         first = int(base[ids[0]])
@@ -115,7 +124,7 @@ def _memory(history, events):
                 **_site(row),
                 "kind": "array",
                 "base": first,
-                "index": table[row["op"]].mode[-1].upper(),
+                "index": roles()[row["op"]].mode[-1].upper(),
                 "offsets": offsets.tolist(),
                 "stride": int(np.gcd.reduce(np.diff(offsets))),
                 "write": bool(row["write"]),
@@ -127,7 +136,7 @@ def _memory(history, events):
 def _register_masks(reg):
     table = roles()
     return (
-        np.array([reg in r.writes for r in table]),
+        touches("writes", reg),
         np.array([r.stored == reg and not r.stack for r in table]),
         np.array([r.value == "load" and r.arg == reg for r in table]),
         np.array([r.mode == "imm" for r in table]),
@@ -138,7 +147,7 @@ def _blocks(history, events, spans, positions, reg):
     """Require a reaching register load within the uninterrupted span for every destination."""
     writes, stores, loads, literal = _register_masks(reg)
     defs = positions[writes[history["bytes"][positions, 0]]]
-    rows = events[events["write"] & (events["chip"] == _RAM) & stores[events["op"]]]
+    rows = events[events["write"] & (events["chip"] == RAM) & stores[events["op"]]]
     if not defs.size or not rows.size:
         return
     ix = history["cycle"].searchsorted(rows["start"])
@@ -189,14 +198,9 @@ def _blocks(history, events, spans, positions, reg):
 def _expressions(history, positions, spans, events):
     """Give one-step expressions per executed operation and immediate operand."""
     table = roles()
-    classes = ("load", "step", "arith", "logic", "shift", "compare", "move")
-    eligible = np.array([r.value in classes for r in table])
     ops = history["bytes"][positions, 0]
-    definitions = {
-        name: positions[np.array([name in r.writes for r in table])[ops]]
-        for name in (*_REGS, "C", "D")
-    }
-    indices = positions[eligible[ops]]
+    definitions = {name: positions[touches("writes", name)[ops]] for name in (*_REGS, "C", "D")}
+    indices = positions[_masks()[1][ops]]
     rows = history[indices]
     raw = rows["bytes"]
     normalize(raw)
@@ -279,8 +283,7 @@ def summarize(history, events, spans, positions):
 def _scales(history, positions, spans):
     """Exact unsigned byte identities for contiguous shifts without carry input."""
     table = roles()
-    mask = np.array([r.mode == "acc" and r.mn in ("ASL", "LSR") for r in table])
-    shifts = positions[mask[history["bytes"][positions, 0]]]
+    shifts = positions[_masks()[2][history["bytes"][positions, 0]]]
     if not shifts.size:
         return
     segment = spans[:, 0].searchsorted(shifts, "right")
@@ -313,16 +316,14 @@ def _scales(history, positions, spans):
 def _conditions(history, positions, spans):
     table = roles()
     ops = history["bytes"][:, 0]
-    branch = np.array([r.ctrl[0] == "br" for r in table])
-    ix = positions[branch[ops[positions]]]
+    ix = positions[branches()[ops[positions]]]
     if not ix.size:
         return
     segments = spans[:, 0].searchsorted(ix, "right") - 1
     source = np.full(len(ix), -1)
     for flag in ("N", "Z", "C", "V"):
-        uses = np.array([flag in r.reads for r in table])[ops[ix]]
-        writes = np.array([flag in r.writes for r in table])
-        definitions = positions[writes[ops[positions]]]
+        uses = touches("reads", flag)[ops[ix]]
+        definitions = positions[touches("writes", flag)[ops[positions]]]
         if definitions.size:
             prev = definitions.searchsorted(ix) - 1
             at = definitions[prev]

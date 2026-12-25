@@ -2,11 +2,18 @@
 
 from functools import cache
 
+import dejennings
 import numpy as np
+from cloudchaymber import isa
 from cloudchaymber.flow.graph import LEN
 from cloudchaymber.flow.memory import INDEXED
 from cloudchaymber.flow.semantics import INDIRECT, roles
 from vagrant_moses import cartridge
+from vagrant_moses.machine import ACCESS_CHIPS
+
+RAM = ACCESS_CHIPS.index("ram")
+INTERRUPT = 256
+"""Opcode column of the transfers an interrupt entry makes."""
 
 
 @cache
@@ -16,6 +23,39 @@ def addressing():
     return np.array([r.mode in INDIRECT for r in table]), np.array(
         [r.mode in INDEXED for r in table]
     )
+
+
+@cache
+def touches(attr, name):
+    """Opcodes whose ``reads`` or ``writes`` include a register or flag."""
+    return np.array([name in getattr(r, attr) for r in roles()])
+
+
+@cache
+def branches():
+    return np.array([isa.is_branch(op) for op in range(256)])
+
+
+def real(events):
+    """Transfers an instruction addresses, excluding dummy cycles and interrupt entry."""
+    return np.logical_not(events["dummy"]) & (events["op"] < INTERRUPT)
+
+
+def stores(events):
+    return events["write"] & real(events)
+
+
+def base(raw, ops):
+    """Zero page or absolute operand of fetched instruction bytes."""
+    return raw[..., 1].astype(int) | (raw[..., 2].astype(int) << 8) * (LEN[ops] == 3)
+
+
+def text(pc, raw):
+    """Disassemble one instruction from its fetched bytes."""
+    ram = bytearray(65536)
+    for offset, byte in enumerate(raw):
+        ram[(pc + offset) & 65535] = byte
+    return dejennings.insn_text(ram, pc, upper=True)[1]
 
 
 def instruction(row):

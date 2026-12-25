@@ -11,7 +11,8 @@ from dejennings.model import flow_edges
 from dejennings.space import space
 from dejennings.values import chain
 
-from . import links, run
+from . import run
+from .result import answer
 
 
 def _branches(lst, target, oracle):
@@ -96,7 +97,7 @@ def explain(img, query, address, facts, frames, progress):
         lines, data = _branches(lst, address, oracle)
     seen = address in oracle.executed
     lines.append(f"${address:04X} " + ("executed" if seen else "not observed"))
-    return links.answer(
+    return answer(
         query,
         lines,
         f"initial image and {frames} observed frames",

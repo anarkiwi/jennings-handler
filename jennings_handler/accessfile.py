@@ -150,7 +150,7 @@ def restore(directory, meta):
         )
         offset += size
     history, events, external, changed, *roles = arrays
-    return SimpleNamespace(
+    return temporal.Trace(
         history=history,
         events=events,
         external=external,

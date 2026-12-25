@@ -2,11 +2,11 @@
 
 from collections import defaultdict
 
-import dejennings
 import numpy as np
 from vagrant_moses import smc
 
-from . import fetch, links, run
+from . import fetch, run
+from .result import answer, observed_scope
 
 
 class Recorder:
@@ -76,18 +76,14 @@ class Recorder:
 
 
 def _describe(pc, groups):
-    ram = np.zeros(65536, np.uint8)
     previous = b""
     for record in groups:
         raw = record["bytes"]
-        for i, value in enumerate(raw):
-            ram[(pc + i) & 65535] = value
-        _, text = dejennings.insn_text(ram, pc, upper=True)
         changed = [(pc + i) & 65535 for i, (a, b) in enumerate(zip(previous, raw)) if a != b]
         yield dict(
             record,
             bytes=list(raw),
-            instruction=text,
+            instruction=fetch.text(pc, raw),
             changed=changed,
             storage=fetch.storage(pc, record["mapping"]),
         )
@@ -127,12 +123,12 @@ def explain(query, pc, sites, observed, frames):
         start = other if delta < 0 else pc
         if other in sites and any(len(g["bytes"]) > abs(delta) for g in sites[start]):
             overlaps.append(other)
-    return links.answer(
+    return answer(
         query,
         list(_lines(pc, generations, readers, overlaps)),
-        f"observed {frames} frames",
-        "observed",
-        "history",
+        observed_scope(frames),
+        origin="observed",
+        what="history",
         pc=pc,
         generations=generations,
         readers=readers,

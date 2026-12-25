@@ -9,7 +9,9 @@ from darc_cyty.extents import Program
 from vagrant_moses import memmap
 from vagrant_moses.regnames import SID_VOICE_FIELDS, lookup
 
-from . import links, memory, run
+from . import memory, run
+from .loops import back_edges, loop_body
+from .result import address_ranges, answer
 
 
 def _stores(accesses):
@@ -129,34 +131,6 @@ def evidence(facts, image, *, layout=None):
     return {"families": families, "exclusive": exclusive}
 
 
-def back_edges(graph):
-    """An edge to an ancestor in the dominator tree closes a natural loop."""
-    parents = nx.immediate_dominators(graph, -1)
-    tree = nx.DiGraph()
-    tree.add_node(-1)
-    tree.add_edges_from((p, n) for n, p in parents.items() if n != p)
-    path = set()
-    for _, node, label in nx.dfs_labeled_edges(tree, -1):
-        if label == "forward":
-            path.add(node)
-            for head in graph[node]:
-                if head in path:
-                    yield node, head
-        elif label == "reverse":
-            path.remove(node)
-
-
-def loop_body(flow, tail, head):
-    """Follow predecessors of a back edge up to its dominating header."""
-    body, todo = {head}, [tail]
-    while todo:
-        pc = todo.pop()
-        if pc not in body:
-            body.add(pc)
-            todo.extend(flow.pred[pc])
-    return body
-
-
 def _control(graph, stores):
     """Keep normal subroutine calls separate from each caller's loops."""
     called = graph.called()
@@ -218,7 +192,7 @@ def explain(query, layout, counts):
                 group["sources"].append({"store": pc, **source})
                 lines.append(
                     f'  load ${source["pc"]:04X} feeds ${pc:04X} from '
-                    + ", ".join(links.address_ranges(source["addresses"], 1))
+                    + ", ".join(address_ranges(source["addresses"]))
                 )
     stores = {s["pc"] for group in report["families"] for s in group["stores"]}
     report["routines"], report["loops"] = (
@@ -229,6 +203,6 @@ def explain(query, layout, counts):
     for routine in report["routines"]:
         lines.append(
             f'routine ${routine["entry"]:04X} called from '
-            + ", ".join(links.address_ranges(routine["callers"], 1))
+            + ", ".join(address_ranges(routine["callers"]))
         )
-    return links.answer(query, lines, run.scope(counts), "song", "voices", **report)
+    return answer(query, lines, run.scope(counts), origin="song", what="voices", **report)
