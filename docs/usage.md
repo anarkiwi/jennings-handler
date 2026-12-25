@@ -550,7 +550,7 @@ jennings-handler debug game.prg --do "break 0810; run; regs; mem 0400 16; back; 
 ```
 
 The program is placed in a C64 booted with the real ROMs (vagrant-moses `kernal.boot`; a PRG
-as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it: a PRG at its
+with a `SYS` line as BASIC's `LOAD` leaves it, `kernal.load_prg`) and entered as `--run` enters it: a PRG at its
 `SYS` target with a return to BASIC's idle loop pushed, a snapshot with its RAM, registers and
 `$00`/`$01` (an x64sc snapshot with its chip state, vagrant-moses `vsf.machine`, instead of
 booting), a `.sid` at init with A the song (`--song N`) under its `$01`. `--stub` uses

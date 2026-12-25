@@ -968,10 +968,10 @@ def _entry(img, song):
 
 
 def _place(m, img):
-    """``img``'s bytes into RAM: a PRG as BASIC's ``LOAD`` leaves it (vagrant-moses
-    ``kernal.load_prg``), anything else segment by segment."""
+    """``img``'s bytes into RAM: a PRG with a ``SYS`` line as BASIC's ``LOAD`` leaves it,
+    relinked from $0801 (vagrant-moses ``kernal.load_prg``), anything else as it is."""
     mem = np.asarray(img.mem, np.uint8)
-    if img.kind == "prg":
+    if img.kind == "prg" and "sys" in img.entries.values():
         lo, hi = img.merged()[0]
         kernal.load_prg(m, lo.to_bytes(2, "little") + mem[lo:hi].tobytes())
         return
