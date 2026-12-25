@@ -100,7 +100,7 @@ def reu_command(d, args):
                 for pc in sweep(data, start, end + 1):
                     d.say(f"{bank}:${pc:04X} {dejennings.insn_text(data,pc)[1]}")
         case _:
-            raise ValueError("reu [dma FRAMES | save PATH | mem|dis BANK START END]")
+            raise d.usage("reu")
 
 
 def compare(args):

@@ -17,7 +17,17 @@ from .load import load, load_run
 from .drivecpu import cpu_name, tag
 from .media import CRT, TAP
 from .expansion import TAPE_KEYS
-from .session import KINDS, LOOPBACK, PORT, VIEWS, Session, SessionError, known_old, names
+from .session import (
+    KINDS,
+    LOOPBACK,
+    PORT,
+    VIEWS,
+    Session,
+    SessionError,
+    known_old,
+    names,
+    when,
+)
 
 __all__ = ["COMMANDS", "Debugger", "file_option", "image_options", "main"]
 
@@ -64,10 +74,6 @@ def _split_if(words):
     return words, None
 
 
-def _hex(v, width=2):
-    return "--" if v is None else "%0*X" % (width, v)
-
-
 def _flags(p):
     return "".join(f if p >> (7 - k) & 1 else "." for k, f in enumerate(_FLAGS))
 
@@ -94,7 +100,7 @@ class Debugger:
 
     def __init__(self, session, frames=FRAMES, out=None):
         self.s, self.out = session, out or sys.stdout
-        self.frame = session.interval
+        self.frame = session.frame
         self.limit = frames * self.frame
         self.notes = live.Notes(session)
         self.window = 0
@@ -108,6 +114,11 @@ class Debugger:
 
     def addr(self, text):
         return self.target(text)[0]
+
+    @staticmethod
+    def usage(name):
+        """The :class:`CommandError` of a misused command ``name``: its usages."""
+        return CommandError(" or ".join(u for u, _, _ in _TABLE if u.split()[0] == name))
 
     def say(self, text=""):
         print(text, file=self.out)
@@ -170,17 +181,11 @@ class Debugger:
         )
 
 
-def _spec(args, usage):
-    """The one word and the condition of ``WORD [if EXPR]``."""
+def _break(d, args):
     words, cond = _split_if(args)
     if len(words) != 1:
-        raise CommandError(usage)
-    return words[0], cond
-
-
-def _break(d, args):
-    at, cond = _spec(args, "break ADDR [if EXPR]")
-    addr, mapping = d.target(at)
+        raise d.usage("break")
+    addr, mapping = d.target(words[0])
     d.s.break_at(addr, d.notes.expand(cond), mapping=mapping)
 
 
@@ -190,9 +195,8 @@ def _delete(d, args):
 
 def _watch(d, args):
     words, cond = _split_if(args)
-    usage = "watch LO[-HI] [%s] [if EXPR]" % "|".join(KINDS)
     if not 1 <= len(words) <= 2 or (len(words) == 2 and words[1].lower() not in KINDS):
-        raise CommandError(usage)
+        raise d.usage("watch")
     lo, _, hi = words[0].partition("-")
     d.s.watch(
         d.addr(lo),
@@ -211,20 +215,15 @@ def _breaks(d, args):
     del args
     for b in d.s.breaks.values():
         scope = " [%s]" % b.mapping if b.mapping else ""
-        d.say(
-            "break %s$%04X" % (tag(b.unit), b.pc)
-            + scope
-            + (" if %s" % b.cond.text if b.cond else "")
-        )
+        d.say("break %s$%04X" % (tag(b.unit), b.pc) + scope + when(b.cond))
     for w in d.s.watches:
         span = "$%04X" % w.lo + ("-$%04X" % w.hi if w.hi != w.lo else "")
-        cond = " if %s" % w.cond.text if w.cond else ""
-        d.say("watch %s%s %s%s" % (tag(w.unit), span, w.kind, cond))
+        d.say("watch %s%s %s%s" % (tag(w.unit), span, w.kind, when(w.cond)))
 
 
 def _cpu(d, args):
     if len(args) > 1:
-        raise CommandError("cpu [c64|UNIT]")
+        raise d.usage("cpu")
     if args:
         d.s.select(unit_of(args[0]))
     units = " ".join("%d" % u for u in sorted(d.s.units)) or "none"
@@ -255,7 +254,7 @@ def _finish(d, args):
 
 def _until(d, args):
     if len(args) != 1:
-        raise CommandError("until ADDR")
+        raise d.usage("until")
     addr, mapping = d.target(args[0])
     d.where(d.s.run_to(addr, d.limit, mapping=mapping))
 
@@ -266,7 +265,7 @@ def _back(d, args):
 
 def _seek(d, args):
     if len(args) != 1:
-        raise CommandError("seek CYCLE")
+        raise d.usage("seek")
     try:
         cycle = int(args[0], 0)
     except ValueError as e:
@@ -281,7 +280,7 @@ def _regs(d, args):
 
 def _mem(d, args):
     if not args:
-        raise CommandError("mem ADDR [N] [%s]" % "|".join(VIEWS))
+        raise d.usage("mem")
     view = args[-1].lower() if args[-1].lower() in VIEWS else "cpu"
     rest = [a for a in args[1:] if a.lower() not in VIEWS]
     at, n = d.addr(args[0]), _count(rest[0]) if rest else 16
@@ -291,7 +290,7 @@ def _mem(d, args):
         a = (at + k) & 0xFFFF
         label = labels.get(a)
         name = "  %s" % label if label else ""
-        d.say("%s %04X  %s%s" % (head, a, " ".join(map(_hex, got[k : k + 16])), name))
+        d.say("%s %04X  %s%s" % (head, a, " ".join(map(live.byte, got[k : k + 16])), name))
 
 
 def _dis(d, args):
@@ -303,7 +302,7 @@ def _dis(d, args):
 
 def _live(d, args):
     if len(args) > 1:
-        raise CommandError("live [N|off]")
+        raise d.usage("live")
     if args == ["off"]:
         d.window = 0
         return
@@ -313,13 +312,13 @@ def _live(d, args):
 
 def _label(d, args):
     if len(args) not in (1, 2):
-        raise CommandError("label ADDR [NAME]")
+        raise d.usage("label")
     d.notes.label(d.addr(args[0]), args[1] if len(args) == 2 else "")
 
 
 def _comment(d, args):
     if not args:
-        raise CommandError("comment ADDR [TEXT]")
+        raise d.usage("comment")
     d.notes.comment(d.addr(args[0]), " ".join(args[1:]))
 
 
@@ -330,13 +329,13 @@ def _region(d, args):
         return
     lo, _, hi = args[0].partition("-")
     if len(args) not in (2, 3) or not hi or args[1] not in live.KINDS:
-        raise CommandError("region LO-HI %s [NAME]" % "|".join(live.KINDS))
+        raise d.usage("region")
     d.notes.region(d.addr(lo), d.addr(hi), *args[1:])
 
 
 def _unregion(d, args):
     if len(args) != 1:
-        raise CommandError("unregion ADDR")
+        raise d.usage("unregion")
     d.notes.unregion(d.addr(args[0]))
 
 
@@ -354,25 +353,25 @@ def _export(d, args):
         or len(args) == 2
         and args[1] not in ("vice", "acme", "kickass", "extents")
     ):
-        raise CommandError("export FILE [vice|acme|kickass|extents]")
+        raise d.usage("export")
     d.notes.export(args[0], args[1] if len(args) == 2 else "vice")
 
 
 def _save(d, args):
     if not args:
-        raise CommandError("save FILE")
+        raise d.usage("save")
     d.notes.save(" ".join(args))
 
 
 def _load(d, args):
     if not args:
-        raise CommandError("load FILE")
+        raise d.usage("load")
     d.notes.load(" ".join(args))
 
 
 def _who(d, args):
     if len(args) != 1:
-        raise CommandError("who ADDR")
+        raise d.usage("who")
     got = d.s.who(d.addr(args[0]))
     if d.s.cpu is not None:
         _drive_who(d, got)
@@ -438,7 +437,7 @@ def _profile(d, args):
 
 def _print(d, args):
     if not args:
-        raise CommandError("print EXPR")
+        raise d.usage("print")
     v = d.s.evaluate(d.notes.expand(" ".join(args)))
     d.say("%d $%X" % (v, v & 0xFFFFFFFF))
 
@@ -473,16 +472,14 @@ def _screen(d, args):
             f"charset ${snap.charset_addr:04X} bitmap ${snap.bitmap_addr:04X}"
         )
     else:
-        raise CommandError("screen [hex|info]")
+        raise d.usage("screen")
 
 
 def _wait(d, args):
-    if not args:
-        raise CommandError("wait EXPR or wait screen TEXT")
+    text = " ".join(args[1:])
+    if not args or args[0] == "screen" and not text:
+        raise d.usage("wait")
     if args[0] == "screen":
-        text = " ".join(args[1:])
-        if not text:
-            raise CommandError("wait screen TEXT")
         end = d.s.cycle + d.limit
         while not binmon.screen(d.s.m).contains(text):
             if d.s.cycle >= end:
@@ -500,7 +497,7 @@ def _wait(d, args):
 
 def _bus(d, args):
     if len(args) != 2:
-        raise CommandError("bus FILE FRAMES")
+        raise d.usage("bus")
     try:
         buslog.capture(d.s, args[0], _count(args[1]))
     except (RuntimeError, ValueError) as exc:
@@ -522,7 +519,7 @@ def _tape(d, args):
             raise CommandError("bad tape pulse %r" % args[1]) from e
         d.s.tape_seek(pulse)
     elif len(args) > 1:
-        raise CommandError("tape [%s] or tape seek PULSE" % "|".join(TAPE_KEYS))
+        raise d.usage("tape")
     elif args:
         d.s.tape_key(args[0].lower())
     t = d.s.tape_state()
@@ -534,7 +531,7 @@ def _tape(d, args):
 
 def _serve(d, args):
     if len(args) > 1:
-        raise CommandError("serve [PORT]")
+        raise d.usage("serve")
     port = PORT
     if args:
         try:
@@ -555,58 +552,90 @@ def _serve(d, args):
 
 def _checkpoint(d, args):
     if not args:
-        raise CommandError("checkpoint FILE")
+        raise d.usage("checkpoint")
     stop = debug_replay.save(d.s, " ".join(args))
     d.say(f"saved cycle {stop['cycle']} digest {stop['digest']}")
 
 
 def _help(d, args):
     del args
-    for name, text in HELP.items():
-        d.say("  %-34s %s" % (name, text))
+    for usage, _, text in _TABLE:
+        d.say("  %-34s %s" % (usage, text))
 
 
-COMMANDS = {
-    "cpu": _cpu,
-    "checkpoint": _checkpoint,
-    "reu": _reu,
-    "bus": _bus,
-    "screen": _screen,
-    "wait": _wait,
-    "break": _break,
-    "delete": _delete,
-    "watch": _watch,
-    "unwatch": _unwatch,
-    "breaks": _breaks,
-    "run": _cont,
-    "step": _step,
-    "next": _next,
-    "finish": _finish,
-    "until": _until,
-    "back": _back,
-    "seek": _seek,
-    "regs": _regs,
-    "mem": _mem,
-    "dis": _dis,
-    "live": _live,
-    "label": _label,
-    "comment": _comment,
-    "region": _region,
-    "unregion": _unregion,
-    "symbols": _symbols,
-    "export": _export,
-    "save": _save,
-    "load": _load,
-    "who": _who,
-    "profile": _profile,
-    "print": _print,
-    "beam": _beam,
-    "cart": _cart,
-    "freeze": _freeze,
-    "tape": _tape,
-    "serve": _serve,
-    "help": _help,
-}
+#: Each command's usage, function and help; a command with two usages has two rows.
+_TABLE = (
+    ("screen [hex|info]", _screen, "VIC text, codes or active memory bases"),
+    ("wait EXPR | wait screen TEXT", _wait, "run until a condition or screen text"),
+    ("bus FILE FRAMES", _bus, "save bus writes from a fork as revice RBT1"),
+    ("reu [mem|dis BANK LO HI|save PATH|dma N]", _reu, "inspect or save expansion RAM"),
+    ("cpu [c64|UNIT]", _cpu, "the CPU the other commands act on: the C64's or drive UNIT's"),
+    ("break ADDR [if EXPR]", _break, "stop before executing ADDR when EXPR holds"),
+    ("delete [ADDR]", _delete, "remove a breakpoint (all without ADDR)"),
+    (
+        "watch LO[-HI] [%s] [if EXPR]" % "|".join(KINDS),
+        _watch,
+        "stop after a read, write (default) or either of LO..HI (value, old, addr, wpc)",
+    ),
+    ("unwatch", _unwatch, "remove every watchpoint"),
+    ("breaks", _breaks, "list every CPU's breakpoints and watchpoints"),
+    ("run [N|Nf]", _cont, "run until any CPU's stop, N cycles or N frames at most"),
+    ("step [N]", _step, "execute N instructions"),
+    ("next [N]", _next, "step over JSR"),
+    ("finish", _finish, "step out of the current routine"),
+    ("until ADDR", _until, "run to ADDR"),
+    ("back [N]", _back, "undo N instructions"),
+    ("seek CYCLE", _seek, "go to the first instruction at or after CYCLE"),
+    ("regs", _regs, "registers, $00/$01, cycle and beam"),
+    ("mem ADDR [N] [VIEW]", _mem, "N bytes in VIEW: cpu (default), ram, rom or io"),
+    ("dis [ADDR] [N]", _dis, "disassemble N instructions (default at pc)"),
+    ("live [N|off]", _live, "at each stop show N recent instructions and N from pc (default 8)"),
+    ("label ADDR [NAME]", _label, "name ADDR in this mapping, or remove its labels"),
+    ("comment ADDR [TEXT]", _comment, "annotate ADDR in this mapping, or clear its comment"),
+    (
+        "region [LO-HI TYPE [NAME]]",
+        _region,
+        "list visible regions or mark %s" % "|".join(live.KINDS),
+    ),
+    ("unregion ADDR", _unregion, "remove the region containing ADDR, keeping its label"),
+    (
+        "symbols [FILE]",
+        _symbols,
+        "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
+    ),
+    (
+        "export FILE [vice|acme|kickass|extents]",
+        _export,
+        "write labels or typed extents (default vice)",
+    ),
+    ("checkpoint FILE", _checkpoint, "write native state (.jhs) or verified replay (.json)"),
+    ("save FILE", _save, "write labels, regions and comments to JSON"),
+    ("load FILE", _load, "replace labels, regions and comments from JSON"),
+    ("who ADDR", _who, "the last writer of ADDR and its latest writes"),
+    ("profile [N|Nf]", _profile, "run N cycles or frames: cycles per routine and raster line"),
+    (
+        "print EXPR",
+        _print,
+        "evaluate EXPR (a x y sp p pc cycle frame line lc port bank, cpu() ram() rom() io())",
+    ),
+    ("beam", _beam, "frame, line and line cycle"),
+    ("cart", _cart, "the cartridge's state: bank, mode, EXROM/GAME, enabled, RAM, NMI"),
+    ("freeze", _freeze, "press the cartridge's freeze button"),
+    (
+        "tape [%s]" % "|".join(TAPE_KEYS),
+        _tape,
+        "the datasette's button, position and motor; press a key",
+    ),
+    ("tape seek PULSE", _tape, "position the tape without changing the keys"),
+    (
+        "serve [PORT]",
+        _serve,
+        "serve the machine to a VICE binary-monitor client on 127.0.0.1 until it "
+        "sends QUIT (history starts anew)",
+    ),
+    ("help", _help, "this list"),
+)
+COMMANDS = {usage.split()[0]: fn for usage, fn, _ in _TABLE}
 ALIASES = {
     "b": "break",
     "w": "watch",
@@ -620,53 +649,6 @@ ALIASES = {
     "m": "mem",
     "d": "dis",
     "p": "print",
-}
-HELP = {
-    "screen [hex|info]": "VIC text, codes or active memory bases",
-    "wait EXPR | wait screen TEXT": "run until a condition or screen text",
-    "bus FILE FRAMES": "save bus writes from a fork as revice RBT1",
-    "reu [mem|dis BANK LO HI|save PATH|dma N]": "inspect or save expansion RAM",
-    "cpu [c64|UNIT]": "the CPU the other commands act on: the C64's or drive UNIT's",
-    "break ADDR [if EXPR]": "stop before executing ADDR when EXPR holds",
-    "delete [ADDR]": "remove a breakpoint (all without ADDR)",
-    "watch LO[-HI] [r|w|rw] [if EXPR]": (
-        "stop after a read, write (default) or either of LO..HI (value, old, addr, wpc)"
-    ),
-    "unwatch": "remove every watchpoint",
-    "breaks": "list every CPU's breakpoints and watchpoints",
-    "run [N|Nf]": "run until any CPU's stop, N cycles or N frames at most",
-    "step [N]": "execute N instructions",
-    "next [N]": "step over JSR",
-    "finish": "step out of the current routine",
-    "until ADDR": "run to ADDR",
-    "back [N]": "undo N instructions",
-    "seek CYCLE": "go to the first instruction at or after CYCLE",
-    "regs": "registers, $00/$01, cycle and beam",
-    "mem ADDR [N] [VIEW]": "N bytes in VIEW: cpu (default), ram, rom or io",
-    "dis [ADDR] [N]": "disassemble N instructions (default at pc)",
-    "live [N|off]": "at each stop show N recent instructions and N from pc (default 8)",
-    "label ADDR [NAME]": "name ADDR in this mapping, or remove its labels",
-    "comment ADDR [TEXT]": "annotate ADDR in this mapping, or clear its comment",
-    "region [LO-HI TYPE [NAME]]": "list visible regions or mark %s" % "|".join(live.KINDS),
-    "unregion ADDR": "remove the region containing ADDR, keeping its label",
-    "symbols [FILE]": "list visible labels or import ACME, VICE, Kick Assembler or ld65 labels",
-    "export FILE [vice|acme|kickass|extents]": "write labels or typed extents (default vice)",
-    "checkpoint FILE": "write native state (.jhs) or verified replay (.json)",
-    "save FILE": "write labels, regions and comments to JSON",
-    "load FILE": "replace labels, regions and comments from JSON",
-    "who ADDR": "the last writer of ADDR and its latest writes",
-    "profile [N|Nf]": "run N cycles or frames: cycles per routine and raster line",
-    "print EXPR": (
-        "evaluate EXPR (a x y sp p pc cycle frame line lc port bank, cpu() ram() rom() io())"
-    ),
-    "beam": "frame, line and line cycle",
-    "cart": "the cartridge's state: bank, mode, EXROM/GAME, enabled, RAM, NMI",
-    "freeze": "press the cartridge's freeze button",
-    "tape [play|stop|rewind]": "the datasette's button, position and motor; press a key",
-    "tape seek PULSE": "position the tape without changing the keys",
-    "serve [PORT]": "serve the machine to a VICE binary-monitor client on 127.0.0.1 until it "
-    "sends QUIT (history starts anew)",
-    "help": "this list",
 }
 
 

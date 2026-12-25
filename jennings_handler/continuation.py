@@ -74,5 +74,15 @@ def resume(session, path):
         if not saved or saved[0].cycle != stop["start"] or saved[0].digest.hex() != stop["initial"]:
             raise SessionError("invalid reverse checkpoint base")
     before = {u: list(_recent(u, rows)) for u, rows in data["history"]}
-    session.restore_native(current, saved, before, data)
+    session.restore_native(current, saved, before, data["drives"], stop["controls"])
+    session.edits = data["edits"]
+    session.delete()
+    session.unwatch()
+    for b in data["breaks"]:
+        session.select(b["unit"])
+        session.break_at(b["pc"], b["cond"], mapping=b["mapping"])
+    for w in data["watches"]:
+        session.select(w["unit"])
+        session.watch(w["lo"], w["hi"], w["cond"], w["kind"], w["dummy"])
+    session.select(stop["cpu"])
     return {Path(k) if k else None: sites for k, sites in data.get("groups", [])}

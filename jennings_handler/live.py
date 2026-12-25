@@ -352,6 +352,10 @@ def _instruction(win, pc, raw, names, marker):
     return _line(marker, pc, raw, text)
 
 
+def byte(v):
+    """Two hex digits of a byte, ``--`` for one that cannot be read."""
+    return "--" if v is None else "%02X" % v
+
+
 def _line(marker, pc, raw, text):
-    data = " ".join("--" if x is None else "%02X" % x for x in raw)
-    return "%s %04X  %-8s  %s" % (marker, pc, data, text)
+    return "%s %04X  %-8s  %s" % (marker, pc, " ".join(map(byte, raw)), text)

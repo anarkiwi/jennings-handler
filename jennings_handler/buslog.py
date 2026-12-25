@@ -8,17 +8,24 @@ from vagrant_moses import memmap, smc
 from vice_driver import bustrace
 
 
-def _frames(machine, frames, timing):
+def _frames(machine, frames, per, take, what):
+    """Run ``machine`` ``frames`` frames of ``per`` cycles, yielding the rows ``take()`` gives
+    after each; a frame cut short or with rows dropped is an error naming ``what``."""
+    for _ in tqdm(range(frames), unit="frame", disable=not sys.stderr.isatty()):
+        end = machine.cycle + per
+        machine.run(end)
+        rows, dropped = take()
+        if dropped or machine.cycle < end:
+            raise ValueError("incomplete %s capture" % what)
+        yield rows
+
+
+def _writes(machine, frames, per):
     recorder = smc.Recorder(machine, bytes(machine.ram))
     try:
         recorder.begin()
-        watch = recorder.bus_watch(0, 65535, timing.cycles_per_frame + 1)
-        for _ in tqdm(range(frames), unit="frame", disable=not sys.stderr.isatty()):
-            end = machine.cycle + timing.cycles_per_frame
-            machine.run(end)
-            writes, dropped = recorder.writes(watch)
-            if dropped or machine.cycle < end:
-                raise ValueError("incomplete bus capture")
+        watch = recorder.bus_watch(0, 65535, per + 1)
+        for writes in _frames(machine, frames, per, lambda: recorder.writes(watch), "bus"):
             rows = np.empty(len(writes), dtype=bustrace.ACCESS)
             for field in ("cycle", "pc", "addr", "value"):
                 rows[field] = writes[field]
@@ -31,8 +38,8 @@ def _frames(machine, frames, timing):
 def capture(session, path, frames):
     """Record the next frames on a fork without altering the session."""
     machine = session.m.clone()
-    timing = memmap.video(machine.ntsc)
-    bustrace.write_trace(path, timing.clock_hz, _frames(machine, frames, timing))
+    hz = memmap.video(machine.ntsc).clock_hz
+    bustrace.write_trace(path, hz, _writes(machine, frames, session.frame))
 
 
 def _describe(row):
@@ -74,14 +81,8 @@ def dma(session, frames, say):
     if frames < 1:
         raise ValueError("expected a positive frame count")
     machine = session.m.clone()
-    per = memmap.video(machine.ntsc).cycles_per_frame
-    machine.reu.trace(per + 1)
-    for _ in tqdm(range(frames), unit="frame", disable=not sys.stderr.isatty()):
-        end = machine.cycle + per
-        machine.run(end)
-        rows, dropped = machine.reu.transfers()
-        if dropped or machine.cycle < end:
-            raise ValueError("incomplete DMA capture")
+    machine.reu.trace(session.frame + 1)
+    for rows in _frames(machine, frames, session.frame, machine.reu.transfers, "DMA"):
         for cycle, op, host, expansion, write, value in rows:
             name = ("to", "from", "swap", "verify")[op]
             arrow = "<-" if write else "->"

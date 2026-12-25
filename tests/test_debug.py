@@ -121,6 +121,13 @@ def test_seek_and_back_print_where_they_land(capsys, loop):
     assert "limit\n" in out and out.rstrip().split("\n")[-1].count("cycle 339720")
 
 
+def test_a_frame_is_a_video_frame_whatever_the_checkpoint_interval(capsys, loop):
+    cmds = "run 2f; profile; regs"
+    plain = debugs(capsys, loop, cmds)
+    assert plain[0] == 0 and "limit\n" in plain[1]
+    assert debugs(capsys, loop, cmds, extra=("--interval", "1000")) == plain
+
+
 def test_load_errors_and_options(capsys, write, loop):
     assert main(["debug", write("x.bin", b"\x60"), "--base", "1000", "--stub"]) == 1
     assert "debug needs" in capsys.readouterr().err

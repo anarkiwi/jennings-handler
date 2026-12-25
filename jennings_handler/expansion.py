@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import Optional
 
 from awhbitahl import freerun
+from jennings.replay import Checkpoints
 from vagrant_moses import kernal
 from vagrant_moses.machine import Machine
 from vagrant_moses.roms import RomFetchError
@@ -28,14 +30,21 @@ class SessionError(RuntimeError):
 
 class Expansion:
     """A session's cartridge and tape: ``cart`` whether one is attached, ``tape`` the TAP's
-    bytes (None for none). The session gives ``m`` and ``cps``."""
+    bytes (None for none), and the freeze and tape controls a replay repeats. The session gives
+    ``m`` and ``cps``."""
 
-    cart = False
-    tape = None
-    cps = None
-    _controls: list
-    _reversed_at = None
-    m = None
+    m: Machine
+    cps: Optional[Checkpoints]
+
+    def __init__(self, machine):
+        self.cart, self.tape = machine.cart_state() is not None, None
+        self._set_controls()
+
+    def _set_controls(self, scheduled=(), immediate=True):
+        """Take ``scheduled`` as the controls so far, as :attr:`controls` gives them; not
+        ``immediate`` where the machine stands as a replay left it."""
+        self._controls = list(map(tuple, scheduled))
+        self._reversed_at = None if immediate else self.m.cycle
 
     @classmethod
     def from_media(cls, img, stub=False, **kw):
@@ -58,7 +67,7 @@ class Expansion:
                 m.insert_tape(img.tap)
         except (ValueError, NotImplementedError) as e:
             raise SessionError("%s: %s" % (what, e)) from e
-        s = cls(m, roms, **kw)
+        s = cls(m, roms, **kw)  # pylint: disable=too-many-function-args
         s.tape = getattr(img, "tap", None)
         return s
 

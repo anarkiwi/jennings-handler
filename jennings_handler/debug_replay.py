@@ -12,22 +12,22 @@ from .expansion import SessionError
 _REGS = ("pc", "a", "x", "y", "sp", "p")
 
 
-def _position(s):
+def _cloneable(s):
     if s.cps is None:
         raise SessionError("checkpoint replay needs a cloneable machine")
+
+
+def _position(s):
+    _cloneable(s)
     if s.edits is None:
         raise SessionError("external monitor edits cannot be replayed")
-    hit = s.m.last_stop
-    drive = None
-    if hit is not None and hit.unit is not None:
-        drive = (hit.unit, s.m.drive_cpu(hit.unit)[6])
     return {
         "start": s.cps.start,
         "initial": s.cps.saved[0].digest.hex(),
         "cycle": s.cycle,
         "digest": s.m.digest().hex(),
         "cpu": s.cpu,
-        "drive": drive,
+        "drive": s.stopped_drive(),
         "controls": s.controls,
     }
 
@@ -93,14 +93,13 @@ def _reach(s, stop):
 
 def resume(s, path):
     """Resume a newly launched session, rejecting inconsistent or malformed records."""
+    _cloneable(s)
     try:
         if is_zipfile(path) or Path(path).suffix.lower() == ".jhs":
             return continuation.resume(s, path)
         payload = json.loads(Path(path).read_text(encoding="utf8"))
         if payload["version"] != 1:
             raise SessionError("unsupported replay version")
-        if s.cps is None:
-            raise SessionError("checkpoint replay needs a cloneable machine")
         for stop, key, value in payload["edits"]:
             _reach(s, stop)
             edit(s, key, value)
