@@ -312,7 +312,7 @@ interrupts writes the SID, as Soundmonitor's sample loop does), `sources` (an IR
 both write it), `silent`, or `differs`, whose `first` is the first call that differs: the
 foreground feeds it through RAM, its calls overlap, or a device chooses its entry.
 
-Set `HVSC_ROOT` to `C64Music` to run the integration tests on tunes of each kind.
+`tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
 
 ## Snapshots
 

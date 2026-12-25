@@ -1,11 +1,10 @@
 """The routine an interrupt-driven tune plays from, on assembled tunes and on HVSC's."""
 
-import os
-from pathlib import Path
-
 import pytest
 
 from conftest import sid
+from vagrant_moses import roms
+
 from jennings_handler import player
 from jennings_handler.load import load_bytes
 
@@ -132,33 +131,33 @@ def test_an_irq_and_an_nmi_are_two_sources():
     assert (got.kind, got.handlers) == ("sources", ())
 
 
-#: HVSC tunes by what they play with. None of their bytes are here: HVSC_ROOT names the files.
+#: The HVSC tunes ``fixtures.toml`` pins: kind, entry and a handler.
 HVSC = {
-    "MUSICIANS/M/Magnar/Wonderland_XIII_tune_1.sid": ("subroutine", 0x0C03, 0x0A86),
-    "MUSICIANS/M/MC/Galdrumway.sid": ("subroutine", 0xC186, 0xC041),
-    "MUSICIANS/D/Dunn_David/Jump_Jet.sid": ("subroutine", 0x9051, None),
-    "GAMES/M-R/Nemesis.sid": ("subroutine", 0x1AB5, 0x5526),
-    "GAMES/S-Z/Voyager.sid": ("subroutine", 0xC003, 0x8F31),
-    "MUSICIANS/B/Becher_Patrick/Mozart_II.sid": ("handler", player.STUB, 0xC738),
-    "MUSICIANS/R/Reynolds_Daryll/Skull_Island.sid": ("handler", player.STUB, 0xC185),
-    "MUSICIANS/M/Mcee/Break_the_Chain.sid": ("handler", player.STUB, 0x1050),
-    "MUSICIANS/W/Walt/Amiga_Works_II_part_3.sid": ("handler", player.STUB, 0xC179),
-    "GAMES/G-L/Harcon.sid": ("handler", player.STUB, 0x4E1E),
-    "MUSICIANS/M/Madhacker/Get_Up.sid": ("handler", player.STUB, 0x1F34),
-    "MUSICIANS/0-9/4-Mat/MiniSEQ_Loop_Song.sid": ("silent", None, None),
-    "DEMOS/0-9/3_Oversample.sid": ("foreground", None, None),
-    "GAMES/A-F/Burger_Chase.sid": ("foreground", None, None),
-    "MUSICIANS/D/Daw/Lickpipe_tune_3.sid": ("sources", None, None),
-    "MUSICIANS/A/Ash_and_Dave/Digital_Acid.sid": ("differs", None, 0x11FE),
-    "MUSICIANS/M/MRG/MRG_01.sid": ("differs", None, 0xC84C),
+    "wonderland-xiii-tune-1": ("subroutine", 0x0C03, 0x0A86),
+    "galdrumway": ("subroutine", 0xC186, 0xC041),
+    "jump-jet": ("subroutine", 0x9051, None),
+    "nemesis": ("subroutine", 0x1AB5, 0x5526),
+    "voyager": ("subroutine", 0xC003, 0x8F31),
+    "mozart-ii": ("handler", player.STUB, 0xC738),
+    "skull-island": ("handler", player.STUB, 0xC185),
+    "break-the-chain": ("handler", player.STUB, 0x1050),
+    "amiga-works-ii-part-3": ("handler", player.STUB, 0xC179),
+    "harcon": ("handler", player.STUB, 0x4E1E),
+    "get-up": ("handler", player.STUB, 0x1F34),
+    "miniseq-loop-song": ("silent", None, None),
+    "3-oversample": ("foreground", None, None),
+    "burger-chase": ("foreground", None, None),
+    "lickpipe-tune-3": ("sources", None, None),
+    "digital-acid": ("differs", None, 0x11FE),
+    "mrg-01": ("differs", None, 0xC84C),
 }
 
 
-@pytest.mark.skipif("HVSC_ROOT" not in os.environ, reason="set HVSC_ROOT to C64Music")
-@pytest.mark.parametrize("path", HVSC, ids=lambda p: Path(p).stem)
-def test_hvsc(path):
-    kind, entry, handler = HVSC[path]
-    got = player.find(load_bytes((Path(os.environ["HVSC_ROOT"]) / path).read_bytes()))
+@pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
+@pytest.mark.parametrize("name", HVSC)
+def test_hvsc(name, fixture_cache):
+    kind, entry, handler = HVSC[name]
+    got = player.find(load_bytes(fixture_cache(name).read_bytes()))
     assert (got.kind, got.entry) == (kind, entry)
     assert handler is None or handler in got.handlers
     assert got.calls == (0 if kind in ("foreground", "silent", "sources") else player.CALLS)
