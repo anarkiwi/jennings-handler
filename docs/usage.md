@@ -629,6 +629,24 @@ watch $D020 = $FF (was $FE) by $080D
 tape play at pulse 14865 of 14942, motor off
 ```
 
+### Debugging your own machine
+
+A program that drives a vagrant-moses machine can hand it to the debugger where it stands, with
+the names, comments and data regions it knows:
+
+```python
+from jennings_handler import debug, live
+from jennings_handler.session import Session
+
+parser = argparse.ArgumentParser()
+debug.console_options(parser)          # --do, --script, --live, --frames, --symbols, --annotations
+live.ram_notes({0x1000: "main"}, {0x1000: "frame loop"}, [(0x3000, 0x3020, "words")]).save(path)
+status = debug.console(Session(machine, drives=[(8, "1541")]), parser.parse_args())
+```
+
+A `(unit, model)` pair in `drives` is a drive already on the machine. The first checkpoint is where the
+machine stands, so `back` and `who` reach no earlier. `dis --annotations` reads the same file.
+
 ### Drive CPUs
 
 `cpu UNIT` makes an attached drive's CPU the current one (`cpu 9` with no drive 9 is an error);

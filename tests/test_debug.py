@@ -124,7 +124,8 @@ def test_seek_and_back_print_where_they_land(capsys, loop):
 def test_load_errors_and_options(capsys, write, loop):
     assert main(["debug", write("x.bin", b"\x60"), "--base", "1000", "--stub"]) == 1
     assert "debug needs" in capsys.readouterr().err
-    assert main(["debug", loop, "--stub", "--frames", "0", "--do", "regs"]) == 1
+    with pytest.raises(SystemExit):
+        main(["debug", loop, "--stub", "--frames", "0", "--do", "regs"])
     assert "--frames" in capsys.readouterr().err
     path = write("b.prg", prg(0x0801, BASIC))
     code = main(["debug", path, "--stub", "--interval", "100", "--do", "regs"])

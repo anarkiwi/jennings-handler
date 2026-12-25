@@ -206,6 +206,24 @@ class Notes:
         self._labels = None
 
 
+def ram_notes(labels, comments=None, regions=()):
+    """:class:`Notes` of C64 RAM to :meth:`Notes.save`: ``{address: name}``, ``{address:
+    text}`` and ``(start, end, kind)`` regions of :data:`KINDS`, ``end`` exclusive."""
+    notes = Notes(None)
+    for addr, name in labels.items():
+        _valid(name)
+        notes.symbols[None, name] = (None, "ram", addr)
+    if len(notes.symbols) < len(labels):
+        raise SessionError("two addresses share a label")
+    for addr, text in (comments or {}).items():
+        if not text.isprintable():
+            raise SessionError("invalid comment at $%04X" % addr)
+        notes.comments[None, "ram", addr] = text
+    for start, end, kind in regions:
+        _add(notes.regions, (None, "ram", start), end, kind)
+    return notes
+
+
 def ram_annotations(path):
     """Return primary RAM names, row notes and typed extents from a saved session."""
     notes = Notes(None)
