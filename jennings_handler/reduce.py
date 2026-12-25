@@ -17,14 +17,14 @@ from tqdm import tqdm
 from . import run, reducepasses
 from .reducecost import Caps, measure
 
-FIELDS = {"songs": 14, "start_song": 16, "init": 10, "speed": 18}
+#: ``{name: (offset, size)}`` of the big-endian PSID header fields a reduction edits.
+FIELDS = {"songs": (14, 2), "start_song": (16, 2), "init": (10, 2), "speed": (18, 4)}
 
 
 def _header(raw, **fields):
     data = bytearray(raw)
     for field, value in fields.items():
-        offset = FIELDS[field]
-        size = 4 if field == "speed" else 2
+        offset, size = FIELDS[field]
         data[offset : offset + size] = value.to_bytes(size, "big")
     return bytes(data)
 
@@ -32,9 +32,8 @@ def _header(raw, **fields):
 def _edit(old, new):
     before, after = map(SidFile.parse, (old, new))
     fields = {}
-    for name, offset in FIELDS.items():
-        end = offset + (4 if name == "speed" else 2)
-        pair = [int.from_bytes(data[offset:end], "big") for data in (old, new)]
+    for name, (offset, size) in FIELDS.items():
+        pair = [int.from_bytes(data[offset : offset + size], "big") for data in (old, new)]
         if pair[0] != pair[1]:
             fields[name] = pair
     a, b = map(lambda sid: np.frombuffer(sid.image, np.uint8), (before, after))

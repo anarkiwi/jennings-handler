@@ -26,11 +26,15 @@ def _players(body, load):
         }
 
 
+def _loaded(img):
+    """``(load address, bytes)`` of ``img``'s segments as its file held them."""
+    return img.header["load"], b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
+
+
 def recover(img, proto=exo.PROTO_DEFAULT):
     if img.kind != "prg":
         return
-    body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
-    load = img.header["load"]
+    load, body = _loaded(img)
     prg = load.to_bytes(2, "little") + body
     yield from pu.recover(prg, load)
     yield from boozers.recover(prg, load)
@@ -76,8 +80,7 @@ def identify(img):
         return [hit for hit, _ in recover(img)]
     if img.kind not in SID_KINDS:
         return []
-    body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
-    load = img.header["load"]
+    load, body = _loaded(img)
     return list(_players(body, load))
 
 
