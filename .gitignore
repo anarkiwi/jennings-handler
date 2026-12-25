@@ -11,3 +11,4 @@ coverage.xml
 .claude/
 /out/
 /.tunecache/
+/.fixturecache/
