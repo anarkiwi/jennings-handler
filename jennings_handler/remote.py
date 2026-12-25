@@ -48,9 +48,8 @@ class Remote:
         return "vice> "
 
     def where(self):
-        ids = self.client.registers_available(self.space)
-        values = self.client.registers_get(self.space)
-        print(" ".join(f"{k}=${values[i]:02X}" for k, i in ids.items() if i in values))
+        regs = self.client.registers(self.space)
+        print(" ".join(f"{name}=${value:02X}" for name, value in regs.items()))
 
     def run(self, line):
         try:
@@ -94,9 +93,7 @@ class Remote:
                 n = options.count(count)
                 if n > HISTORY_MAX:
                     raise ValueError("history exceeds monitor limit")
-                rows = history.cpuhistory_array(
-                    mon, n, self.space, mon.registers_available(self.space)
-                )
+                rows = history.cpuhistory_array(mon, n, self.space, mon.register_names(self.space))
                 if path:
                     np.save(path[0], rows, allow_pickle=False)
                 else:
