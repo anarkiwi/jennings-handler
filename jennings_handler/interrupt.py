@@ -83,7 +83,7 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, vectors):
     return marks, events if frame_pc is None else machine.events
 
 
-def _boot_song(img, song, detail):
+def booted(img, song, detail):
     image = SidImage.from_bytes(img.sid)
     ntsc, tune_ntsc = resolve_ntsc(image, None)
     chips = sidlog.make_chips(sidlog.devices(img), detail)
@@ -95,7 +95,7 @@ def _boot_song(img, song, detail):
 
 def _prepare(img, song, inputs, drives, detail):
     cadence = host_cadence(img.sid, subtune=song - 1)
-    machine, start = _boot_song(img, song, detail)
+    machine, start = booted(img, song, detail)
     peripherals.prepare(machine, inputs, drives)
     return machine, start, cadence
 
@@ -203,7 +203,7 @@ def verify_translation(img, song, cycles, library, progress=False):
     """
     if cycles < 1 or not 1 <= song <= img.header["songs"]:
         raise ValueError("invalid song or cycle budget")
-    reference, start = _boot_song(img, song, True)
+    reference, start = booted(img, song, True)
     compiled = reference.clone()
     library = Path(library).resolve(strict=True)
     second = memmap.video(reference.ntsc).clock_hz
