@@ -309,7 +309,8 @@ routine is returned only if its SID writes are the machine's in every compared c
 
 The calls compared start after the last SID write code outside interrupts makes, or where
 that does not match, once the tune has settled. `registers` and `sid` hold the CPU's and the
-SID's registers at the first of them.
+SID's registers at the first of them, `writes` the SID writes of each and `period` the mean
+cycles between them.
 
 The other `kind`s name why the interrupt alone is not the player: `foreground` (code outside
 interrupts writes the SID during the calls, as Soundmonitor's sample loop does), `sources` (an

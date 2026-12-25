@@ -43,8 +43,9 @@ class Player:  # pylint: disable=too-many-instance-attributes
     ``silent``, ``jammed``, ``foreground`` (code outside interrupts writes the SID),
     ``sources`` (an NMI and an IRQ do) or ``differs`` (at call ``first``). ``image`` is the
     memory the CPU reads at the first call, ``registers`` its A, X, Y and P then, ``sid`` the
-    ``(address, value)`` each SID register was last set to before it and ``reads`` the device
-    addresses the calls load."""
+    ``(address, value)`` each SID register was last set to before it, ``writes`` the
+    ``(address, value)`` SID writes of each call, ``period`` the mean cycles from one call to
+    the next and ``reads`` the device addresses the calls load."""
 
     kind: str
     entry: int | None = None
@@ -53,6 +54,8 @@ class Player:  # pylint: disable=too-many-instance-attributes
     registers: tuple = ()
     sid: tuple = ()
     calls: int = 0
+    writes: tuple = ()
+    period: float = 0
     reads: tuple = ()
     first: int | None = None
 
@@ -210,10 +213,10 @@ def _frames(events, cycles):
 
 def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many-locals
     """``(image, registers, SID registers set before them, device loads of each call, writes of
-    each to `sids`, whether code outside interrupts makes any)`` of the machine's first `count`
-    calls of `entries` that are followed by another: every run of a subroutine, of a `handler`
-    the first in an interrupt. A load is of the call whose interrupt makes it, a write of the
-    latest call."""
+    each to `sids`, whether code outside interrupts makes any, mean cycles between them)`` of
+    the machine's first `count` calls of `entries` that are followed by another: every run of a
+    subroutine, of a `handler` the first in an interrupt. A load is of the call whose interrupt
+    makes it, a write of the latest call."""
     frame = memmap.video(machine.ntsc).cycles_per_frame
     end = machine.cycle + (WINDOW + PATIENCE * count) * frame
     stops = [machine.breakpoint(entry) for entry in entries]
@@ -239,7 +242,7 @@ def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many
             calls, frames = calls[taken], frames[taken]
     count = min(count, len(calls) - 1)
     if not count:
-        return *first, [], [], False
+        return *first, [], [], False, 0
     rows = np.concatenate(rows)
     rows = rows[rows["cycle"] < calls[-1]]
     sounds = rows[rows["write"]]
@@ -257,7 +260,8 @@ def _played(machine, entries, count, sids, handler):  # pylint: disable=too-many
     for call, row in zip(owner.tolist(), loads[["pc", "addr", "value"]].tolist()):
         if call >= 0:
             given[call].append(row)
-    return *first, given[:count], sounds, outside
+    period = float(calls[count] - calls[0]) / count
+    return *first, given[:count], sounds, outside, period
 
 
 def _attempt(machine, held, entry, handlers, vector, count):
@@ -267,7 +271,7 @@ def _attempt(machine, held, entry, handlers, vector, count):
     kind = "handler" if entry is None else "subroutine"
     entries = handlers if entry is None else [entry]
     got = _played(machine.clone(), entries, count, sids, entry is None)
-    image, registers, sid, loads, actual, outside = got
+    image, registers, sid, loads, actual, outside, period = got
     if entry is None:
         entry = _caller(image, vector, registers[3])
     writes, reads = _alone(image, registers, entry, loads, sids)
@@ -277,7 +281,8 @@ def _attempt(machine, held, entry, handlers, vector, count):
         why = "foreground" if outside else "differs" if any(actual) else "silent"
         return Player(why, None, handlers, calls=len(actual), reads=reads, first=first)
     sid = tuple({**held, **sid}.items())
-    return Player(kind, entry, handlers, bytes(image), registers, sid, len(actual), reads)
+    calls = len(actual), tuple(map(tuple, actual)), period
+    return Player(kind, entry, handlers, bytes(image), registers, sid, *calls, reads)
 
 
 def find(img, song=1, count=CALLS):

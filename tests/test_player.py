@@ -32,6 +32,7 @@ def test_a_called_subroutine_is_the_player(ack):
     got = player.find(tune(f"208010 {ack} {EXIT}"), count=20)
     assert got and (got.kind, got.entry, got.handlers) == ("subroutine", 0x1080, (0x1040,))
     assert (got.calls, got.reads) == (20, ())
+    assert got.writes[:2] == (((0xD400, 1),), ((0xD400, 2),))
     assert got.image[0x1100] == 0 and got.image[0x0314:0x0316] == b"\x40\x10"
 
 
@@ -50,6 +51,11 @@ def test_a_handler_is_the_player(vector, handler, setup, reads):
     got = player.find(img, count=20)
     assert (got.kind, got.entry, got.handlers) == ("handler", player.STUB, (0x1040,))
     assert set(reads) <= set(got.reads)
+
+
+def test_the_period_is_the_timers():
+    got = player.find(tune(f"208010 ad0ddc {EXIT}"), count=20)
+    assert got.period == pytest.approx(16422, abs=50)
 
 
 @pytest.mark.parametrize("register", ["1bd4", "12d0", "04dc"])
