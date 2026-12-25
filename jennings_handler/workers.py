@@ -88,10 +88,14 @@ def mapped(images, got):
         loaded, stored, code = facts.footprint(got, image)
         if any(0x6C in fetched.get(q, (image[q],)) for q in got.executed):
             return True
-        bits = (image[1] | ~image[0]) & 7
-        if needs_map(bits, loaded | code, stored):
+        if needs_map(bank_bits(image), loaded | code, stored):
             return True
     return False
+
+
+def bank_bits(memory):
+    """The banking lines ``memory``'s CPU port selects: ``$01`` with its inputs pulled high."""
+    return (memory[1] | ~memory[0]) & 7
 
 
 def needs_map(bits, reads, stores):

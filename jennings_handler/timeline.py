@@ -6,19 +6,17 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
+from itertools import repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import dejennings
 import numpy as np
 from tqdm import tqdm
-from vagrant_moses import raster, regnames, smc, video
+from vagrant_moses import regnames, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import activation, alignment, query, run, snapshot, temporal
-from .debug import _count as count
-from .fetch import generations
-from .temporal import _describe as describe
+from . import activation, alignment, fetch, query, run, snapshot, temporal
+from .options import count
 
 _BATCH = 65536
 
@@ -32,119 +30,122 @@ def _batches(rows, label):
 
 
 def _generations(history, unit):
-    ram = bytearray(65536)
     latest = {}
     for _, rows in _batches(history, "Indexing generations"):
-        for first, _, _, raw in generations(rows):
+        for first, _, _, raw in fetch.generations(rows):
             row = rows[first]
             pc = int(row["pc"])
             key = int(row["mapping"]), raw
             last, number = latest.get(pc, (None, 0))
             if key != last:
                 latest[pc] = key, number + 1
-                for offset, byte in enumerate(raw):
-                    ram[(pc + offset) & 65535] = byte
-                _, text = dejennings.insn_text(ram, pc, upper=True)
-                yield unit, pc, int(row["cycle"]), number + 1, raw.hex(), text
+                yield unit, pc, int(row["cycle"]), number + 1, raw.hex(), fetch.text(pc, raw)
+
+
+def _column(values):
+    if isinstance(values, np.ndarray):
+        return values.tolist()
+    return values if isinstance(values, list) else repeat(values)
+
+
+def _rows(
+    trace,
+    kind,
+    cycle,
+    pc,
+    op,
+    addr,
+    value,
+    *,
+    start=None,
+    mapping=None,
+    chip=None,
+    write=None,
+    dummy=False,
+    roles="",
+    changed=None,
+    unit=0,
+    local=None,
+):
+    """Event rows in table order from per-batch columns or one value for the batch."""
+    columns = (
+        cycle,
+        cycle if start is None else start,
+        pc,
+        op,
+        addr,
+        mapping,
+        value,
+        chip,
+        write,
+        dummy,
+        *trace.beam(cycle),
+        roles,
+        changed,
+        unit,
+        kind,
+        cycle if local is None else local,
+    )
+    return zip(*map(_column, columns))
 
 
 def _events(trace):
-    changes = getattr(trace, "changed", None)
     for start, batch in _batches(trace.events, "Indexing transfers"):
         roles = [[] for _ in batch]
         for name, indices in sorted(trace.roles.items()):
             left, right = indices.searchsorted([start, start + len(batch)])
             for pos in indices[left:right]:
                 roles[pos - start].append(name)
-        changed = [None] * len(batch)
-        if changes is not None:
-            left, right = changes.searchsorted([batch["cycle"][0], batch["cycle"][-1] + 1])
-            actual = np.isin(batch["cycle"], changes[left:right])
-            changed = (
-                actual & batch["write"] & (batch["chip"] == ACCESS_CHIPS.index("ram"))
-            ).tolist()
-        for event, names, change in zip(batch.tolist(), roles, changed):
-            frame, at = divmod(event[0] - trace.zero, trace.timing.cycles_per_frame)
-            line, column = divmod(at, trace.timing.cycles_per_line)
-            yield (
-                *event,
-                int(frame),
-                int(line),
-                int(column),
-                "|".join(names),
-                change,
-                0,
-                "interrupt" if event[3] == 256 else "transfer",
-                event[0],
-            )
-
-
-def _position(trace, cycle):
-    frame, at = divmod(cycle - trace.zero, trace.timing.cycles_per_frame)
-    line, column = divmod(at, trace.timing.cycles_per_line)
-    return int(frame), int(line), int(column)
+        cycle = batch["cycle"]
+        left, right = trace.changed.searchsorted([cycle[0], cycle[-1] + 1])
+        yield from _rows(
+            trace,
+            np.where(batch["op"] == fetch.INTERRUPT, "interrupt", "transfer").tolist(),
+            *(batch[key] for key in ("cycle", "pc", "op", "addr", "value")),
+            **{key: batch[key] for key in ("start", "mapping", "chip", "write", "dummy")},
+            roles=["|".join(names) for names in roles],
+            changed=np.isin(cycle, trace.changed[left:right])
+            & batch["write"]
+            & (batch["chip"] == fetch.RAM),
+        )
 
 
 def _fetches(trace, unit, history):
     for _, batch in _batches(history, "Indexing fetches"):
-        for row in batch.tolist():
-            if unit:
-                cycle, local, pc, mapping, raw = row[:5]
-            else:
-                cycle, pc, mapping, raw = row
-                local = cycle
-            yield (
-                cycle,
-                cycle,
-                pc,
-                int(raw[0]),
-                pc,
-                mapping,
-                int(raw[0]),
-                None,
-                None,
-                False,
-                *_position(trace, cycle),
-                "",
-                None,
-                unit,
-                "fetch",
-                local,
-            )
+        opcode = batch["bytes"][:, 0]
+        yield from _rows(
+            trace,
+            "fetch",
+            batch["cycle"],
+            batch["pc"],
+            opcode,
+            batch["pc"],
+            opcode,
+            mapping=batch["mapping"],
+            unit=unit,
+            local=batch["local" if unit else "cycle"],
+        )
 
 
 def _external(trace):
-    for _, batch in _batches(getattr(trace, "external", ()), "Indexing external writes"):
-        for cycle, addr, pc, value, old, op, kind, _ in batch.tolist():
-            source = smc.WRITERS[kind]
-            yield (
-                cycle,
-                cycle,
-                pc,
-                op,
-                addr,
-                None,
-                value,
-                0,
-                True,
-                False,
-                *_position(trace, cycle),
-                source,
-                value != old,
-                0,
-                "dma" if source == "reu_dma" else "external",
-                cycle,
-            )
+    for _, batch in _batches(trace.external, "Indexing external writes"):
+        source = [smc.WRITERS[kind] for kind in batch["kind"].tolist()]
+        yield from _rows(
+            trace,
+            ["dma" if name == "reu_dma" else "external" for name in source],
+            *(batch[key] for key in ("cycle", "pc", "op", "addr", "value")),
+            chip=0,
+            write=True,
+            roles=source,
+            changed=batch["value"] != batch["old"],
+        )
 
 
 def _build(path, directory, stamp):
-    _, data = snapshot.restore(directory)
-    trace = getattr(data, "transfers", None)
-    if trace is None:
-        raise run.RunError("saved run lacks --access-log")
+    trace = temporal.transfers(snapshot.restore(directory)[1])
     with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE source(stamp, changes)")
-        db.execute("INSERT INTO source VALUES (?,?)", (stamp, hasattr(trace, "changed")))
+        db.execute("INSERT INTO source VALUES (?,?)", (stamp, True))
         db.execute(
             "CREATE TABLE code(unit,pc,start,generation,bytes,instruction,"
             "PRIMARY KEY(unit,pc,start)) WITHOUT ROWID"
@@ -156,7 +157,7 @@ def _build(path, directory, stamp):
         insert = "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         db.executemany(insert, _events(trace))
         db.executemany(insert, _external(trace))
-        for unit, history in {0: trace.history, **getattr(trace, "drives", {})}.items():
+        for unit, history in {0: trace.history, **trace.drives}.items():
             db.executemany("INSERT INTO code VALUES (?,?,?,?,?,?)", _generations(history, unit))
             db.executemany(insert, _fetches(trace, unit, history))
         for key in ("addr", "pc", "frame", "chip", "cycle", "kind", "unit"):
@@ -221,7 +222,7 @@ def _select(args):
     sql = (
         "SELECT e.*, c.generation, c.bytes,c.instruction FROM events e "
         "LEFT JOIN code c ON c.pc=e.pc AND c.unit=e.unit "
-        "AND e.mapping IS NOT NULL AND e.op<256 "
+        f"AND e.mapping IS NOT NULL AND e.op<{fetch.INTERRUPT} "
         "AND c.start=(SELECT MAX(start) FROM code "
         "WHERE unit=e.unit AND pc=e.pc AND start<=e.start)"
     )
@@ -234,10 +235,8 @@ def _select(args):
     return sql, params
 
 
-def _results(args):
-    with closing(sqlite3.connect(_index(args.saved))) as db:
-        if args.changed and not db.execute("SELECT changes FROM source").fetchone()[0]:
-            raise run.RunError("recapture with --access-log for RAM changes")
+def _results(args, saved):
+    with closing(sqlite3.connect(_index(saved))) as db:
         db.row_factory = sqlite3.Row
         for result in db.execute(*_select(args)):
             row = dict(result)
@@ -246,89 +245,36 @@ def _results(args):
             for key in ("write", "dummy", "changed"):
                 if row[key] is not None:
                     row[key] = bool(row[key])
-            if row["kind"] == "transfer" and row["write"] and not row["dummy"] and row["op"] < 256:
+            if row["kind"] == "transfer" and fetch.stores(row):
                 row["origin"] = [f'origin:{row["addr"]:04x}', "--cycle", str(row["cycle"])]
             yield row
 
 
-def _source_runs(trace, addresses, cycles, visible):
-    """Pixel intervals with one physical address and reaching writer."""
-    addr = np.where(visible, addresses, -1).ravel()
-    if not np.any(addr >= 0):
-        return []
-    values, writers = trace.read(np.maximum(addr, 0), cycles.ravel())
-    writers[addr < 0] = -1
-    starts = np.flatnonzero(np.r_[True, (np.diff(addr) != 0) | (np.diff(writers) != 0)])
-    bases = np.array([0, raster.VIC, raster.COLOUR, raster.CIA, raster.ROM])
-    devices = ("ram", "vic", "colour", "cia2", "chargen")
-    offsets = np.array([0, 0xD000, 0xD800, 0xDD00, 0x1000]) - bases
-    regions = bases.searchsorted(addr[starts], "right") - 1
-    rows = []
-    for i, region in zip(starts.tolist(), regions.tolist()):
-        if addr[i] < 0:
-            rows.append([i])
-            continue
-        row = [i, devices[region], int(addr[i] + offsets[region]), int(values[i])]
-        if writers[i] >= 0:
-            writer = trace.log[writers[i]]
-            row.extend((int(writer["cycle"]), smc.WRITERS[writer["kind"]], int(writer["pc"])))
-        rows.append(row)
-    return rows
-
-
-def screen(evidence):
-    """Encode observed scanout and source runs for offline pixel inspection."""
-    if evidence is None:
-        return None
-    trace = evidence.last or evidence.partial
-    if trace is None:
-        return None
-    frame = video.render(trace)
-    y, x = np.ogrid[:200, :320]
-    clock = trace.start + (y + 51) * trace.timing.cycles_per_line + 16 + x // 8
-    visible = (clock >= evidence.start) & (clock < evidence.end)
-    sources = {}
-    for name, (addresses, cycles) in frame.sources.items():
-        runs = _source_runs(trace, addresses, cycles, visible)
-        if runs:
-            sources[name] = runs
-    return {
-        "frame": int(trace.frame),
-        "palette": video.PALETTE.tolist(),
-        "pixels": np.where(visible, frame.pixels, 255).astype(np.uint8).tobytes().hex(),
-        "sources": sources,
-    }
-
-
 def _context(args):
     _, data = snapshot.restore(args.saved)
-    trace = getattr(data, "transfers", None)
-    if trace is None:
-        raise run.RunError("saved run lacks --access-log")
+    trace = temporal.transfers(data)
+    raster = getattr(data, "raster", None)
     calls = activation.collect(trace) if len(trace.history) else []
     edges = Counter((calls[c.parent].key, c.key, c.kind) for c in calls if c.parent >= 0)
     info = {"edges": [(*edge, n) for edge, n in edges.items()], "pixels": [], "origins": []}
-    info["screen"] = screen(getattr(data, "raster", None))
+    info["screen"] = raster.screen() if raster else None
     info["zero"] = [int(trace.zero)]
     if args.against:
-        _, other = snapshot.restore(args.against)
-        if getattr(other, "transfers", None) is None:
-            raise run.RunError("second saved run lacks --access-log")
-        info["zero"].append(int(other.transfers.zero))
-        info["anchor"] = alignment.anchor(trace.history, other.transfers.history, _BATCH)
+        other = temporal.transfers(snapshot.restore(args.against)[1], "second saved run")
+        info["zero"].append(int(other.zero))
+        info["anchor"] = alignment.anchor(trace.history, other.history, _BATCH)
     info["sid"] = {i: r.name for i in range(32) if (r := regnames.lookup(0xD400 + i))}
     for coords in args.pixel:
-        if not getattr(data, "raster", None):
+        if not raster:
             raise run.RunError("saved run lacks raster evidence")
         x, y = map(int, coords.split(","))
-        info["pixels"].append(data.raster.pixel(x, y))
+        info["pixels"].append(raster.pixel(x, y))
     for cycle in args.origin:
         indices = np.searchsorted(trace.events["cycle"], cycle, side="left"), np.searchsorted(
             trace.events["cycle"], cycle, side="right"
         )
         for k in range(*indices):
-            event = trace.events[k]
-            if event["write"] and not event["dummy"] and event["op"] < 256:
+            if fetch.stores(trace.events[k]):
                 info["origins"].append(temporal.origin(trace, k)[1])
                 break
         else:
@@ -346,16 +292,14 @@ def _html(args):
     context = _context(args)
     with args.html.open("x", encoding="utf8") as stream:
         stream.write(before.replace("CONTEXT", _json(context)) + "[")
-        for i, row in enumerate(_results(args)):
+        for i, row in enumerate(_results(args, args.saved)):
             if i:
                 stream.write(",")
             stream.write(_json(row))
         middle, end = after.split("OTHER")
         stream.write("]" + middle + "[")
         if args.against:
-            other = argparse.Namespace(**vars(args))
-            other.saved = args.against
-            for i, row in enumerate(_results(other)):
+            for i, row in enumerate(_results(args, args.against)):
                 if i:
                     stream.write(",")
                 stream.write(_json(row))
@@ -403,7 +347,7 @@ def main(argv, prog):
             _html(args)
             return 0
         sep = "["
-        for row in _results(args):
+        for row in _results(args, args.saved):
             if args.json:
                 print(sep, json.dumps(row), sep="", end="")
                 sep = ","
@@ -414,7 +358,7 @@ def main(argv, prog):
                         f'fetch ${row["pc"]:04X} {row["instruction"]}'
                     )
                 else:
-                    print(describe(row), "generation", row["generation"], row["bytes"])
+                    print(temporal.describe(row), "generation", row["generation"], row["bytes"])
         if args.json:
             print("[]" if sep == "[" else "]")
     except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:

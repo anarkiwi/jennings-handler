@@ -100,7 +100,7 @@ def reu_command(d, args):
                 for pc in sweep(data, start, end + 1):
                     d.say(f"{bank}:${pc:04X} {dejennings.insn_text(data,pc)[1]}")
         case _:
-            raise ValueError("reu [dma FRAMES | save PATH | mem|dis BANK START END]")
+            raise d.usage("reu")
 
 
 def compare(args):
@@ -124,26 +124,31 @@ def compare(args):
     return 0
 
 
-def main(argv, prog):
-    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
-    if prog.endswith("history-diff"):
-        parser.add_argument("files", nargs=2, metavar="TRACE")
-        parser.add_argument("--clock", action="store_true", help="include absolute cycle numbers")
-        parser.add_argument("--bus", action="store_true", help="compare RBT1 bus writes")
-        parser.set_defaults(fn=compare)
-    else:
-        sub = parser.add_subparsers(dest="action", required=True)
-        for name in ("list", "analyse", "extract"):
-            command = sub.add_parser(name)
-            command.add_argument("image", type=Path)
-            if name == "extract":
-                command.add_argument("--out", type=Path, required=True)
-        parser.set_defaults(fn=cassette)
-    args = parser.parse_args(argv)
+def _run(fn, args, prog):
     try:
-        if getattr(args, "bus", False):
-            return buslog.compare(args)
-        return args.fn(args) or 0
+        return fn(args) or 0
     except (ValueError, OSError, EOFError, media.MediaError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 2
+
+
+def history_main(argv, prog):
+    """``history-diff``: compare two exported CPU histories, or bus write logs."""
+    parser = argparse.ArgumentParser(prog=prog, description=history_main.__doc__)
+    parser.add_argument("files", nargs=2, metavar="TRACE")
+    parser.add_argument("--clock", action="store_true", help="include absolute cycle numbers")
+    parser.add_argument("--bus", action="store_true", help="compare RBT1 bus writes")
+    args = parser.parse_args(argv)
+    return _run(buslog.compare if args.bus else compare, args, prog)
+
+
+def tape_main(argv, prog):
+    """``tape``: list, analyse or extract a tape image's files."""
+    parser = argparse.ArgumentParser(prog=prog, description=tape_main.__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("list", "analyse", "extract"):
+        command = sub.add_parser(name)
+        command.add_argument("image", type=Path)
+        if name == "extract":
+            command.add_argument("--out", type=Path, required=True)
+    return _run(cassette, parser.parse_args(argv), prog)

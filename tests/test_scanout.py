@@ -13,6 +13,8 @@ from vice_driver.vice import Vice
 
 from test_cli import run_main
 
+from jennings_handler import scanout
+
 PROGRAM = """
 *=$c000
     sei
@@ -89,6 +91,31 @@ def test_sprite_reuse(ntsc):
         src = frame.pixel(x, y)["sources"]
         assert src["sprite"]["address"] == addr
         assert src["pointer"]["writer"]["pc"] == labels[label]
+
+
+def test_screen_sources():
+    machine, _, labels = _scene(False)
+    trace = raster.capture(machine)
+    frame = video.render(trace)
+    evidence = scanout.Evidence(
+        partial=trace, start=trace.start, end=trace.start + trace.timing.cycles_per_frame
+    )
+    context = evidence.screen()
+    pixels = bytes.fromhex(context["pixels"])
+    for x, y, site in ((16, 10, "first"), (56, 100, "second")):
+        pixel = frame.pixel(x, y)
+        offset = scanout.WIDTH * y + x
+        assert pixels[offset] == pixel["colour"]
+        for role, source in pixel["sources"].items():
+            runs = context["sources"][role]
+            row = next(r for r in reversed(runs) if r[0] <= offset)
+            assert row[1:4] == [source["device"], source["address"], source["value"]]
+            if role == "pointer":
+                assert row[4:] == [source["writer"]["cycle"], "cpu", labels[site]]
+    evidence.end = trace.start
+    hidden = evidence.screen()
+    assert not hidden["sources"] and bytes.fromhex(hidden["pixels"]) == bytes([255]) * 64000
+    assert scanout.Evidence().screen() is None
 
 
 @pytest.mark.skipif(

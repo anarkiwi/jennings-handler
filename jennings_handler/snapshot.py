@@ -11,7 +11,6 @@ import sys
 from collections import defaultdict
 from dataclasses import replace
 from importlib.metadata import version
-from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +19,7 @@ from dejennings import cli
 
 from . import run, triage, accessfile
 from .load import load
+from .result import address_ranges
 
 _LIBS = "awhbitahl darc-cyty cloudchaymber dejennings pypsid vagrant-moses jennings numpy"
 _FIELDS = "entry form kind closed calls scope claim exact"
@@ -35,7 +35,7 @@ def _observed(obs):
     )
 
 
-def _save(args, img, options, listing):
+def _save(args, data, img, options, listing):
     dest = Path(args.save)
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -44,7 +44,6 @@ def _save(args, img, options, listing):
             json.dumps(obj, default=int, sort_keys=True) + "\n", encoding="utf8"
         )
 
-    data = args.analysis
     got = getattr(data, "got", None)
     observed = _observed(data.observed)
     scope = run.scope(data.counts) if got else f"observed {args.frames} frames"
@@ -148,7 +147,7 @@ def save_command(argv, prog, front):
         )
         with contextlib.redirect_stdout(output):
             cli.cmd_dis(full, *context)
-        _save(args, context[0], options, output.getvalue())
+        _save(args, front.run.analysis, context[0], options, output.getvalue())
         if args.command == "dis" and not (
             args.ranges or args.source or args.no_bytes or args.html or args.dot
         ):
@@ -234,12 +233,6 @@ def _stage(directory):
     }
 
 
-def _ranges(values):
-    for _, pairs in groupby(enumerate(sorted(values)), lambda p: p[1] - p[0]):
-        seq = [v for _, v in pairs]
-        yield f"${seq[0]:04X}" + (f"-${seq[-1]:04X}" if len(seq) > 1 else "")
-
-
 def _facts(a, b):
     lines = []
     for source in ("certified", "observed"):
@@ -255,7 +248,9 @@ def _facts(a, b):
                     if kind == "access":
                         pc, store = prefix
                         what = f"{'store' if store else 'load'} ${pc:04X} of"
-                    lines.append(f"{source} {what} {', '.join(_ranges(values))} {how}")
+                    lines.append(
+                        f"{source} {what} {', '.join(address_ranges(sorted(values)))} {how}"
+                    )
     if a["certificates"] != b["certificates"]:
         lines.append("certificate records changed")
     return lines

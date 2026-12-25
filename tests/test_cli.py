@@ -301,10 +301,11 @@ def test_run_notes_interrupt_beams_and_reports_a_snapshot_without_chip_state(cap
 
 def test_run_copies_report_what_the_run_dropped(capsys):
     facts = SimpleNamespace(copies=[[0x0400, 0x0866, 9, False]], copies_dropped=0)
-    args = SimpleNamespace(run_facts=facts)
-    assert [(c.src, c.dst, c.n) for c in Front().copies(args, None)] == [(0x0866, 0x0400, 9)]
+    front = Front()
+    assert not front.copies(None, None)
+    front.run.facts = facts
+    assert [(c.src, c.dst, c.n) for c in front.copies(None, None)] == [(0x0866, 0x0400, 9)]
     assert not capsys.readouterr().err
     facts.copies_dropped = 3
-    assert len(Front().copies(args, None)) == 1
+    assert len(front.copies(None, None)) == 1
     assert capsys.readouterr().err == "the run dropped 3 copies\n"
-    assert not Front().copies(SimpleNamespace(), None)

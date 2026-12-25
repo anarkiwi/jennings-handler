@@ -5,9 +5,7 @@ from jennings.provenance import Values
 from vagrant_moses import regnames, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from .fetch import storage
-
-_RAM = ACCESS_CHIPS.index("ram")
+from .fetch import INTERRUPT, RAM, storage
 
 
 class Sources:
@@ -15,7 +13,7 @@ class Sources:
 
     def __init__(self, history, events, external, boundaries):
         self.values = Values(
-            history, events, events["chip"] == _RAM, external=external, boundaries=boundaries
+            history, events, events["chip"] == RAM, external=external, boundaries=boundaries
         )
         self.other = np.argsort(external["addr"], kind="stable")
         self.addresses = external["addr"][self.other]
@@ -55,7 +53,7 @@ class Sources:
         }
         if k is not None:
             evidence["writer"]["pc"] = int(row["pc"])
-            if row["dummy"] or row["op"] >= 256:
+            if row["dummy"] or row["op"] >= INTERRUPT:
                 k = None
                 kind = "implicit RAM store"
         if k is None:
@@ -65,7 +63,7 @@ class Sources:
     def read(self, k):
         row = self.values.accesses[k]
         address = int(row["addr"])
-        if row["chip"] == _RAM:
+        if row["chip"] == RAM:
             _, evidence = self._ram(address, int(row["cycle"]), int(row["value"]))
             evidence.setdefault("boundary", "unbound RAM store")
             return evidence

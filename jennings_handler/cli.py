@@ -13,8 +13,9 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
+from typing import Any
 
 import dejennings
 from dejennings.cli import FrontEnd
@@ -23,8 +24,8 @@ from dejennings.cli import main as dejennings_main
 from . import display, live, scanout, history
 from . import ask, reduce, debug, proof, serve, sidtrace, snapshot, drives, inputs, media, query
 from . import digi, disk, identify, run, workers
-from . import remote, inspection, extract, accessfile, compare, timeline, dap, unpack
-from .load import load, load_run
+from . import remote, inspection, extract, accessfile, compare, timeline, dap, unpack, options
+from .load import SID_KINDS, load, load_run
 
 __all__ = ["Front", "main"]
 
@@ -40,7 +41,7 @@ class Front(FrontEnd):
     title = "jennings-handler options (any command)"
 
     def options(self, group):
-        debug.file_option(group)
+        options.file_option(group)
         group.add_argument(
             "--extract", metavar="DIR", help="export dis --run --stages images and manifest"
         )
@@ -119,6 +120,10 @@ class Front(FrontEnd):
         inputs.options(group)
         drives.options(group)
 
+    def __init__(self):
+        super().__init__()
+        self.run = _Run()
+
     def load(self, args, loader, path, base, kind):
         img = (load_run if args.run else load)(path, base, kind, args.file)
         if args.run:
@@ -132,7 +137,7 @@ class Front(FrontEnd):
                 raise dejennings.LoadError(
                     "use --reu FILE --reu-bank BANK[:ENTRY] with static dis/info/xref"
                 )
-            args.reu_spaces = inspection.reu_spaces(args.reu, args.reu_bank)
+            self.run.reu_spaces = inspection.reu_spaces(args.reu, args.reu_bank)
         if args.identify:
             if args.command not in ("info", "dis") or args.run:
                 raise dejennings.LoadError("--identify needs static info or dis")
@@ -151,7 +156,7 @@ class Front(FrontEnd):
             return defaults
         if img.space != "c64" or img.kind == media.CRT:
             raise dejennings.LoadError("--annotations needs a C64 RAM image")
-        names, args.ram_notes, spans = live.ram_annotations(args.annotations)
+        names, self.run.ram_notes, spans = live.ram_annotations(args.annotations)
         img.extents.extend(spans)
         return defaults | names
 
@@ -163,50 +168,51 @@ class Front(FrontEnd):
             return None, []
         if args.frames < 1:
             raise run.RunError("--frames must be at least 1")
+        got = self.run
         progress = sys.stderr.isatty()
-        args.run_drives = drives.chosen(img, args.drives, args.no_drive)
+        got.drives = drives.selected(args, img)
         _resumed(img)
-        _prepare(args, img)
+        self._prepare(args, img)
         if args.staged:
-            _stage_facts(args, img, progress)
+            self._stage_facts(args, img, progress)
             return None, []
         frames, calls = args.frames, None
-        if args.songlengths and img.kind in ("psid", "rsid"):
+        if args.songlengths and img.kind in SID_KINDS:
             frames, calls = run.documented(img, args.songlengths, args.song, args.frames)
         if run.program(img):
-            staged, state = _staged(img, args, progress)
-            facts = args.run_facts = run.joined(staged)
+            staged, state = self._staged(img, args, progress)
+            facts = got.facts = run.joined(staged)
             run.settle(img, state)
-            observed = dejennings.end_facts(_spaces(args, img, state, staged))
+            observed = dejennings.end_facts(self._spaces(img, state, staged))
             rows = run.observed_extents(observed, img.mem, facts, state)
-            if hasattr(args, "raster"):
-                rows = list(args.raster.classify(rows))
+            if got.raster is not None:
+                rows = list(got.raster.classify(rows))
             if args.save:
-                args.analysis.observed = facts
-                args.analysis.rows = rows
+                got.analysis.observed = facts
+                got.analysis.rows = rows
             run.name_entries(img, facts, observed)
             return observed, rows
-        facts, ends = _sid_facts(args, img, frames, progress)
+        facts, ends = self._sid_facts(args, img, frames, progress)
         if calls:
             print(
                 ", ".join(f"song {s} ran {n} frames" for s, n in frames.items()),
                 file=sys.stderr,
             )
         observed = run.oracle(facts)
-        args.run_facts = facts
-        _spaces(args, img, ends)
+        got.facts = facts
+        self._spaces(img, ends)
         run.name_entries(img, facts)
         if run.interrupt_driven(img):
             return observed, []
         if args.synth or args.save:
-            return _analysis(args, img, facts, observed, calls)
+            return self._analysis(args, img, facts, observed, calls)
         return observed, run.extents(img, args.song, calls, args.workers)
 
     def stages(self, args, img):
-        return getattr(args, "run_stages", [])
+        return self.run.stages
 
     def copies(self, args, img):
-        facts = getattr(args, "run_facts", None)
+        facts = self.run.facts
         if facts is None:
             return []
         if facts.copies_dropped:
@@ -214,26 +220,25 @@ class Front(FrontEnd):
         return run.copies(facts)
 
     def spaces(self, args, img):
-        spaces = getattr(args, "run_spaces", None) or media.cart_spaces(img)
-        return spaces | getattr(args, "reu_spaces", {})
+        return (self.run.spaces or media.cart_spaces(img)) | self.run.reu_spaces
 
     def section_notes(self, args, img):
-        if getattr(args, "ram_notes", None) and getattr(args, "roms", False):
+        got = self.run
+        if got.ram_notes and getattr(args, "roms", False):
             roots = [f"stage{s.index}" for s in args.stages] or [img.space]
-            facts = getattr(args, "run_facts", None)
-            beams = run.beams(facts) if facts else {}
+            beams = run.beams(got.facts) if got.facts else {}
             return {key + ".rom": beams for key in roots}
-        return getattr(args, "bank_notes", {})
+        return got.bank_notes or {}
 
     def notes(self, args, img):
-        if hasattr(args, "bank_notes"):
-            return args.bank_notes[img.space]
-        facts = getattr(args, "run_facts", None)
-        notes = {} if facts is None else run.beams(facts)
-        if hasattr(args, "raster"):
-            for site, messages in args.raster.notes().items():
+        got = self.run
+        if got.bank_notes is not None:
+            return got.bank_notes[img.space]
+        notes = {} if got.facts is None else run.beams(got.facts)
+        if got.raster is not None:
+            for site, messages in got.raster.notes().items():
                 notes.setdefault(site, []).extend(messages)
-            for pixel in args.pixels:
+            for pixel in got.pixels:
                 if getattr(args, "html", False) and img.entries and not args.staged:
                     notes.setdefault(next(iter(img.entries)), []).extend(scanout.pixel_lines(pixel))
                 for role, src in pixel["sources"].items():
@@ -247,11 +252,136 @@ class Front(FrontEnd):
             for hit in img.header.get("identification", ()):
                 notes.setdefault(hit["address"], []).append(identify.describe(hit))
         if getattr(args, "synth", False):
-            for pc, lines in args.analysis.notes.items():
+            for pc, lines in got.analysis.notes.items():
                 notes.setdefault(pc, []).extend(lines)
-        for pc, lines in getattr(args, "ram_notes", {}).items():
+        for pc, lines in got.ram_notes.items():
             notes.setdefault(pc, []).extend(lines)
         return notes
+
+    def _prepare(self, args, img):
+        if args.access_log and not (args.save and run.program(img)):
+            raise run.RunError("--access-log needs --save on a program")
+        if args.pixel and (not run.program(img) or args.command not in ("dis", "info")):
+            raise run.RunError("--pixel needs dis or info --run on a program")
+        if args.synth and run.program(img):
+            raise run.RunError("--synth needs a .sid")
+        if args.save and run.program(img):
+            writers = run.who_writes(
+                img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=self.run.drives
+            )
+            initial = replace(img, mem=img.mem.copy(), entries=dict(img.entries))
+            self.run.analysis = SimpleNamespace(
+                writers=writers, frames=args.frames, initial=initial
+            )
+
+    def _sid_facts(self, args, img, frames, progress):
+        options_ = (img, frames, args.song, progress, args.inputs, self.run.drives)
+        if not run.interrupt_driven(img):
+            return run.observe(*options_, end=True)
+        if args.synth:
+            raise run.RunError("--synth needs a SID with play")
+        self.run.analysis, ends = run.interrupt_analysis(*options_, end=True)
+        return self.run.analysis.observed, ends
+
+    def _analysis(self, args, img, facts, observed, calls):
+        try:
+            analysis = self.run.analysis = proof.analyze(img, facts, args.song, calls, args.workers)
+        except (RuntimeError, ValueError) as exc:
+            raise run.RunError(str(exc)) from exc
+        print("extents: play certified " + run.scope(analysis.counts), file=sys.stderr)
+        if args.synth:
+            observed = run.oracle(analysis.joined)
+        return observed, [dejennings.Extent(**e) for e in analysis.lay.extents()]
+
+    def _stage_facts(self, args, img, progress):
+        if args.facts:
+            raise run.RunError("the run gives the facts: drop --facts")
+        got = self.run
+        staged, state = self._staged(img, args, progress)
+        if args.extract is not None:
+            extract.write(args.extract, img, staged)
+        got.facts = run.joined(staged)
+        got.stages = run.observed_stages(self._spaces(img, state, staged), got.facts, staged)
+        if args.save:
+            got.analysis.observed = got.facts
+            got.analysis.stage_rows = [s.extents for s in got.stages]
+
+    def _staged(self, img, args, progress):
+        """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
+        stderr."""
+        got = self.run
+        bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
+        recorder = history.Recorder() if args.save else None
+        with contextlib.ExitStack() as stack:
+            log = None
+            if args.access_log:
+                units = [d[0] for d in got.drives]
+                log = stack.enter_context(accessfile.capture(args.save, run.entry(img), units))
+            ran = run.stages(
+                img,
+                args.frames,
+                progress,
+                args.inputs,
+                got.drives,
+                end=True,
+                bus=bus,
+                history=recorder,
+                accesses=log,
+            )
+        staged, state = ran[0], ran[1]
+        if log is not None:
+            got.analysis.transfer_file = log.meta
+        if bus is not None:
+            got.raster = bus.finish()
+            try:
+                got.pixels = [got.raster.pixel(x, y) for x, y in args.pixel]
+            except ValueError as e:
+                raise run.RunError(str(e)) from e
+            if args.save:
+                got.analysis.raster = got.raster
+                got.analysis.history = dict(recorder.sites)
+            if args.command == "info":
+                img.header["raster"] = {"regions": got.raster.regions, "pixels": got.pixels}
+                if not args.json:
+                    for region in got.raster.regions:
+                        print(scanout.describe(region))
+                    for pixel in got.pixels:
+                        print(*scanout.pixel_lines(pixel), sep="\n")
+            elif args.command == "dis":
+                for pixel in got.pixels:
+                    print(*scanout.pixel_lines(pixel), sep="\n", file=sys.stderr)
+        print(run.describe(state), file=sys.stderr)
+        return staged, state
+
+    def _spaces(self, img, ends, staged=()):
+        """Keep the address spaces of a cartridge's banks but 0, each with its own facts, and
+        of the run's drives that ran code outside their DOS ROM, from ``ends``, the run's end
+        state (a ``.sid``'s per song); the run's ``staged`` as the C64's listing takes them, a
+        cartridge's with bank 0 and its facts alone (:func:`run.banked`)."""
+        got = self.run
+        got.spaces = {}
+        if img.kind == media.CRT:
+            got.bank_notes = {}
+            views, got.spaces = run.banked(img, got.facts, got.bank_notes)
+            staged = run.cart_stages(img, staged, views)
+        got.spaces.update(run.drive_spaces(got.facts, ends, got.drives))
+        return staged
+
+
+@dataclass
+class _Run:  # pylint: disable=too-many-instance-attributes
+    """What a command's load and run leave for the hooks dejennings calls after them."""
+
+    drives: list = field(default_factory=list)
+    facts: Any = None
+    stages: list = field(default_factory=list)
+    spaces: dict = field(default_factory=dict)
+    bank_notes: dict | None = None
+    raster: scanout.Evidence | None = None
+    pixels: list = field(default_factory=list)
+    analysis: Any = None
+    ram_notes: dict = field(default_factory=dict)
+    reu_spaces: dict = field(default_factory=dict)
 
 
 def _needs_run(args):
@@ -274,42 +404,6 @@ def _needs_run(args):
         raise run.RunError("--workers needs --run")
 
 
-def _prepare(args, img):
-    if args.access_log and not (args.save and run.program(img)):
-        raise run.RunError("--access-log needs --save on a program")
-    if args.pixel and (not run.program(img) or args.command not in ("dis", "info")):
-        raise run.RunError("--pixel needs dis or info --run on a program")
-    if args.synth and run.program(img):
-        raise run.RunError("--synth needs a .sid")
-    if args.save and run.program(img):
-        writers = run.who_writes(
-            img, args.frames, 0, 65535, limit=1, inputs=args.inputs, drives=args.run_drives
-        )
-        initial = replace(img, mem=img.mem.copy(), entries=dict(img.entries))
-        args.analysis = SimpleNamespace(writers=writers, frames=args.frames, initial=initial)
-
-
-def _sid_facts(args, img, frames, progress):
-    options = (img, frames, args.song, progress, args.inputs, args.run_drives)
-    if not run.interrupt_driven(img):
-        return run.observe(*options, end=True)
-    if args.synth:
-        raise run.RunError("--synth needs a SID with play")
-    args.analysis, ends = run.interrupt_analysis(*options, end=True)
-    return args.analysis.observed, ends
-
-
-def _analysis(args, img, facts, observed, calls):
-    try:
-        args.analysis = proof.analyze(img, facts, args.song, calls, args.workers)
-    except (RuntimeError, ValueError) as exc:
-        raise run.RunError(str(exc)) from exc
-    print("extents: play certified " + run.scope(args.analysis.counts), file=sys.stderr)
-    if args.synth:
-        observed = run.oracle(args.analysis.joined)
-    return observed, [dejennings.Extent(**e) for e in args.analysis.lay.extents()]
-
-
 def _resumed(img):
     """Report on stderr a VICE snapshot without chip state to resume with."""
     if img.kind == "vsf" and run.chips(img) is None:
@@ -320,92 +414,23 @@ def _resumed(img):
         )
 
 
-def _stage_facts(args, img, progress):
-    if args.facts:
-        raise run.RunError("the run gives the facts: drop --facts")
-    args.run_stages, state = _staged(img, args, progress)
-    if args.extract is not None:
-        extract.write(args.extract, img, args.run_stages)
-    args.run_facts = run.joined(args.run_stages)
-    args.run_stages = run.observed_stages(
-        _spaces(args, img, state, args.run_stages), args.run_facts, args.run_stages
-    )
-    if args.save:
-        args.analysis.observed = args.run_facts
-        args.analysis.stage_rows = [s.extents for s in args.run_stages]
-
-
-def _staged(img, args, progress):
-    """``(stages, state)`` of ``img``'s run from one replay, the end state reported on
-    stderr."""
-    bus = scanout.Scanout() if args.command in ("dis", "info") or args.save else None
-    recorder = history.Recorder() if args.save else None
-    with accessfile.capture(args, run.entry(img) if args.access_log else None) as log:
-        got = run.stages(
-            img,
-            args.frames,
-            progress,
-            args.inputs,
-            args.run_drives,
-            end=True,
-            bus=bus,
-            history=recorder,
-            accesses=log,
-        )
-    if bus is not None:
-        args.raster = bus.finish()
-        try:
-            args.pixels = [args.raster.pixel(x, y) for x, y in args.pixel]
-        except ValueError as e:
-            raise run.RunError(str(e)) from e
-        if args.save:
-            args.analysis.raster = args.raster
-            args.analysis.history = dict(recorder.sites)
-        if args.command == "info":
-            img.header["raster"] = {"regions": args.raster.regions, "pixels": args.pixels}
-            if not args.json:
-                for region in args.raster.regions:
-                    print(scanout.describe(region))
-                for pixel in args.pixels:
-                    print(*scanout.pixel_lines(pixel), sep="\n")
-        elif args.command == "dis":
-            for pixel in args.pixels:
-                print(*scanout.pixel_lines(pixel), sep="\n", file=sys.stderr)
-    staged, state = got[0], got[1]
-    print(run.describe(state), file=sys.stderr)
-    return staged, state
-
-
-def _spaces(args, img, ends, staged=()):
-    """Keep the address spaces of a cartridge's banks but 0, each with its own facts, and of
-    the run's drives that ran code outside their DOS ROM, from ``ends``, the run's end state
-    (a ``.sid``'s per song); the run's ``staged`` as the C64's listing takes them, a
-    cartridge's with bank 0 and its facts alone (:func:`run.banked`)."""
-    args.run_spaces = {}
-    if img.kind == media.CRT:
-        args.bank_notes = {}
-        views, args.run_spaces = run.banked(img, args.run_facts, args.bank_notes)
-        staged = run.cart_stages(img, staged, views)
-    args.run_spaces.update(run.drive_spaces(args.run_facts, ends, args.run_drives))
-    return staged
-
-
+#: ``{name: (main, help)}`` of the app's own commands.
 COMMANDS = {
-    "debug": (debug, "a debugger session: step, break, watch, reverse, who wrote, profile"),
-    "dap": (dap, "serve a Debug Adapter Protocol client on stdio"),
-    "unpack": (unpack, "recover packed PRGs and observed stages"),
-    "timeline": (timeline, "query indexed CPU transfers in a saved run"),
-    "compare": (compare, "find first execution differences between two programs"),
-    "tape": (inspection, "list, analyse or extract tape files"),
-    "history-diff": (inspection, "compare CPU histories exported by debug --connect"),
-    "display": (display, "render a VIC-II frame and trace pixels to their source writes"),
-    "disk": (disk, "list a directory or create a disk or P00 from PRGs"),
-    "serve": (serve, "serve the machine to VICE binary-monitor clients"),
-    "diff": (snapshot, "compare two saved runs"),
-    "sidtrace": (sidtrace, "trace or compare SID writes per frame"),
-    "digi": (digi, "measure SID sample streams and export timed writes, trace CSV and PCM"),
-    "ask": (ask, "answer a question by exit status"),
-    "reduce": (reduce, "minimize a SID under a test command"),
+    "debug": (debug.main, "a debugger session: step, break, watch, reverse, who wrote, profile"),
+    "dap": (dap.main, "serve a Debug Adapter Protocol client on stdio"),
+    "unpack": (unpack.main, "recover packed PRGs and observed stages"),
+    "timeline": (timeline.main, "query indexed CPU transfers in a saved run"),
+    "compare": (compare.main, "find first execution differences between two programs"),
+    "tape": (inspection.tape_main, "list, analyse or extract tape files"),
+    "history-diff": (inspection.history_main, "compare CPU histories exported by debug --connect"),
+    "display": (display.main, "render a VIC-II frame and trace pixels to their source writes"),
+    "disk": (disk.main, "list a directory or create a disk or P00 from PRGs"),
+    "serve": (serve.main, "serve the machine to VICE binary-monitor clients"),
+    "diff": (snapshot.main, "compare two saved runs"),
+    "sidtrace": (sidtrace.main, "trace or compare SID writes per frame"),
+    "digi": (digi.main, "measure SID sample streams and export timed writes, trace CSV and PCM"),
+    "ask": (ask.main, "answer a question by exit status"),
+    "reduce": (reduce.main, "minimize a SID under a test command"),
 }
 
 
@@ -434,7 +459,7 @@ def main(argv=None):
     if argv[:2] in (["debug", "--connect"], ["debug", "--vice"]):
         return remote.main(argv[1:], prog=PROG + " debug")
     if argv and argv[0] in COMMANDS:
-        return COMMANDS[argv[0]][0].main(argv[1:], prog="%s %s" % (PROG, argv[0]))
+        return COMMANDS[argv[0]][0](argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] and argv[0] in query.COMMANDS:
         return query.main(argv[0], argv[1:], prog="%s %s" % (PROG, argv[0]))
     if argv[:1] in (["-h"], ["--help"]):

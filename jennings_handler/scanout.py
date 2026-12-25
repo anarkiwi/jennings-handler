@@ -10,16 +10,27 @@ import numpy as np
 from awhbitahl import freerun
 from vagrant_moses import memmap, raster, smc, video
 
+from .result import address_ranges
+
 _ROLES = ("screen", "charset", "bitmap", "sprite", "pointer", "colour", "palette")
 CPU = smc.WRITERS.index("cpu")
+HEIGHT, WIDTH = video.LINE.shape
+TOP = int(video.LINE[0, 0])
+BOTTOM = TOP + HEIGHT
+_DEVICES = ("ram", "vic", "colour", "cia2", "chargen")
+_PHYSICAL = np.array([raster.RAM, raster.VIC, raster.COLOUR, raster.CIA, raster.ROM])
+_BUS = np.array([0, memmap.VIC_BASE, memmap.COLOUR_RAM, memmap.CIA2_BASE, 0x1000])
 
 
-def _bus(address):
-    if address >= raster.COLOUR:
-        return "colour", address - raster.COLOUR + 0xD800
-    if address >= raster.VIC:
-        return "vic", address - raster.VIC + 0xD000
-    return "ram", address
+def _bus(addresses):
+    """Index into ``_DEVICES`` and device address of raster memory addresses."""
+    region = _PHYSICAL.searchsorted(addresses, "right") - 1
+    return region, addresses + (_BUS - _PHYSICAL)[region]
+
+
+def _clock(trace, x, y):
+    """Cycle at which the active window pixel is drawn."""
+    return trace.start + (y + TOP) * trace.timing.cycles_per_line + 16 + x // 8
 
 
 def _range(lo, hi):
@@ -40,12 +51,6 @@ def describe(region):
     )
 
 
-def _runs(addresses):
-    values = np.array(sorted(addresses))
-    for run in np.split(values, np.flatnonzero(np.diff(values) != 1) + 1):
-        yield _range(run[0], run[-1])
-
-
 @dataclass
 class Evidence:
     """Distinct scanout layouts, fetch witnesses and the last active frame."""
@@ -59,15 +64,32 @@ class Evidence:
 
     def pixel(self, x, y):
         """Latest observed active window and the stores supplying its selected pixel."""
-        if not (0 <= x < 320 and 0 <= y < 200):
-            raise ValueError("pixel outside 320x200 window")
+        if not (0 <= x < WIDTH and 0 <= y < HEIGHT):
+            raise ValueError(f"pixel outside {WIDTH}x{HEIGHT} window")
         for r in (self.last, self.partial):
-            if r is None:
-                continue
-            t = r.start + (y + 51) * r.timing.cycles_per_line + 16 + x // 8
-            if self.start <= t < self.end:
+            if r is not None and self.start <= _clock(r, x, y) < self.end:
                 return dict(video.render(r).pixel(x, y), frame=r.frame)
         raise ValueError("pixel outside the observed raster")
+
+    def screen(self):
+        """Encode observed scanout and source runs for offline pixel inspection."""
+        trace = self.last or self.partial
+        if trace is None:
+            return None
+        frame = video.render(trace)
+        clock = _clock(trace, video.X, video.Y)
+        visible = (clock >= self.start) & (clock < self.end)
+        sources = {}
+        for name, (addresses, cycles) in frame.sources.items():
+            runs = _source_runs(trace, addresses, cycles, visible)
+            if runs:
+                sources[name] = runs
+        return {
+            "frame": int(trace.frame),
+            "palette": video.PALETTE.tolist(),
+            "pixels": np.where(visible, frame.pixels, 255).astype(np.uint8).tobytes().hex(),
+            "sources": sources,
+        }
 
     def classify(self, rows):
         """Split only byte rows, retaining all compatible pointer and snapshot facts."""
@@ -96,7 +118,7 @@ class Evidence:
                 groups[pc, role, device].add(a)
         out = defaultdict(list)
         for (pc, role, device), addresses in sorted(groups.items()):
-            out[pc].append(f"VIC {role} {device} " + ", ".join(_runs(addresses)))
+            out[pc].append(f"VIC {role} {device} " + ", ".join(address_ranges(sorted(addresses))))
         return out
 
     def lines(self, a, pc):
@@ -111,6 +133,28 @@ class Evidence:
                     f"VIC {role} {device} ${a:04X} {writer}, frame {frame} pixel ({x},{y})"
                 )
         return lines
+
+
+def _source_runs(trace, addresses, cycles, visible):
+    """Pixel intervals with one physical address and reaching writer."""
+    addr = np.where(visible, addresses, -1).ravel()
+    if not np.any(addr >= 0):
+        return []
+    values, writers = trace.read(np.maximum(addr, 0), cycles.ravel())
+    writers[addr < 0] = -1
+    starts = np.flatnonzero(np.r_[True, (np.diff(addr) != 0) | (np.diff(writers) != 0)])
+    regions, offsets = _bus(addr[starts])
+    rows = []
+    for i, region, offset in zip(starts.tolist(), regions.tolist(), offsets.tolist()):
+        if addr[i] < 0:
+            rows.append([i])
+            continue
+        row = [i, _DEVICES[region], offset, int(values[i])]
+        if writers[i] >= 0:
+            writer = trace.log[writers[i]]
+            row.extend((int(writer["cycle"]), smc.WRITERS[writer["kind"]], int(writer["pc"])))
+        rows.append(row)
+    return rows
 
 
 def pixel_lines(pixel):
@@ -139,6 +183,7 @@ def _fetches(frame, uses, watched):
         at = np.flatnonzero(valid)
         cells = addr.ravel()[at]
         watched[cells] = True
+        device, a = _bus(cells)
         _, index = r.read(cells, t.ravel()[at])
         roles = (
             frame.sources["bitmap"][0].ravel()[at] >= 0
@@ -152,10 +197,9 @@ def _fetches(frame, uses, watched):
             if i >= 0:
                 w = r.log[i]
                 pc = int(w["pc"]) if w["kind"] == CPU else smc.WRITERS[w["kind"]]
-            device, a = _bus(int(cells[k]))
-            y, x = divmod(int(at[k]), 320)
+            y, x = divmod(int(at[k]), WIDTH)
             role = ("bitmap colours" if roles[k] else "screen text") if name == "screen" else name
-            uses.setdefault((role, device, a, pc), (r.frame, x, y))
+            uses.setdefault((role, _DEVICES[device[k]], int(a[k]), pc), (r.frame, x, y))
 
 
 def _active_graphics(frame):
@@ -230,8 +274,8 @@ class Scanout:
         log = log[addr >= 0]
         addr = addr[addr >= 0]
         cpl = self.timing.cycles_per_line
-        lo = max(51, (self.data.start - self.origin + cpl - 1) // cpl)
-        hi = min(251, (end - self.origin) // cpl)
+        lo = max(TOP, (self.data.start - self.origin + cpl - 1) // cpl)
+        hi = min(BOTTOM, (end - self.origin) // cpl)
         if lo < hi:
             trace = raster.Raster(
                 self.frame,
@@ -240,12 +284,12 @@ class Scanout:
                 self.memory,
                 np.concatenate([self.latest[self.seen], log]),
             )
-            if lo == 51 and hi == 251:
+            if lo == TOP and hi == BOTTOM:
                 self.data.last = trace
                 self.data.partial = None
             elif self.data.last is None:
                 self.data.partial = trace
-                if lo > 51:
+                if lo > TOP:
                     self.data.last = trace
             if self.previous != self._signature(lo, hi, addr, log):
                 self._record(trace, lo, hi)
@@ -269,8 +313,8 @@ class Scanout:
         frame = video.render(trace)
         _active_graphics(frame)
         for addr, _ in frame.sources.values():
-            addr[: lo - 51] = -1
-            addr[hi - 51 :] = -1
+            addr[: lo - TOP] = -1
+            addr[hi - TOP :] = -1
         self.watched = _dependencies()
         _fetches(frame, self.data.uses, self.watched)
         screen, size = frame.regions.pop("screen")

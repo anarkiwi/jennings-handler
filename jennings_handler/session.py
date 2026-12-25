@@ -23,7 +23,8 @@ from vagrant_moses.roms import RomFetchError
 
 from . import inputs as timed
 from . import media, run, traps
-from .drivecpu import drive_names, drive_step, drop_all, entered, tag, unstep
+from .load import SID_KINDS, is_ntsc
+from .drivecpu import REGS, drive_names, drive_step, drop_all, entered, reg, registers, tag, unstep
 from .drivestops import STEP_BUDGET, DriveStops
 from .expansion import CART_CHIPS, Expansion, SessionError
 from .expr import Expr
@@ -37,6 +38,7 @@ __all__ = [
     "DriveWho",
     "Who",
     "names",
+    "when",
 ]
 
 #: The memory views: as the CPU sees it under ``$01``, RAM, the ROMs, the I/O chips.
@@ -48,11 +50,10 @@ LOOPBACK, PORT, MONITOR_HISTORY = "127.0.0.1", 6502, 0xFFFF
 #: Rows the ``who`` recorder keeps per take beyond one per cycle.
 MARGIN = 256
 #: Names a condition reads; ``value``, ``old``, ``addr`` and ``wpc`` are a watched access's.
-NAMES = ("a", "x", "y", "sp", "p", "pc", "cycle", "frame", "line", "lc", "port", "bank")
+NAMES = REGS + ("frame", "line", "lc", "port", "bank")
 ACCESS_NAMES = ("value", "old", "addr", "wpc")
 #: The kinds of watchpoint: reads, writes or both.
 KINDS = ("r", "w", "rw")
-FUNCTIONS = VIEWS
 _JSR = 0x20
 _NAMED = {**vroms.BASIC_ROUTINES, **vroms.KERNAL_ROUTINES}
 #: Where a write's ``old`` is the RAM byte under the chip.
@@ -134,44 +135,49 @@ def names(addr):
     return _NAMED.get(addr)
 
 
+def when(cond):
+    """`` if EXPR`` of a breakpoint's or watchpoint's condition, nothing for none."""
+    return " if %s" % cond.text if cond else ""
+
+
 def condition(text, access=False):
     """The :class:`~jennings_handler.expr.Expr` of a condition (None for none); with
     ``access``, a watchpoint's, which also reads :data:`ACCESS_NAMES`."""
     if not text:
         return None
-    return Expr(text, NAMES + (ACCESS_NAMES if access else ()), FUNCTIONS)
+    return Expr(text, NAMES + (ACCESS_NAMES if access else ()), VIEWS)
 
 
 class Session(Expansion, DriveStops):
     """A C64 under debug; ``drives``: ``(unit, model, disk)``, or ``(unit, model)`` if attached.
 
-    Checkpoints are kept every ``interval`` cycles where no CPU owes a stop; ``cpu`` is the
-    CPU commands act on (None the C64's, else a drive unit; :meth:`select`).
+    Checkpoints are kept every ``interval`` cycles (default ``frame``, a video frame's) where
+    no CPU owes a stop; ``cpu`` is the CPU commands act on (None the C64's, else a drive unit;
+    :meth:`select`).
     """
 
     # pylint: disable=too-many-instance-attributes,too-many-public-methods
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(
         self, machine, roms=None, interval=None, keep=KEEP, progress=False, inputs=(), drives=()
     ):
         self.roms = dict(roms or {})
-        self.interval = interval or freerun.frame_cycles(machine.ntsc)
+        self.frame = freerun.frame_cycles(machine.ntsc)
+        self.interval = interval or self.frame
         self.keep, self.progress = keep, progress
         self.pause_requested = None
         self.breaks, self.watches = {}, []
         self.units = {drive[0]: drive[1] for drive in drives}
         self.cpu = None
-        self.cart, self.tape = machine.cart_state() is not None, None
         self._live, self.cps, self.refused = machine, None, None
-        self._dstops, self._hist = [], {}
-        self._controls = []
+        Expansion.__init__(self, machine)
+        DriveStops.__init__(self)
         self.edits = []
         try:
             peripherals.attach(machine, [d for d in drives if len(d) > 2])
         except (ValueError, RomFetchError, NotImplementedError) as e:
             raise SessionError("drives: %s" % e) from e
-        self._record({})
+        self._set_history()
         if inputs:
             try:
                 machine.schedule_inputs(timed.cycles(inputs, machine.ntsc, machine.cycle))
@@ -186,7 +192,6 @@ class Session(Expansion, DriveStops):
     def _checkpoints(self, machine):
         """Checkpoints of ``machine`` from where it stands, the first kept; a replay reaches
         each checkpoint taken at a drive stop by :meth:`_run_to`."""
-        self._dstops = []
         return Checkpoints(
             machine,
             self.interval,
@@ -217,7 +222,7 @@ class Session(Expansion, DriveStops):
                 raise SessionError(f"REU size in KiB must be one of {SIZES}")
         if img.kind in (media.CRT, media.TAP):
             return cls.from_media(img, stub, **kw)
-        ntsc = img.header.get("clock") == "NTSC"
+        ntsc = is_ntsc(img)
         try:
             roms = vroms.rom_less() if stub else freerun.real_roms()
         except RomFetchError as e:
@@ -264,31 +269,20 @@ class Session(Expansion, DriveStops):
         return self._pc(self.cpu)
 
     def _pc(self, unit):
-        return self.m.mpu.pc if unit is None else self.m.drive_cpu(unit)[0]
+        return reg(self.m, unit, "pc")
 
     def _clock(self, unit):
-        return self.m.cycle if unit is None else self.m.drive_cpu(unit)[6]
+        return reg(self.m, unit, "cycle")
 
     def regs(self):
         """``{a, x, y, sp, p, pc, cycle}`` of the current CPU, ``cycle`` in its own clock.
 
         The C64's also has ``port`` and ``port_dir``.
         """
-        if self.cpu is not None:
-            pc, a, x, y, sp, p, cycle = self.m.drive_cpu(self.cpu)
-            return {"a": a, "x": x, "y": y, "sp": sp, "p": p, "pc": pc, "cycle": cycle}
-        r = self.m.mpu
-        return {
-            "a": r.a,
-            "x": r.x,
-            "y": r.y,
-            "sp": r.sp,
-            "p": r.p,
-            "pc": r.pc,
-            "port": self.m.port_data,
-            "port_dir": self.m.port_dir,
-            "cycle": self.m.cycle,
-        }
+        r = registers(self.m, self.cpu)
+        if self.cpu is None:
+            r |= {"port": self.m.port_data, "port_dir": self.m.port_dir, "cycle": r.pop("cycle")}
+        return r
 
     def beam(self, cycle=None):
         """``(frame, line, line_cycle)`` of the beam at ``cycle`` (default the decode now)."""
@@ -386,13 +380,7 @@ class Session(Expansion, DriveStops):
         """
         unit = self.cpu if unit is ... else unit
         frame, line, lc = self.beam()
-        if unit is None:
-            r = self.m.mpu
-            v = {"a": r.a, "x": r.x, "y": r.y, "sp": r.sp, "p": r.p, "pc": r.pc}
-            v["cycle"] = self.m.cycle
-        else:
-            pc, a, x, y, sp, p, cycle = self.m.drive_cpu(unit)
-            v = {"a": a, "x": x, "y": y, "sp": sp, "p": p, "pc": pc, "cycle": cycle}
+        v = registers(self.m, unit)
         v.update({"frame": frame, "line": line, "lc": lc, "port": self.m.port_data})
         v["bank"] = self.m.cart_state()["bank"] if self.cart else -1
         v.update(extra or {})
@@ -420,7 +408,6 @@ class Session(Expansion, DriveStops):
         elif self.breaks.pop((self.cpu, pc & 0xFFFF), None) is None:
             raise SessionError("no breakpoint %sat $%04X" % (tag(self.cpu), pc))
 
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def watch(self, lo, hi=None, cond=None, kind="w", dummy=False):
         """Stop after the current CPU reads (``r``), writes (``w``) or either (``rw``) lo..hi.
 
@@ -541,25 +528,22 @@ class Session(Expansion, DriveStops):
                     return stop
                 continue
             ret = (self.pc + 3) & 0xFFFF
-            extra = {(self.cpu, ret): self._sp_at_or_above(self.regs()["sp"])}
+            extra = {(self.cpu, ret): self._unwound()}
             stop = self._go(limit, extra=extra, done="step")
             if stop.reason != "step":
                 return stop
         return stop
 
-    def _sp_at_or_above(self, sp0):
-        if self.cpu is None:
-            return _at_or_above(self.m, sp0)
+    def _unwound(self, above=0):
+        """A test of the current CPU's stack being back at its height now, or ``above`` it."""
         m, unit = self.m, self.cpu
-        return lambda: m.drive_cpu(unit)[4] >= sp0
+        floor = reg(m, unit, "sp") + above
+        return lambda: reg(m, unit, "sp") >= floor
 
     def finish(self, limit=None):
         """Step out: run until the stack is above its height now, as the current routine's
         ``RTS`` (or ``RTI``) leaves it; one instruction at a time."""
-        sp0, unit, m = self.regs()["sp"], self.cpu, self.m
-        if unit is None:
-            return self._go(limit, until=lambda: m.mpu.sp > sp0, done="step")
-        return self._go(limit, until=lambda: m.drive_cpu(unit)[4] > sp0, done="step")
+        return self._go(limit, until=self._unwound(1), done="step")
 
     def run_to(self, addr, limit=None, *, mapping=None):
         """Run until the current CPU is about to execute ``addr``."""
@@ -582,7 +566,7 @@ class Session(Expansion, DriveStops):
         return self._go(limit)
 
     def _go(self, limit=None, extra=None, until=None, done="done"):
-        limit = self.interval * 100 if limit is None else limit
+        limit = self.frame * 100 if limit is None else limit
         end = self.m.cycle + limit
         self._arm(set(self.breaks) | set(extra or ()))
         starts = {u: self._clock(u) for u in self.units}
@@ -713,7 +697,7 @@ class Session(Expansion, DriveStops):
             return None
         if b.cond is not None and not self.evaluate(b.cond, unit=unit):
             return None
-        detail = tag(unit) + "$%04X" % b.pc + (" if %s" % b.cond.text if b.cond else "")
+        detail = tag(unit) + "$%04X" % b.pc + when(b.cond)
         return self._stop("break", detail, unit=unit)
 
     def _watched(self, hit):
@@ -754,14 +738,9 @@ class Session(Expansion, DriveStops):
         checkpoints it passes; a drive's target, from its history, by ``run_until_drive``.
         """
         cps = self._reverse("reverse execution")
-        if self.cpu is not None:
-            return self._dback(cps, self.cpu, n)
-        cycle = self._back_cycle(cps, n)
-        if cycle is None:
-            self._replay(cps.seek, cps.start)
-            return self._stop("start")
-        self._replay(cps.seek, cycle)
-        return self._stop("back")
+        if self.cpu is None:
+            return self._rewind(self._back_cycle(cps, n))
+        return self._stop("back") if self._dback(cps, self.cpu, n) else self._rewind()
 
     def seek(self, cycle):
         """Go to the first C64 instruction boundary at or after ``cycle`` (back or forward)."""
@@ -772,18 +751,20 @@ class Session(Expansion, DriveStops):
             self._disarm()
             cps.run(cycle)
             return self._stop("jam" if self.m.jammed else "step")
-        if cycle <= cps.start:
-            self._replay(cps.seek, cps.start)
-            return self._stop("start")
-        self._replay(cps.seek, cycle)
-        return self._stop("back")
+        return self._rewind(None if cycle <= cps.start else cycle)
 
-    def _replay(self, how, arg):
-        """``how(arg)``, a replay of the checkpoints, keeping each drive's history up to where
-        it stands after it."""
+    def _rewind(self, cycle=None):
+        """Replay to ``cycle`` and stop there as ``back``; to the session's start, as ``start``,
+        for None."""
+        self._replay(self.cps.start if cycle is None else cycle)
+        return self._stop("start" if cycle is None else "back")
+
+    def _replay(self, cycle):
+        """Seek the checkpoints to ``cycle`` by a replay, keeping each CPU's history up to
+        where it stands after it."""
         before = {unit: self.recent(unit) for unit in (None, *self.units)}
         try:
-            how(arg)
+            self.cps.seek(cycle)
             self._reversed_at = self.m.cycle
         except Nondeterministic as e:
             raise SessionError("replay diverged from the run: %s" % e) from e
@@ -870,39 +851,22 @@ class Session(Expansion, DriveStops):
         self.edits = None
         self.reset_history()
 
-    @property
-    def drive_stops(self):
-        return tuple(self._dstops)
-
-    def restore_native(self, current, saved, before, data):
-        """Install a decoded continuation on a newly launched debugger."""
-        stop = data["stop"]
+    def restore_native(self, current, saved, before, drives, controls):
+        """Stand a newly launched session on machine ``current``: ``saved`` its checkpoints,
+        ``before`` each CPU's history, ``drives`` as :attr:`drive_stops` and ``controls`` as
+        :attr:`controls` gave them."""
         self._disarm()
         self.cps.machine = current
         self.cps.saved[:] = saved
-        self._live = current
-        self._record(before)
-        self._dstops = list(map(tuple, data["drives"]))
-        self._controls = list(map(tuple, stop["controls"]["scheduled"]))
-        self._reversed_at = None if stop["controls"]["immediate"] else current.cycle
-        self.edits = data["edits"]
-        self.delete()
-        self.unwatch()
-        for b in data["breaks"]:
-            self.select(b["unit"])
-            self.break_at(b["pc"], b["cond"], mapping=b["mapping"])
-        for w in data["watches"]:
-            self.select(w["unit"])
-            self.watch(w["lo"], w["hi"], w["cond"], w["kind"], w["dummy"])
-        self.select(stop["cpu"])
+        self._set_history(before, drives)
+        self._set_controls(**controls)
 
     def reset_history(self):
         """Restart checkpoint and instruction histories after a host edit."""
         self._disarm()
         self._drop()
-        self._controls.clear()
-        self._reversed_at = None
-        self._record({})
+        self._set_controls()
+        self._set_history()
         if self.cps is not None:
             self.cps = self._checkpoints(self.m)
 
@@ -930,10 +894,6 @@ def _last(a, keep):
     return a[max(0, len(a) - keep) :]
 
 
-def _at_or_above(m, sp):
-    return lambda: m.mpu.sp >= sp
-
-
 def _tallied(got):
     """The :class:`Profile` of a vagrant-moses ``profile.Profile``: each routine's self cycles
     and calls by its entry over every kind it was entered as (None the root), and the self
@@ -954,7 +914,7 @@ def _tallied(got):
 def _entry(img, song):
     """``({pc, a, ...}, $01 or None)`` the program is entered with."""
     init = next((a for a, w in img.entries.items() if w == "init"), None)
-    if img.kind in ("psid", "rsid") and init is not None:
+    if img.kind in SID_KINDS and init is not None:
         want = run.songs(img, [song] if song else [img.header.get("start", 1) or 1])
         return {"pc": init, "a": want[0] - 1}, img.ports.get(init)
     try:

@@ -22,11 +22,13 @@ from . import media
 
 __all__ = [
     "RSID_PORT",
+    "SID_KINDS",
     "disk_images",
     "disk_kind",
     "load",
     "load_bytes",
     "load_run",
+    "is_ntsc",
     "members",
     "read_file",
     "read_input",
@@ -39,6 +41,13 @@ RSID_PORT = 0x37
 EXTS = DISK_EXTS + GCR_EXTS + MFM_EXTS
 #: The kind of a KryoFlux stream set.
 KRYOFLUX = "kryoflux"
+#: The kinds of a ``.sid``'s image.
+SID_KINDS = ("psid", "rsid")
+
+
+def is_ntsc(img):
+    """Whether ``img`` runs on an NTSC machine: a ``.sid``'s or a snapshot's clock, else PAL."""
+    return img.header.get("clock") == "NTSC"
 
 
 def sid_image(data):

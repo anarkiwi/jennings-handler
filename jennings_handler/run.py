@@ -30,9 +30,10 @@ from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
 from jennings_handler import inputs as timed
-from jennings_handler import media, sidlog, song as song_init
+from jennings_handler import fetch, media, sidlog, song as song_init
 from jennings_handler import workers as pool
 from jennings_handler.listing import facts_oracle
+from jennings_handler.load import SID_KINDS, is_ntsc
 
 __all__ = [
     "RunError",
@@ -40,6 +41,7 @@ __all__ = [
     "TAPE_PLAY",
     "banked",
     "beams",
+    "call_counts",
     "cart_stages",
     "capture_frame",
     "chips",
@@ -182,7 +184,7 @@ def chips(img):
 
 
 def _sid(img):
-    return img.kind in ("psid", "rsid") and _at(img, "init") is not None
+    return img.kind in SID_KINDS and _at(img, "init") is not None
 
 
 def program(img):
@@ -197,7 +199,6 @@ def joined(stages_):
     return functools.reduce(lambda a, b: a.union(b), (s.facts for s in stages_))
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def interrupt_driven(img):
     return _sid(img) and _at(img, "play") is None
 
@@ -215,7 +216,7 @@ def _interrupt(fn, *args):
 
 def interrupt_analysis(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
     counts = {s: frames[s] if isinstance(frames, Mapping) else frames for s in songs(img, want)}
-    events = timed.scheduled(run_inputs(img, inputs), img.header["clock"] == "NTSC")
+    events = timed.scheduled(run_inputs(img, inputs), is_ntsc(img))
     data, ends = _interrupt("analyze", img, counts, events, drives, progress)
     return (data, ends) if end else data
 
@@ -243,7 +244,7 @@ def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=Fals
         return (data.observed, ends) if end else data.observed
     init, play = _at(img, "init"), _at(img, "play")
     calls = ((init, img.ports[init]), (play, img.ports.get(play)))
-    ntsc = img.header.get("clock") == "NTSC"
+    ntsc = is_ntsc(img)
     try:
         return freerun.play(
             img.mem,
@@ -276,7 +277,7 @@ def _replayed(fn, img, frames, progress, *args, inputs=(), drives=(), **kw):
     ``drives`` on the serial bus; a snapshot with chip state (:func:`chips`) resumes with it, a
     cartridge or a tape with it attached (:func:`_media`, :func:`run_inputs`)."""
     start, mem, segments = _start(img)
-    ntsc = img.header.get("clock") == "NTSC"
+    ntsc = is_ntsc(img)
     if isinstance(start, dict) and chips(img) is not None:
         kw["chips"] = chips(img)
     try:
@@ -362,7 +363,6 @@ def _cuts(at):
         raise RunError(str(e)) from e
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def states(img, frames, at=("end",), progress=False, inputs=(), drives=()):
     """The ``freerun.RunState`` at each cut of ``at`` (``freerun.cut`` text) of ``img``'s run
     of ``frames`` frames with ``inputs`` and ``drives``, None for one the run never reaches.
@@ -375,7 +375,6 @@ def states(img, frames, at=("end",), progress=False, inputs=(), drives=()):
     return _replayed(freerun.states, img, frames, progress, **kw)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), drives=()):
     """``[(cut, RunState or None, [address, ...] or None)]``: where ``value`` (a byte string)
     lives in RAM at each cut of ``at`` in ``img``'s run (:func:`states`, then
@@ -392,7 +391,6 @@ def where(img, frames, value, at=("cycle=0", "end"), progress=False, inputs=(), 
     return list(zip(at, got, freerun.where(got, bytes(value))))
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def who_writes(
     img, frames, lo, hi=None, at="end", limit=None, progress=False, inputs=(), drives=()
 ):
@@ -488,7 +486,7 @@ def copies(facts):
         rows = sorted(
             tuple(row)
             for (pc, mapping), blocks in sites.items()
-            if crt.chip_at(pc, mapping & 7, mapping)[0] not in ("kernal", "basic")
+            if fetch.device(pc, mapping) not in ("kernal", "basic")
             for row in blocks
         )
     return list(dict.fromkeys(dejennings.Copy(src, dst, n) for dst, src, n, _ in rows))
@@ -640,7 +638,7 @@ def image_oracle(img, facts):
     views = {
         (pc, v)
         for (pc, v), ops in rows
-        if loaded[pc] and held[pc] in ops and (v is None or crt.chip_at(pc, v & 7, v)[0] == "ram")
+        if loaded[pc] and held[pc] in ops and (v is None or fetch.device(pc, v) == "ram")
     }
     given = keyed(facts, views)
     insns = {pc: dejennings.decode(img.mem, pc) for pc in given.executed}
@@ -703,6 +701,13 @@ def oracle(facts):
     return facts_oracle(facts)
 
 
+def call_counts(img, want=(), calls=None):
+    """``[(song, calls)]`` of the songs to certify (:func:`songs`): ``calls`` play calls for
+    every song, a song's own of a ``{song: calls}`` map, or None for forever."""
+    each = calls if isinstance(calls, Mapping) else dict.fromkeys(songs(img, want), calls)
+    return [(s, each.get(s)) for s in songs(img, want)]
+
+
 def scope(counts):
     """What play's certification holds per song of ``counts`` ``[(song, calls)]``: that many
     play calls, or every call (``forever``) where ``calls`` is None."""
@@ -718,7 +723,7 @@ def documented_calls(img, path, want=()):
 
 def documented(img, path, want=(), fallback=FRAMES):
     """Per-song observation frames and certification calls from HVSC Songlengths.md5."""
-    if img.kind not in ("psid", "rsid"):
+    if img.kind not in SID_KINDS:
         raise RunError("--songlengths needs a .sid")
     try:
         from pysidtracker.songlength import (  # pylint: disable=import-outside-toplevel
@@ -734,7 +739,7 @@ def documented(img, path, want=(), fallback=FRAMES):
     except OSError as e:
         raise RunError("--songlengths: %s" % e) from e
     listed = lengths.get(hashlib.md5(img.sid).hexdigest(), ())
-    video = memmap.video(img.header["clock"] == "NTSC")
+    video = memmap.video(is_ntsc(img))
     period = 1000 * video.cycles_per_frame
     frames, calls = {}, {}
     for song in songs(img, want):
@@ -804,10 +809,9 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     states each keep their own scope, in up to ``workers`` threads. The scope held goes to
     stderr."""
     init, play = _at(img, "init"), _at(img, "play")
-    if img.kind not in ("psid", "rsid") or init is None or play is None:
+    if img.kind not in SID_KINDS or init is None or play is None:
         return []
-    wanted = songs(img, want)
-    counts = [(s, (calls or {}).get(s)) for s in wanted]
+    counts = call_counts(img, want, calls)
     try:
         lay = certified_layout(img, counts, workers)
     except (certified.Unproven, RuntimeError) as e:
@@ -840,7 +844,7 @@ def sid_writes(
         songs(img, [song])
         start, play = _at(img, "init"), _at(img, "play")
     try:
-        events = timed.scheduled(run_inputs(img, inputs), img.header.get("clock") == "NTSC")
+        events = timed.scheduled(run_inputs(img, inputs), is_ntsc(img))
         if interrupt_driven(img):
             rows = _interrupt(
                 "record",

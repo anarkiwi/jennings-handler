@@ -18,7 +18,7 @@ from vagrant_moses.images.diskmap import KIND_CLASS, Cls, Kind, Stability, disk_
 from vagrant_moses.images.g64 import SIDE1
 from vagrant_moses.images.sector import SectorError
 
-from .debug import CommandError
+from .options import CommandError
 from .load import KRYOFLUX, disk_images
 
 __all__ = ["COMMAND", "STANDARD", "disk_image", "map_lines", "parser", "rows", "tracks"]

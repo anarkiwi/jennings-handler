@@ -22,7 +22,7 @@ def column(path, dtype, mode="r"):
     return np.empty(0, dtype=dtype)
 
 
-class _Capture(temporal.Recorder):
+class _Capture(temporal.Recorder):  # pylint: disable=too-many-instance-attributes
     def __init__(self, root, entry, stack, units):
         super().__init__()
         self.root = root
@@ -30,6 +30,7 @@ class _Capture(temporal.Recorder):
         self.start = None
         self.last = None
         self.unsorted = False
+        self.meta = None
         self.files = {
             key: stack.enter_context((root / key).open("wb"))
             for key in ("0", "1", "2", "3", "layout")
@@ -114,16 +115,16 @@ class _Capture(temporal.Recorder):
 
 
 @contextmanager
-def capture(args, entry):
-    if not args.access_log:
-        yield None
-        return
-    dest = Path(args.save)
+def capture(dest, entry, units=()):
+    """Log a run's CPU transfers from ``entry``, and those of the drives ``units``, into the
+    directory ``dest``; once the block ends the log's ``meta`` describes the saved columns, as
+    :func:`restore` takes it."""
+    dest = Path(dest)
     dest.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=dest) as temp, ExitStack() as stack:
-        log = _Capture(Path(temp), entry, stack, [d[0] for d in getattr(args, "run_drives", ())])
+        log = _Capture(Path(temp), entry, stack, list(units))
         yield log
-        args.analysis.transfer_file = log.finish(dest)
+        log.meta = log.finish(dest)
 
 
 def restore(directory, meta):
@@ -150,7 +151,7 @@ def restore(directory, meta):
         )
         offset += size
     history, events, external, changed, *roles = arrays
-    return SimpleNamespace(
+    return temporal.Trace(
         history=history,
         events=events,
         external=external,

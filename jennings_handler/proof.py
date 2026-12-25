@@ -2,13 +2,11 @@
 
 from dataclasses import dataclass
 from functools import partial
-import numpy as np
 from awhbitahl import facts, native, provenance, synth, trace, synthdomain
 from cloudchaymber import frontier
-from cloudchaymber.flow.graph import instruction_bytes
 from darc_cyty import cells, extents
 from vagrant_moses.regnames import lookup
-from . import mapped, run, song
+from . import mapped, reducecost, run, song
 from . import workers as pool
 
 
@@ -63,7 +61,7 @@ def starts(img, want):
 
 def analyze(img, observed, want=(), calls=None, workers=pool.DEFAULT):
     states, play = starts(img, want)
-    counts = [(s, (calls or {}).get(s)) for s in run.songs(img, want)]
+    counts = run.call_counts(img, want, calls)
     images = [bytes(s.memory) for s in states]
     got = pool.certify(images, play, run.VOLATILE, [n for _, n in counts], workers)
     targets = {}
@@ -104,22 +102,10 @@ def repeat(states, play, limit):
     repeats = {}
     for state in states:
         status, n, accesses, edges = native.mpu_of(state.memory).orbit(
-            play,
-            0,
-            provenance.MAX_CYCLES,
-            limit,
-            keep=(range(run.VOLATILE[0][0]), range(run.VOLATILE[0][1], 65536)),
-            volatile=tuple(range(*r) for r in run.VOLATILE),
+            play, 0, provenance.MAX_CYCLES, limit, keep=reducecost.RAM, volatile=reducecost.IO
         )
-        masks = np.zeros((2, 65536), bool)
-        packed = np.asarray(accesses, np.uint64)
-        masks[(packed >> 16) & 1, packed & 65535] = True
-        starts_mask = np.zeros(65536, bool)
-        starts_mask[play] = True
-        starts_mask[np.asarray(edges, np.uint64) & 65535] = True
-        code = instruction_bytes(state.memory, starts_mask)
-        bits = (state.memory[1] | ~state.memory[0]) & 7
-        if status not in ("open", "closed") or pool.needs_map(bits, masks[0] | code, masks[1]):
+        banked = reducecost.footprint(state.memory, play, accesses, edges)[3]
+        if status not in ("open", "closed") or banked:
             repeats[state.label + 1] = pool.bank_repeat(state.memory, play, limit)
             continue
         repeats[state.label + 1] = n if status == "closed" else None

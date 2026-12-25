@@ -51,7 +51,6 @@ def facts_oracle(facts):
     )
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def descended(mem, entries, cov=None, ranges=(), resolve=False, tables=(), names=None, inside=None):
     """The :class:`dejennings.Listing` :meth:`Listing.disassemble` renders: ``ranges`` the
     image's segments, ``tables`` words as entries and bytes as data extents, every entry taken
@@ -134,7 +133,6 @@ class Listing:
         return int(hit[0]) if hit.size else None
 
     @classmethod
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def disassemble(
         cls, mem, entries, cov=None, ranges=(), resolve=False, tables=(), names=None, inside=None
     ):

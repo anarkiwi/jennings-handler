@@ -25,6 +25,6 @@ jennings-handler dis game.prg --run --frames 100 --stages
 
 ## Development
 
-Install with `pip install -e '.[dev,sid]'` and run `./check.sh`.
+Install with `pip install -e '.[dev,sid]'` and run `./check.sh`, or `tools/check_docker.sh` to run it in the CI test image.
 See the [design](docs/design.md), [acceptance programs](docs/acceptance.md),
 [gap register](docs/gaps.md) and [roadmap](docs/roadmap.md).

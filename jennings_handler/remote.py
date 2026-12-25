@@ -12,8 +12,7 @@ from vice_driver.binmon import BinMon, BinmonError, HISTORY_MAX
 from vice_driver.vice import Vice, memspace
 from vice_driver.vice_docker import DiskMount, ViceContainerError
 
-from . import debug
-from .debug import _addr, _count, _batch, _interactive
+from . import debug, options
 
 HELP = """regs | cpu main|8..11 | mem START END [BANK] | step [N] | next [N] |
 until ADDR | history N [FILE.npy] | keys TEXT | tap KEY... | screen [hex] |
@@ -69,18 +68,18 @@ class Remote:
             case ["regs"]:
                 self.where()
             case ["mem", start, end, *bank] if len(bank) <= 1:
-                lo, hi = _addr(start), _addr(end)
+                lo, hi = options.addr(start), options.addr(end)
                 if hi < lo:
                     raise ValueError("end before start")
                 print(
                     mon.mem_get(lo, hi, memspace=self.space, bank=bank[0] if bank else 0).hex(" ")
                 )
             case ["until", addr]:
-                if not mon.run_until(_addr(addr), self.space, self.timeout):
+                if not mon.run_until(options.addr(addr), self.space, self.timeout):
                     raise ValueError("stopped before target or timed out")
                 self.where()
             case ["step" | "next" as op, *counts] if len(counts) <= 1 and not self.space:
-                n = _count(counts[0]) if counts else 1
+                n = options.count(counts[0]) if counts else 1
                 if n > 65535:
                     raise ValueError("too many instructions")
                 mon.advance_instructions(n, op == "next")
@@ -92,7 +91,7 @@ class Remote:
         mon = self.client
         match words:
             case ["history", count, *path] if len(path) <= 1:
-                n = _count(count)
+                n = options.count(count)
                 if n > HISTORY_MAX:
                     raise ValueError("history exceeds monitor limit")
                 rows = history.cpuhistory_array(
@@ -126,7 +125,7 @@ def main(argv, prog):
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--connect", metavar="HOST:PORT")
     target.add_argument("--vice", metavar="IMAGE")
-    parser.add_argument("--timeout", type=_count, default=5)
+    parser.add_argument("--timeout", type=options.positive, default=5)
     parser.add_argument("--do", action="append", default=[])
     parser.add_argument("--script", type=Path)
     args = parser.parse_args(argv)
@@ -136,8 +135,8 @@ def main(argv, prog):
         with connection(args) as client:
             session = Remote(client, args.timeout)
             if args.do:
-                return _batch(session, debug.commands("\n".join(args.do)), prog)
-            return _interactive(session, prog)
+                return debug.batch(session, debug.commands("\n".join(args.do)), prog)
+            return debug.interactive(session, prog)
     except (OSError, ValueError, BinmonError, ViceContainerError) as exc:
         print(f"{prog}: {exc}", file=sys.stderr)
         return 1

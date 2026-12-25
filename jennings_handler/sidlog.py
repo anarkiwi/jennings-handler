@@ -7,6 +7,8 @@ from awhbitahl.components import MAX_CYCLES
 from vagrant_moses import kernal, memmap
 from vagrant_moses.machine import Machine, NativeSid
 
+from .load import is_ntsc
+
 
 def devices(img):
     """Numeric bases and playback models in header order, as in InterruptHost."""
@@ -60,7 +62,6 @@ def _writes_for_chip(base, chip):
         yield (cycle, base - memmap.SID_BASE + reg, value, *pc)
 
 
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments
 def record(
     img,
     start,
@@ -81,7 +82,7 @@ def record(
     (-1 when unavailable). A ``start`` of None runs on from the reset with ``media``'s
     cartridge attached, or from ``READY`` with its tape (``freerun``'s ``cartridge``, ``tape``
     and ``tape_play``), its first frame from there."""
-    ntsc = img.header.get("clock") == "NTSC"
+    ntsc = is_ntsc(img)
     period = freerun.frame_cycles(ntsc)
     machine = _boot(img, ntsc, detail, media)
     peripherals.prepare(machine, inputs, drives)

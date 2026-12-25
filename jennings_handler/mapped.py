@@ -6,6 +6,7 @@ from jennings.devices.mpu6502 import HOME
 from vagrant_moses import memmap, smc
 
 from . import run, sidlog, song
+from .load import is_ntsc
 
 
 def _compare(name, expected, observed):
@@ -35,7 +36,7 @@ def _indirect(m, jumps):
 
 
 def _play(img, image, pc, count, regs=None, sample=None, watch=()):
-    m = song.ready(img.header["clock"] == "NTSC", sidlog.devices(img)).clone()
+    m = song.ready(is_ntsc(img), sidlog.devices(img)).clone()
     freerun.mask(m)
     m.ram[:] = image
     m[0], m[1] = image[:2]

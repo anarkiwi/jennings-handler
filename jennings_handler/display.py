@@ -10,24 +10,25 @@ from vagrant_moses.raster import capture
 from vagrant_moses.smc import WRITERS
 from vagrant_moses.video import render
 
-from . import debug, drives, inputs, run
+from . import debug, drives, inputs, options, run
 
 
 def report(args):
     """Run an image and return the selected display frame's evidence."""
-    img = debug.session_image(args, replay=not args.stub)
+    img = options.image(args, replay=not args.stub)
     with tqdm(total=args.frames, unit="frame", disable=None) as meter:
 
         def progress(n, _):
             meter.update(n - meter.n)
 
         if args.stub or not run.program(img):
-            session = debug.open_session(args, img)
+            session = debug.open_session(img, **options.machine(args, img))
             raster = capture(session.m, args.frames, session.roms.get(0xD000), progress)
         else:
             run.runnable(img)
-            devices = drives.chosen(img, args.drives, args.no_drive)
-            raster = run.capture_frame(img, args.frames, progress, args.inputs, devices)
+            raster = run.capture_frame(
+                img, args.frames, progress, args.inputs, drives.selected(args, img)
+            )
     frame = render(raster)
     pixels = [frame.pixel(x, y) for x, y in args.pixel]
     if args.png:
@@ -69,12 +70,10 @@ def _print(data):
 def main(argv=None, prog="jennings-handler display"):
     """Render the last of N complete frames and identify pixel sources."""
     ap = argparse.ArgumentParser(prog=prog, description=main.__doc__)
-    debug.image_options(ap)
+    options.image_options(ap)
+    options.machine_options(ap)
     inputs.options(ap)
     drives.options(ap)
-    ap.set_defaults(interval=None)
-    ap.add_argument("--song", type=int, help="SID song, from 1")
-    ap.add_argument("--stub", action="store_true", help="skip boot, blank character ROM")
     ap.add_argument("--frames", type=int, default=1)
     ap.add_argument("--png", metavar="FILE", help="write the 320x200 active window")
     ap.add_argument("--pixel", nargs=2, type=int, metavar=("X", "Y"), action="append", default=[])

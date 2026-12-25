@@ -6,6 +6,7 @@ import dejennings
 import pydexomizer as exo
 
 from . import pu, boozers, tscrunch, sfx
+from .load import SID_KINDS
 
 # TSX, LDA source,X, STA $00FC,X, DEX, BNE back to LDA.
 _SFX = re.compile(rb"\xba\xbd..\x9d\xfc\x00\xca\xd0\xf7", re.S)
@@ -25,11 +26,15 @@ def _players(body, load):
         }
 
 
+def _loaded(img):
+    """``(load address, bytes)`` of ``img``'s segments as its file held them."""
+    return img.header["load"], b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
+
+
 def recover(img, proto=exo.PROTO_DEFAULT):
     if img.kind != "prg":
         return
-    body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
-    load = img.header["load"]
+    load, body = _loaded(img)
     prg = load.to_bytes(2, "little") + body
     yield from pu.recover(prg, load)
     yield from boozers.recover(prg, load)
@@ -73,10 +78,9 @@ def identify(img):
     """Return every candidate, preserving SIDId configuration order."""
     if img.kind == "prg":
         return [hit for hit, _ in recover(img)]
-    if img.kind not in ("psid", "rsid"):
+    if img.kind not in SID_KINDS:
         return []
-    body = b"".join(img.mem[a:b].tobytes() for a, b in img.segments)
-    load = img.header["load"]
+    load, body = _loaded(img)
     return list(_players(body, load))
 
 

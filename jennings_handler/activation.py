@@ -4,7 +4,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
-from cloudchaymber.flow.semantics import roles
 from tqdm import tqdm
 
 from . import fetch
@@ -67,7 +66,7 @@ def _cuts(trace):
     rows, events = trace.history, trace.events
     pc, cycles, ops = rows["pc"], rows["cycle"], rows["bytes"][:, 0]
     entries = {0, *cycles.searchsorted(trace.calls).tolist()}
-    irq = events[events["op"] == 256]
+    irq = events[events["op"] == fetch.INTERRUPT]
     interrupts = dict(zip(cycles.searchsorted(irq["start"]).tolist(), irq))
     jumps = np.flatnonzero(np.isin(ops[:-1], [0x4C, 0x6C]) & (pc[1:] != pc[:-1])) + 1
     targets = np.flatnonzero(ops[:-1] == 0x20) + 1
@@ -152,12 +151,23 @@ def collect(trace):
     return calls
 
 
+def owners(calls):
+    """Start of every span in history order and the index of the call it belongs to."""
+    return np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+
+
+def segments(starts, stops):
+    """Concatenate disjoint integer ranges without materializing each one."""
+    lengths = stops - starts
+    offsets = np.cumsum(lengths)
+    return np.arange(offsets[-1]) + np.repeat(stops - offsets, lengths)
+
+
 REGISTERS = ("A", "X", "Y", "SP", "N", "V", "D", "I", "Z", "C")
 
 
 def signatures(history, calls):
     """First use, definitions and caller consumption for each invocation."""
-    table = roles()
     ops = history["bytes"][:, 0]
     starts = np.array([c.start for c in calls], dtype=np.int64)
     stops = np.array([c.stop for c in calls], dtype=np.int64)
@@ -167,8 +177,7 @@ def signatures(history, calls):
     for name in REGISTERS:
 
         def uses(attr, reg=name):
-            mask = np.array([reg in getattr(r, attr) for r in table])
-            return np.append(np.flatnonzero(mask[ops]), len(ops))
+            return np.append(np.flatnonzero(fetch.touches(attr, reg)[ops]), len(ops))
 
         reads, writes = uses("reads"), uses("writes")
         read = reads[reads.searchsorted(starts)]
@@ -228,10 +237,10 @@ def _bodies(history, calls):
     where = np.flatnonzero(varying[pc])
     if not where.size:
         return
-    starts, owners = np.array(sorted((a, i) for i, c in enumerate(calls) for a, _ in c.spans)).T
+    starts, owner = owners(calls)
     fetched = {}
     versions = {}
-    for pos, owner in zip(where.tolist(), owners[starts.searchsorted(where, "right") - 1].tolist()):
+    for pos, owner in zip(where.tolist(), owner[starts.searchsorted(where, "right") - 1].tolist()):
         site, value = int(pc[pos]), int(code[pos])
         group = calls[owner].key
         versions.setdefault((group, site), set()).add(value)

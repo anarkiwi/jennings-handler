@@ -2,23 +2,47 @@
 
 import json
 import pickle
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from conftest import run_cli
 from test_run import needs_roms
-from test_scanout import _scene as scene
 from test_temporal import _program
-from vagrant_moses import raster, smc, video
+from vagrant_moses import smc
 from vagrant_moses.machine import ACCESS_DTYPE, HISTORY_DTYPE
 
-from jennings_handler import timeline
+from jennings_handler import temporal, timeline
 
 
-def _record(folder, data):
+def _record(folder, trace=None):
+    """Save a run whose access log holds the trace, or a run without one."""
+    data = SimpleNamespace()
+    if trace is not None:
+        columns = [
+            np.asarray(column, dtype).tobytes()
+            for column, dtype in (
+                (trace.history, HISTORY_DTYPE),
+                (trace.events, ACCESS_DTYPE),
+                (trace.external, smc.WRITE_FIELDS),
+                *((indices, "<i8") for indices in (trace.changed, *trace.roles.values())),
+            )
+        ]
+        (folder / "access.bin").write_bytes(b"".join(columns))
+        data.transfer_file = SimpleNamespace(
+            sizes=list(map(len, columns)),
+            names=list(trace.roles),
+            timing=trace.timing,
+            zero=trace.zero,
+            calls=trace.calls,
+        )
     with (folder / "run.pkl").open("wb") as stream:
         pickle.dump((None, data), stream)
+
+
+def _trace(saved):
+    return timeline.snapshot.restore(saved)[1].transfers
 
 
 @pytest.fixture(name="saved")
@@ -42,16 +66,14 @@ def _saved(tmp_path, monkeypatch):
         ],
         ACCESS_DTYPE,
     )
-    trace = SimpleNamespace(
-        events=events,
-        calls=[],
-        history=history,
+    trace = temporal.Trace(
+        history,
+        events,
         changed=np.array([5, 13]),
-        zero=0,
         roles={"screen text": np.array([0, 1, 2, 3])},
         timing=SimpleNamespace(cycles_per_frame=16, cycles_per_line=4),
     )
-    _record(tmp_path, SimpleNamespace(transfers=trace))
+    _record(tmp_path, trace)
     return str(tmp_path)
 
 
@@ -77,12 +99,7 @@ def test_queries(saved, capsys, monkeypatch):
 
 
 def test_stale(saved, tmp_path, capsys):
-    _, data = timeline.snapshot.restore(saved)
-    del data.transfers.changed
-    _record(tmp_path, data)
-    assert timeline.main([saved, "--changed", "400"], "timeline") == 2
-    assert "recapture" in capsys.readouterr().err
-    _record(tmp_path, SimpleNamespace())
+    _record(tmp_path)
     assert timeline.main([saved], "timeline") == 2
     assert "lacks --access-log" in capsys.readouterr().err
 
@@ -159,55 +176,25 @@ def test_drive_and_host_fetches(write, tmp_path):
 
 
 def test_simultaneous_dma_and_fetch(saved, capsys):
-
-    _, data = timeline.snapshot.restore(saved)
-    data.transfers.external = np.array(
-        [(8, 0x400, 0, 9, 5, 0, smc.WRITERS.index("reu_dma"), 0)], smc.WRITE_FIELDS
-    )
-    _record(timeline.Path(saved), data)
+    external = np.array([(8, 0x400, 0, 9, 5, 0, smc.WRITERS.index("reu_dma"), 0)], smc.WRITE_FIELDS)
+    _record(timeline.Path(saved), replace(_trace(saved), external=external))
     assert timeline.main([saved, "--kind", "all", "--cycles", "8", "--json"], "timeline") == 0
     dma, fetch = json.loads(capsys.readouterr().out)
     assert dma["kind"] == "dma" and dma["changed"] and "origin" not in dma
     assert fetch["instruction"] == "INC $0400" and fetch["generation"] == 1
 
 
-def test_screen_sources():
-    machine, _, labels = scene(False)
-    trace = raster.capture(machine)
-    frame = video.render(trace)
-    evidence = SimpleNamespace(
-        last=None, partial=trace, start=trace.start, end=trace.start + trace.timing.cycles_per_frame
-    )
-    context = timeline.screen(evidence)
-    pixels = bytes.fromhex(context["pixels"])
-    for x, y, site in ((16, 10, "first"), (56, 100, "second")):
-        pixel = frame.pixel(x, y)
-        offset = 320 * y + x
-        assert pixels[offset] == pixel["colour"]
-        for role, source in pixel["sources"].items():
-            runs = context["sources"][role]
-            row = next(r for r in reversed(runs) if r[0] <= offset)
-            assert row[1:4] == [source["device"], source["address"], source["value"]]
-            if role == "pointer":
-                assert row[4:] == [source["writer"]["cycle"], "cpu", labels[site]]
-    evidence.end = trace.start
-    hidden = timeline.screen(evidence)
-    assert not hidden["sources"] and bytes.fromhex(hidden["pixels"]) == bytes([255]) * 64000
-
-
 def test_workspace_clocks_and_sound(saved, tmp_path):
     other = tmp_path / "other"
     other.mkdir()
-    _, data = timeline.snapshot.restore(saved)
-    data.transfers.zero = 8
-    _record(other, data)
+    _record(other, replace(_trace(saved), zero=8))
     output = tmp_path / "both.html"
     assert timeline.main([saved, "--against", str(other), "--html", str(output)], "timeline") == 0
     raw = output.read_text(encoding="utf8")
     context = json.loads(raw.split('id="context">')[1].split("</script>")[0])
     assert context["zero"] == [0, 8] and context["screen"] is None
     assert context["sid"]["0"] == "SID_V_FREQ_LO"
-    _record(other, SimpleNamespace())
+    _record(other)
     assert (
         timeline.main(
             [saved, "--against", str(other), "--html", str(tmp_path / "missing.html")], "timeline"

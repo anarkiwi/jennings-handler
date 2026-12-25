@@ -1,17 +1,16 @@
 """Cycle-specific CPU data transfers and dynamic value definitions."""
 
+from dataclasses import dataclass, field
 from typing import NamedTuple
-from types import SimpleNamespace
 
-import dejennings
 import numpy as np
 from darc_cyty import display
 from vagrant_moses import memmap, raster, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 
-from . import context, links, origins, run, routine, variables
+from . import context, fetch, origins, run
+from .result import answer, observed_scope
 
-_RAM = ACCESS_CHIPS.index("ram")
 _COLOUR = ACCESS_CHIPS.index("colour")
 _BASE = {"ram": raster.RAM, "vic": raster.VIC, "cia2": raster.CIA}
 
@@ -39,7 +38,7 @@ def role_batches(initial, timing, events, writes):
         view = raster.Raster(0, start, timing, memory, log)
         masks = display.accesses(
             batch["addr"],
-            batch["chip"] == _RAM,
+            batch["chip"] == fetch.RAM,
             batch["chip"] == _COLOUR,
             lambda device, offset: view.value(_BASE[device] + offset, batch["cycle"]),
         )
@@ -49,6 +48,37 @@ def role_batches(initial, timing, events, writes):
         locations, newest = np.unique(view.address[::-1], return_index=True)
         memory[locations] = log["value"][::-1][newest]
         position, first = until, end
+
+
+@dataclass
+class Trace:  # pylint: disable=too-many-instance-attributes
+    """Fetched instructions and CPU data transfers of one replay, in cycle order."""
+
+    history: np.ndarray
+    events: np.ndarray
+    roles: dict = field(default_factory=dict)
+    external: np.ndarray = field(default_factory=lambda: np.empty(0, smc.WRITE_FIELDS))
+    timing: memmap.Video | None = None
+    zero: int = 0
+    calls: list = field(default_factory=list)
+    scheduled: tuple = ()
+    changed: np.ndarray | None = None
+    drives: dict = field(default_factory=dict)
+
+    def beam(self, cycles):
+        """Frame, raster line and cycle within the line of machine cycles."""
+        frame, at = np.divmod(
+            np.asarray(cycles, np.int64) - self.zero, self.timing.cycles_per_frame
+        )
+        return frame, *np.divmod(at, self.timing.cycles_per_line)
+
+
+def transfers(data, label="saved run"):
+    """The trace of a restored run."""
+    trace = getattr(data, "transfers", None)
+    if trace is None:
+        raise run.RunError(f"{label} lacks --access-log")
+    return trace
 
 
 class Recorder:
@@ -95,13 +125,13 @@ class Recorder:
         self.batches.append((instructions, events, writes, other, changed))
 
     def data(self, entry=None):
-        history, transfers, writes, external, changes = zip(*self.batches)
+        history, accesses, writes, external, changes = zip(*self.batches)
         if self.hosted:
             host = np.zeros(len(self.hosted), smc.WRITE_FIELDS)
             host["cycle"], host["addr"], host["value"] = zip(*self.hosted)
             host["kind"] = smc.WRITERS.index("host")
             external = (*external, host[host["addr"] > 1])
-        events = _ordered(transfers)
+        events = _ordered(accesses)
         rows = np.concatenate(history)
         if entry is not None and len(rows):
             first = np.flatnonzero(rows["pc"] == entry)
@@ -110,7 +140,7 @@ class Recorder:
         roles = {}
         for name, indices in role_batches(self.initial, self.timing, events, _ordered(writes)):
             roles.setdefault(name, []).append(indices)
-        return SimpleNamespace(
+        return Trace(
             history=rows,
             events=events,
             roles={name: np.concatenate(parts) for name, parts in roles.items()},
@@ -125,9 +155,7 @@ class Recorder:
 
 def event(trace, k):
     row = trace.events[k]
-    timing = trace.timing
-    frame, at = divmod(int(row["cycle"]) - trace.zero, timing.cycles_per_frame)
-    line, column = divmod(at, timing.cycles_per_line)
+    frame, line, column = map(int, trace.beam(row["cycle"]))
     fields = {
         key: int(row[key]) for key in ("cycle", "start", "pc", "addr", "mapping", "value", "op")
     }
@@ -148,7 +176,7 @@ def event(trace, k):
     )
 
 
-def _describe(row):
+def describe(row):
     direction = "write" if row["write"] else "read"
     role = ", ".join(row["roles"])
     return (
@@ -188,9 +216,7 @@ class Selection(NamedTuple):
         events = trace.events
         lo, hi = self.bounds(trace, events)
         rows = events[lo:hi]
-        return lo + np.flatnonzero(
-            (rows["addr"] == address) & rows["write"] & ~rows["dummy"] & (rows["op"] < 256)
-        )
+        return lo + np.flatnonzero((rows["addr"] == address) & fetch.stores(rows))
 
 
 def _definitions(trace, k, selection):
@@ -199,13 +225,9 @@ def _definitions(trace, k, selection):
     rows = rows[: rows["cycle"].searchsorted(events["start"][k], "right")]
     graph, metadata = origins.Sources(rows, events, trace.external, trace.calls).graph(k, selection)
     ids = {key: i for i, key in enumerate(graph)}
-    ram = np.zeros(65536, np.uint8)
     for (i, output), sources in graph.items():
         row = rows[i]
         pc = int(row["pc"])
-        for byte, value in enumerate(row["bytes"]):
-            ram[(pc + byte) & 65535] = value
-        _, text = dejennings.insn_text(ram, pc, upper=True)
         inputs = []
         for source, parent in sources.items():
             item = {"source": source, "definition": ids.get(parent)}
@@ -218,7 +240,7 @@ def _definitions(trace, k, selection):
             "pc": pc,
             "cycle": int(row["cycle"]),
             "mapping": int(row["mapping"]),
-            "instruction": text,
+            "instruction": fetch.text(pc, row["bytes"]),
             "output": output,
             "inputs": inputs,
         }
@@ -226,7 +248,7 @@ def _definitions(trace, k, selection):
 
 def origin(trace, k, selection=Selection()):
     target = event(trace, k)
-    lines = [_describe(target)]
+    lines = [describe(target)]
     definitions = list(_definitions(trace, k, selection))
     if not definitions:
         lines.append("store has no matching instruction evidence")
@@ -235,7 +257,7 @@ def origin(trace, k, selection=Selection()):
         for item in node["inputs"]:
             source = item["source"]
             if "read" in item:
-                text = _describe(item["read"])
+                text = describe(item["read"])
                 if "register" in item:
                     text += " " + item["register"]["name"]
             elif "operand" in item:
@@ -253,7 +275,8 @@ def origin(trace, k, selection=Selection()):
                 text += f" written at cycle {item['writer']['cycle']}"
             parent = item["definition"]
             lines.append(f"  {text}" + (f" from #{parent}" if parent is not None else ""))
-    evidence = context.evidence(trace, k, definitions)
+    context.schedule(trace, definitions)
+    evidence = context.evidence(trace, k)
     for frame in evidence["interrupts"]:
         lines.append(f'{frame["kind"]} handler ${frame["handler"]:04X} at cycle {frame["cycle"]}')
     change = evidence["bank_change"]
@@ -291,48 +314,33 @@ def _latest(trace, address, selection):
 
 
 def explain(query, trace, address, scope, selection=Selection()):
-    events = trace.events
+    """Answer ``origin:`` with the latest store's definitions, otherwise list the accesses."""
     kind = query.split(":")[0]
-    if kind == "describe":
-        pc, mapping, generation, *body = address
-        return routine.describe(
-            trace, scope, pc, mapping=mapping, generation=generation, body=body[0] if body else None
-        )
-    if kind == "variable":
-        return variables.explain(query, trace, address, scope)
-    if kind == "routine":
-        return routine.explain(query, trace, address, scope)
     if kind == "origin":
         lines, data = _latest(trace, address, selection)
     else:
-        rows = [event(trace, k) for k in np.flatnonzero(events["addr"] == address).tolist()]
-        lines, data = list(map(_describe, rows)), {"accesses": rows}
-    return links.answer(query, lines, scope, origin="observed", what=kind, **data)
+        rows = [event(trace, k) for k in np.flatnonzero(trace.events["addr"] == address).tolist()]
+        lines, data = list(map(describe, rows)), {"accesses": rows}
+    return answer(query, lines, scope, origin="observed", what=kind, **data)
 
 
-def query_run(
-    img, query, address, frames, inputs, drives, analysis, want, progress, selection=Selection()
-):
+def trace_for(img, frames, inputs, drives, analysis, want, progress, address=None):
+    """Trace and scope of a saved run, a program replay or one hosted song.
+
+    A program replay keeps only the transfers at ``address`` when one is given."""
     if analysis is not None:
-        trace = getattr(analysis, "transfers", None)
-        if trace is None:
-            raise run.RunError("saved run lacks --access-log")
-        frames = analysis.frames
-    elif run.program(img):
-        recorder = Recorder(address if query.startswith("access:") else None)
+        return transfers(analysis), observed_scope(analysis.frames)
+    if run.program(img):
+        recorder = Recorder(address)
         run.stages(img, frames, progress, inputs, drives, accesses=recorder)
-        trace = recorder.data(run.entry(img))
-    else:
-        songs = run.songs(img, want)
-        if len(songs) != 1:
-            raise run.RunError("select one --song for this query")
-        song = songs[0]
-        frames = frames[song] if isinstance(frames, dict) else frames
-        capture = Recorder()
-        run.sid_writes(
-            img, frames, song, inputs=inputs, drives=drives, progress=progress, capture=capture
-        )
-        scope = f"song {song}, {frames} frames"
-
-        return explain(query, capture.data(), address, scope, selection)
-    return explain(query, trace, address, f"observed {frames} frames", selection)
+        return recorder.data(run.entry(img)), observed_scope(frames)
+    songs = run.songs(img, want)
+    if len(songs) != 1:
+        raise run.RunError("select one --song for this query")
+    song = songs[0]
+    frames = frames[song] if isinstance(frames, dict) else frames
+    capture = Recorder()
+    run.sid_writes(
+        img, frames, song, inputs=inputs, drives=drives, progress=progress, capture=capture
+    )
+    return capture.data(), f"song {song}, {frames} frames"

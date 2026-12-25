@@ -10,8 +10,8 @@ import numpy as np
 from vagrant_moses import sidorder, memmap
 
 from . import drives, inputs, run, sidlog
-from .debug import _addr as addr
-from .load import load_run
+from .options import addr
+from .load import load_run, SID_KINDS, is_ntsc
 
 
 def _write(row):
@@ -49,7 +49,7 @@ def _capture(args):
     if len(args.images) != 1 or len(args.song) > 1 or args.times != 1:
         raise ValueError("--capture needs one .sid and one song")
     img = load_run(args.images[0])
-    if img.kind not in ("psid", "rsid"):
+    if img.kind not in SID_KINDS:
         raise ValueError("--capture needs a PSID or RSID")
     (song,) = run.songs(img, args.song or [img.header["start"]])
     try:
@@ -106,7 +106,7 @@ def replay_state(image, groups):
     writes[:, 1] -= base - memmap.SID_BASE
     writes = writes[(writes[:, 1] >= 0) & (writes[:, 1] < memmap.SID_REGS)]
     registers = sidorder.registers(writes)
-    chip = SID(model=name, clock_hz=memmap.video(image.header.get("clock") == "NTSC").clock_hz)
+    chip = SID(model=name, clock_hz=memmap.video(is_ntsc(image)).clock_hz)
     if len(writes):
         chip.run(writes, int(writes[-1, 0]) + 1)
     return {
@@ -144,7 +144,7 @@ def _trace(args):
                 song,
                 args.frame_pc,
                 args.inputs,
-                drives.chosen(img, args.drives, args.no_drive),
+                drives.selected(args, img),
                 args.detail,
                 sys.stderr.isatty(),
                 include_init=True,

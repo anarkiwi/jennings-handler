@@ -55,6 +55,11 @@ def chosen(img, drives=(), no_drive=False):
     return [(DEFAULT_UNIT, img.disk_model, disk)] + drives
 
 
+def selected(args, img):
+    """:func:`chosen` of parsed :func:`options` for ``img``."""
+    return chosen(img, args.drives, args.no_drive)
+
+
 def options(group):
     """``--drive`` (into the list ``drives``) and ``--no-drive`` on ``group``."""
     group.add_argument(
