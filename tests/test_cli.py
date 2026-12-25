@@ -17,6 +17,7 @@ from conftest import (
     vsf,
     vsf_chips,
 )
+from jennings.acme import Acme
 from vagrant_moses import roms
 
 from jennings_handler.cli import Front, main
@@ -52,6 +53,67 @@ def test_run_gives_the_table_as_data(capsys, write):
     rows = ["%04X  %02X" % (a, a - TABLE + 0x10) for a in range(TABLE, TABLE + 8)]
     assert all(any(line.startswith(r + " ") for line in ran.splitlines()) for r in rows)
     assert not any(line.startswith(rows[1]) for line in plain.splitlines())
+
+
+#: Voice blocks of code, each with a counter after its jump that play indexes by the blocks'
+#: length, and a pair of low and high bytes pointing at song data.
+THREADED = """
+* = $1000
+        rts
+        nop
+        nop
+play    ldx cnt
+        inc c0,x
+        ldy cur
+        lda lo,y
+        sta $fb
+        lda hi,y
+        sta $fc
+        ldy #0
+        lda ($fb),y
+        sta $d418
+        lda cur
+        eor #1
+        sta cur
+        txa
+        clc
+        adc #c1-c0
+        cmp #2*(c1-c0)
+        bcc keep
+        lda #0
+keep    sta cnt
+        jmp b0
+b0      lda #0
+        beq e0
+        inc $d020
+e0      jmp b1
+c0      !byte 0
+b1      lda #0
+        beq e1
+u1      inc $d020
+e1      jmp done
+c1      !byte 0
+done    rts
+cnt     !byte 0
+cur     !byte 0
+lo      !byte <song0, <song1
+hi      !byte >song0, >song1
+song0   !byte $0f, $ea, $ea, $60
+song1   !byte $0a, $ea, $ea, $60
+"""
+
+
+def test_run_lists_code_as_code_and_song_data_as_data(capsys, write):
+    """The code between the cells of a table is listed, run or not, and the data its pointers
+    name is not disassembled."""
+    acme = Acme([("t.a", THREADED)]).run()
+    sym = acme.symbols()
+    path = write("t.sid", sid(image=acme.image()[1]))
+    code, out, err = run_main(capsys, "dis", path, "--run", "--frames", "9")
+    assert code == 0 and "play certified" in err
+    rows = {line[:4]: line for line in out.splitlines()}
+    assert "LDA #$00" in rows["%04X" % sym["b1"]] and "INC" in rows["%04X" % sym["u1"]]
+    assert all(".byte" in rows["%04X" % sym[n]] for n in ("c0", "c1", "song0", "song1"))
 
 
 def test_xref_and_find_over_a_disk_file(capsys, write):
