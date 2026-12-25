@@ -218,6 +218,42 @@ def test_sample_and_music():
     assert data.observed.entries[0x1040] == "irq"
 
 
+@pytest.mark.parametrize("source", ["video_irq", "cia_irq", "nmi"])
+@pytest.mark.parametrize("workers", [1, 3])
+def test_fetches_are_the_analysis_s(source, workers):
+    """One pass gives the opcodes and cycles of the whole analysis, however many songs run at a
+    time; seconds end the run when they are over, whatever calls that is."""
+    img = load_bytes(interrupt_sid(source))
+    calls = {1: 60}
+    data = run.interrupt_analysis(img, calls)
+    got = run.interrupt_fetches(img, calls=calls, workers=workers)
+    assert got.fetches == {pc: sorted(ops) for pc, ops in data.observed.fetches.items()}
+    assert got.cycles == {1: data.interrupts[1].cycles} and got.calls == calls
+    clock = interrupt.host_cadence(img.sid).clock_hz
+    timed = run.interrupt_fetches(img, seconds={1: got.cycles[1] / clock})
+    assert timed.cycles == got.cycles and timed.fetches == got.fetches
+    assert timed.calls == {1: 60}
+    half = got.cycles[1] // 2
+    shorter = run.interrupt_fetches(img, seconds={1: half / clock})
+    assert shorter.cycles == {1: half} and 28 <= shorter.calls[1] <= 32
+
+
+def test_fetches_join_the_songs(monkeypatch):
+    """Songs of different lengths, kept a few frames at a time, joined as the analysis joins
+    them; a song without an interrupt plays by the frame."""
+    monkeypatch.setattr(interrupt, "SPAN", 2)
+    code = bytes.fromhex("0a aa bd1010 8d00d4 e8 4c0810") + bytes(5) + bytes.fromhex("11 22 33 44")
+    img = load_bytes(sid(image=code, kind="RSID", play=0, songs=2, embed_load=True))
+    calls = {1: 5, 2: 9}
+    data = run.interrupt_analysis(img, calls)
+    got = run.interrupt_fetches(img, calls=calls, workers=2, progress=True)
+    assert got.fetches == {pc: sorted(ops) for pc, ops in data.observed.fetches.items()}
+    assert got.cycles == {s: data.interrupts[s].cycles for s in calls}
+    assert list(got.cycles) == [1, 2] and got.calls == calls
+    with pytest.raises(run.RunError, match="positive"):
+        run.interrupt_fetches(img, calls={1: 0})
+
+
 @pytest.mark.parametrize("tune", [sid(), interrupt_sid("nmi")])
 def test_reglog(write, capsys, tmp_path, tune):
     path = write("t.sid", tune)

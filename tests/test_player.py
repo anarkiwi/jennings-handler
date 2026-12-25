@@ -178,6 +178,50 @@ def test_the_machine_is_not_run_past_a_difference(attempts):
     assert max(frames for _, frames in attempts) < 2 * player.CHUNK
 
 
+def test_a_call_that_never_returns_is_compared_as_it_stands(attempts):
+    """The handler that counts to 5 lets the next ones in and stays: no later load changes how
+    it ends."""
+    handler = f"ee0011 ad0011 8d00d4 ae0ddc c905 d004 58 4c4f10 {EXIT}"
+    got = player.find(tune(handler), count=3000)
+    assert got.kind == "differs" and got.first < 256 and got.calls < 512
+    assert max(frames for _, frames in attempts) < 4 * player.CHUNK
+
+
+def test_a_call_that_never_returns_may_agree():
+    """Each handler plays, lets the next ones in and stays."""
+    got = player.find(tune("208010 ad0ddc 58 4c4710"), count=100)
+    assert (got.kind, got.calls) == ("subroutine", 100)
+
+
+def test_a_call_that_never_returns_does_not_hold_up_the_next(attempts):
+    """The first call agrees; what its handler does as it stays makes a later one differ."""
+    got = player.find(tune("208010 ad0ddc 58 ee0011 4c4710"), count=3000)
+    assert got.kind == "differs"
+    assert max(frames for _, frames in attempts) < 2 * player.CHUNK
+
+
+def test_a_call_that_may_still_load_is_not_judged():
+    """A call that lacks a load is as if it was not made while the load may yet come."""
+    image = bytearray(0x10000)
+    image[0x1000:0x1010] = bytes.fromhex("ee0011 ad0011 8d00d4 ad12d0 8d01d4 60")
+    call, reads = player._alone(  # pylint: disable=protected-access
+        image, (0, 0, 0, 0x24), 0x1000, {0xD400}
+    )
+    row, writes = (0x1009, 0xD012, 7), [(0xD400, 1), (0xD401, 7)]
+    assert call([], False) is call([], False) is player.WAITING and not reads
+    assert call([row], False) == writes and reads == {0xD012}
+    assert call([]) is None
+
+
+def test_a_source_that_stops_is_waited_for_at_its_own_pace(attempts):
+    """A timer some forty times a frame that its handler stops after 200 calls."""
+    timer = "a9008d04dd a9028d05dd a9818d0ddd a9118d0edd"
+    handler = "48 ee0011 ad0011 8d00d4 ad0ddd c9c8 ea ad0011 c9c8 d005 a97f 8d0ddd 68 40"
+    got = player.find(tune(handler, vector=0x0318, setup=timer), count=2000)
+    assert got.calls < 200
+    assert max(frames for _, frames in attempts) < 2 * player.WINDOW
+
+
 def test_a_player_is_compared_in_one_attempt(attempts):
     got = player.find(tune(f"208010 ad0ddc {EXIT}"), count=300)
     assert (got.kind, got.calls, len(attempts)) == ("subroutine", 300, 1)

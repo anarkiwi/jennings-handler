@@ -55,6 +55,16 @@ class InterruptRun:
     scope: str
 
 
+@dataclass
+class InterruptFetches:
+    """What interrupt-driven playback of a ``.sid``'s songs ran: the opcodes ``fetches`` at each
+    PC, and each song's ``cycles`` and ``calls`` of its play source."""
+
+    fetches: dict
+    cycles: dict
+    calls: dict
+
+
 def typed(data):
     """``data`` as its record, a snapshot saved as a plain namespace read into one."""
     if isinstance(data, (ProgramRun, InterruptRun)) or hasattr(data, "got"):
