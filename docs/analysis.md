@@ -317,6 +317,11 @@ interrupts writes the SID during the calls, as Soundmonitor's sample loop does),
 IRQ and an NMI both write it), `jammed`, `silent` (the calls write nothing), or `differs`, whose
 `first` is the first call that differs, as where one interrupt arrives inside another.
 
+`find` compares the routine as the machine runs and tries the next candidate at the first call
+that differs. `kind` is what was known there: a tune whose code outside interrupts first writes
+the SID later is `differs`, not `foreground`, and only one compared to the end is `silent`.
+`calls` counts the calls reached.
+
 `tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
 
 ## Snapshots

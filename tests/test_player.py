@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import sid
-from vagrant_moses import roms
+from vagrant_moses import memmap, roms
 
 from jennings_handler import player
 from jennings_handler.load import load_bytes
@@ -90,6 +90,20 @@ def test_a_load_is_of_the_interrupt_that_makes_it():
     assert (got.kind, got.reads) == ("handler", (0xDC0D,))
 
 
+#: Run (op) for A * 256 * 256 turns, X and Y zero.
+SPIN = "{} ca d0fa 88 d0f7 38 e901 d0f2"
+
+
+def test_a_load_after_later_calls_began_is_of_its_own_call(monkeypatch):
+    """One interrupt lets the next ones in for longer than the machine runs at a time, then
+    loads the raster."""
+    monkeypatch.setattr(player, "CHUNK", 1)
+    more = f"58 a901 a200 a000 {SPIN.format('ee2011')} 78 ad12d0 60"
+    img = tune(f"ee0011 ad0011 8d00d4 ae0ddc c90a d003 20c010 {EXIT}", more=more)
+    got = player.find(img, count=60)
+    assert (got.kind, got.calls, got.reads) == ("handler", 60, (0xD012, 0xDC0D))
+
+
 def test_each_interrupt_enters_the_handler_its_vector_holds():
     """Two handlers that install each other, of which one alone writes the SID."""
     first = f"ee0011 ad0011 8d00d4 a9c0 8d1403 ad0ddc {EXIT}"
@@ -139,6 +153,56 @@ def test_no_player_is_claimed():
     assert not any(map(bool, (player.find(silent, count=20), got)))
 
 
+@pytest.fixture(name="attempts")
+def _attempts(monkeypatch):
+    """``(entries, frames run)`` of each attempt :func:`player.find` makes."""
+    made, played = [], player._played  # pylint: disable=protected-access
+
+    def watched(machine, entries, *args):
+        begin = machine.cycle
+        try:
+            yield from played(machine, entries, *args)
+        finally:
+            frame = memmap.video(machine.ntsc).cycles_per_frame
+            made.append((tuple(entries), (machine.cycle - begin) / frame))
+
+    monkeypatch.setattr(player, "_played", watched)
+    return made
+
+
+def test_the_machine_is_not_run_past_a_difference(attempts):
+    fed = tune(f"208010 ad0ddc {EXIT}", play="ad0011 8d00d4 60", main="ee0011 4c0b10")
+    got = player.find(fed, count=600)
+    assert got.kind == "differs" and got.first < got.calls < 600
+    assert [entries for entries, _ in attempts] == [(0x1080,), (0x1040,)] * 2
+    assert max(frames for _, frames in attempts) < 2 * player.CHUNK
+
+
+def test_a_player_is_compared_in_one_attempt(attempts):
+    got = player.find(tune(f"208010 ad0ddc {EXIT}"), count=300)
+    assert (got.kind, got.calls, len(attempts)) == ("subroutine", 300, 1)
+
+
+@pytest.mark.parametrize("turns, kind", [("08", "foreground"), ("0c", "differs")])
+def test_the_foreground_counts_where_it_is_heard_by_the_difference(turns, kind):
+    """The main program feeds play from the start and writes the SID after `turns`."""
+    main = f"a9{turns} a200 a000 {SPIN.format('ee0011')} 8d18d4 4c2010"
+    img = tune(f"208010 ad0ddc {EXIT}", play="ad0011 8d00d4 60", main=main)
+    got = player.find(img, count=600)
+    assert got.kind == kind and got.first < 20 < got.calls < 600
+
+
+@pytest.mark.parametrize("turns", ["09", "00"])
+def test_a_silent_tune_that_differs_may_sound_later(turns):
+    """Play sounds once it has counted to 5, which the main program holds back from the third
+    second on, for `turns` or for good: called alone it sounds where the machine is silent."""
+    hold = f"a9{turns} {SPIN.format('4e0111')} 4c3010"
+    main = f"a903 a200 a000 {SPIN.format('ee2011')} {hold}"
+    play = "ee0111 ad0111 c905 9003 8d00d4 60"
+    got = player.find(tune(f"208010 ad0ddc {EXIT}", play=play, main=main))
+    assert got.kind == "differs" and got.first < 10 < got.calls < player.CALLS
+
+
 def test_an_irq_and_an_nmi_are_two_sources():
     nmi = f"a9c08d1803 a9108d1903 {TIMER}"
     img = tune(f"208010 ad0ddc {EXIT}", setup=nmi, more="48 a90f 8d18d4 ad0ddd 68 40")
@@ -154,6 +218,8 @@ def test_interrupts_are_followed_as_their_events_arrive():
     assert running([5, 10, 25]).tolist() == [0, 1, 2]
     machine.events = [(30, "rti"), (40, "rti"), (45, "rti"), (50, "irq_entry")]
     assert running([5, 25, 30, 42, 50]).tolist() == [0, 2, 1, 0, 3]
+    ends = [running.over([0, 1, 2, 3], cycle).tolist() for cycle in (29, 30, 60)]
+    assert ends == [[False] * 4, [False, False, True, False], [False, True, True, False]]
 
 
 #: The HVSC tunes ``fixtures.toml`` pins: kind, entry and a handler.
@@ -185,4 +251,7 @@ def test_hvsc(name, fixture_cache):
     got = player.find(load_bytes(fixture_cache(name).read_bytes()))
     assert (got.kind, got.entry) == (kind, entry)
     assert handler is None or handler in got.handlers
-    assert got.calls == (0 if kind in ("foreground", "jammed", "sources") else player.CALLS)
+    if kind == "differs":
+        assert got.first < got.calls < player.CALLS
+    else:
+        assert got.calls == (player.CALLS if got else 0)
