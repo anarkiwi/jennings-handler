@@ -1,5 +1,7 @@
 """The routine an interrupt-driven tune plays from, on assembled tunes and on HVSC's."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from conftest import sid
@@ -142,6 +144,16 @@ def test_an_irq_and_an_nmi_are_two_sources():
     img = tune(f"208010 ad0ddc {EXIT}", setup=nmi, more="48 a90f 8d18d4 ad0ddd 68 40")
     got = player.find(img, count=20)
     assert (got.kind, got.handlers) == ("sources", ())
+
+
+def test_interrupts_are_followed_as_their_events_arrive():
+    """An NMI inside an IRQ, its events read in two parts."""
+    events = [(10, "irq_entry"), (20, "nmi_entry")]
+    machine = SimpleNamespace(events=events, clear_events=lambda: setattr(machine, "events", []))
+    running = player._Frames(machine)  # pylint: disable=protected-access
+    assert running([5, 10, 25]).tolist() == [0, 1, 2]
+    machine.events = [(30, "rti"), (40, "rti"), (45, "rti"), (50, "irq_entry")]
+    assert running([5, 25, 30, 42, 50]).tolist() == [0, 2, 1, 0, 3]
 
 
 #: The HVSC tunes ``fixtures.toml`` pins: kind, entry and a handler.
