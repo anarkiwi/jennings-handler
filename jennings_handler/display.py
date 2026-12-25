@@ -5,23 +5,12 @@ import json
 import sys
 
 import dejennings
-import numpy as np
 from tqdm import tqdm
 from vagrant_moses.raster import capture
 from vagrant_moses.smc import WRITERS
 from vagrant_moses.video import render
-from vice_driver.display import write_png
 
 from . import debug, drives, inputs, run
-
-# x64sc 3.10 PALETTE_GET, default PAL settings.
-PALETTE = np.frombuffer(
-    bytes.fromhex(
-        "000000 ffffff af3c58 7ef3d6 aa40f5 62d532 2c3dec ffff46 "
-        "b7631e 775300 ee7b95 626262 949494 b7ff86 7385ff cdcdcd"
-    ),
-    np.uint8,
-).reshape(16, 3)
 
 
 def report(args):
@@ -42,7 +31,7 @@ def report(args):
     frame = render(raster)
     pixels = [frame.pixel(x, y) for x, y in args.pixel]
     if args.png:
-        write_png(args.png, 320, 200, PALETTE[frame.pixels].tobytes())
+        frame.write_png(args.png)
     return {
         "frame": raster.frame,
         "cycle": raster.start,
