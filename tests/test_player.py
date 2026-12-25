@@ -90,8 +90,15 @@ def test_each_interrupt_enters_the_handler_its_vector_holds():
     assert (got.kind, got.handlers) == ("handler", (0x1040, 0x10C0))
 
 
-def test_a_jammed_tune_is_silent():
-    assert player.find(tune(f"208010 ad0ddc {EXIT}", main="a90f 8d18d4 02")).kind == "silent"
+def test_setup_by_the_foreground_is_not_playing():
+    """The main program silences the SID after the first interrupts, then leaves it alone."""
+    main = "a200 a000 88 d0fd ca d0f8 a900 8d18d4 4c1b10"
+    got = player.find(tune(f"208010 ad0ddc {EXIT}", main=main), count=20)
+    assert got.kind == "subroutine" and (0xD418, 0) in got.sid
+
+
+def test_a_jammed_tune_has_none():
+    assert player.find(tune(f"208010 ad0ddc {EXIT}", main="a90f 8d18d4 02")).kind == "jammed"
 
 
 def test_ram_under_the_devices_is_read():
@@ -144,11 +151,11 @@ HVSC = {
     "amiga-works-ii-part-3": ("handler", player.STUB, 0xC179),
     "harcon": ("handler", player.STUB, 0x4E1E),
     "get-up": ("handler", player.STUB, 0x1F34),
-    "miniseq-loop-song": ("silent", None, None),
+    "miniseq-loop-song": ("jammed", None, None),
     "3-oversample": ("foreground", None, None),
     "burger-chase": ("foreground", None, None),
     "lickpipe-tune-3": ("sources", None, None),
-    "digital-acid": ("differs", None, 0x11FE),
+    "digital-acid": ("handler", player.STUB, 0x11FE),
     "mrg-01": ("differs", None, 0xC84C),
 }
 
@@ -160,4 +167,4 @@ def test_hvsc(name, fixture_cache):
     got = player.find(load_bytes(fixture_cache(name).read_bytes()))
     assert (got.kind, got.entry) == (kind, entry)
     assert handler is None or handler in got.handlers
-    assert got.calls == (0 if kind in ("foreground", "silent", "sources") else player.CALLS)
+    assert got.calls == (0 if kind in ("foreground", "jammed", "sources") else player.CALLS)

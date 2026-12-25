@@ -307,10 +307,14 @@ Then it calls that routine alone from the RAM of its first call. Each device loa
 value the machine read there, whether a timer, the raster or the SID's own oscillator. The
 routine is returned only if its SID writes are the machine's in every compared call.
 
+The calls compared start after the last SID write code outside interrupts makes, or where
+that does not match, once the tune has settled. `registers` and `sid` hold the CPU's and the
+SID's registers at the first of them.
+
 The other `kind`s name why the interrupt alone is not the player: `foreground` (code outside
-interrupts writes the SID, as Soundmonitor's sample loop does), `sources` (an IRQ and an NMI
-both write it), `silent`, or `differs`, whose `first` is the first call that differs: the
-foreground feeds it through RAM, its calls overlap, or a device chooses its entry.
+interrupts writes the SID during the calls, as Soundmonitor's sample loop does), `sources` (an
+IRQ and an NMI both write it), `jammed`, `silent` (the calls write nothing), or `differs`, whose
+`first` is the first call that differs, as where one interrupt arrives inside another.
 
 `tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
 
