@@ -537,3 +537,59 @@ def test_cia_documented_observation_and_certification_scopes(write):
     assert run_cli("ask", path, "fact:store:1011:121E@observed", *args)[0] == 1
     code, out, _ = run_cli("why", path, "pc:1011", *args)
     assert code == 0 and "song 1 for 25 calls" in out
+
+
+def test_an_image_oracle_holds_what_the_image_does_not_show():
+    img = dejennings.Image()
+    code = {
+        0x1000: ["JSR $1010", "BNE $1008", "JMP ($0314)", "RTI"],
+        0x1010: ["STA $1013", "NOP", "RTS"],
+        0x1018: ["RTS", "LDX $02", "INY"],
+    }
+    img.place(0x1000, assemble(code))
+    edges = [
+        (0x1000, 0x1010),  # a call
+        (0x1014, 0x1003),  # its return
+        (0x1003, 0x1005),  # both sides of a branch
+        (0x1003, 0x1008),
+        (0x1005, 0x1019),  # an indirect jump
+        (0x1005, 0x101B),  # and one to a handler
+        (0x1008, 0x1000),  # the end of an interrupt
+        (0x1018, 0x1000),  # a dispatch by RTS
+        (0x2000, 0x1019),  # from outside the image
+    ]
+    starts = [0x1000, 0x1003, 0x1005, 0x1008, 0x1010, 0x1013, 0x1014, 0x1018, 0x1019, 0x101B]
+    fetches = {a: [img.mem[a].item()] for a in starts} | {0x2000: [0x60]}
+    fetches[0x1013] = [0xC8, 0xEA]
+    fetches[0x1019] = [0xEA]
+    facts = Facts(
+        starts=[*starts, 0x2000],
+        edges=edges,
+        fetches=fetches,
+        accesses={(0x1010, True): [0x1013], (0x1019, False): [2]},
+        entries={0x101B: "nmi", 0x2000: "irq"},
+    )
+    got = run.image_oracle(img, facts)
+    assert got.executed == set(starts) - {0x1019}
+    assert got.edges == {(0x1005, 0x1019), (0x1018, 0x1000)}
+    assert got.fetches == {0x1013: {0xC8, 0xEA}}
+    assert got.accesses == {(0x1010, True): {0x1013}}
+    assert got.entries == {0x101B} and got.entry_kinds == {0x101B: "nmi"}
+
+
+@needs_roms
+def test_an_image_oracle_leaves_out_what_ran_from_rom():
+    """RAM under the KERNAL runs, then the KERNAL's screen clear at its address."""
+    code = {
+        0xC000: ["SEI", "LDA #$35", "STA $01", "JSR $E544", "LDA #$37", "STA $01"],
+        0xC00C: ["JSR $E544", "JMP $C00F"],
+    }
+    img = jh.load_bytes(assemble(code), base=0xC000)
+    img.place(0xE544, assemble({0xE544: ["LDA $0288", "RTS"], 0xE549: ["TAY"]}))
+    img.entry(0xC000, "entry")
+    facts = run.observe(img, 3)
+    assert facts.fetches[0xE544] == [0xAD] and facts.fetches[0xE549] == [0xA8]
+    got = run.image_oracle(img, facts)
+    assert {a for a in got.executed if a >= 0xE000} == {0xE544, 0xE547}
+    assert {a for a in got.executed if a < 0xE000} == {a for a in facts.starts if a >> 8 == 0xC0}
+    assert not got.edges and not got.fetches

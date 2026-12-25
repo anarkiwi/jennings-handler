@@ -521,6 +521,10 @@ the sidecar built from its rows. `listing.descended` gives the dejennings `Listi
   listed. The coverage map is the descent's oracle (`listing.oracle`): executed starts, dynamic
   edges, interrupt entries, and the bytes read and written. `listing.facts_oracle` is the oracle
   of awhbitahl's observed `trace.Facts`.
+- `run.image_oracle(img, facts)` is the oracle to keep beside an image and list it from without
+  the run: the starts that ran from RAM with the opcode `img` holds, their interrupt entries and
+  accesses, the opcodes of the starts that ran several, and only the edges decoding `img` does
+  not show. `img` holds a copied block at its run address too (`img.place`).
 - Every entry is taken with all RAM (`$01` = `$30`), as the coverage CPU sees memory.
 - A branch side dejennings proves unreachable (cloudchaymber) is left out of the arcs.
 - Executed instruction starts are always listed, even when they overlap. Statically found
