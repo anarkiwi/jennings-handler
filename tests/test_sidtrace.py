@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import pytest
 from pysidtracker.irqhost import InterruptHost
+from pysidtracker.roms import RomFetchError
 import c64prot
 import zstandard
 
@@ -354,3 +355,11 @@ def test_replay_state(write, capsys):
     assert state["cycle"] > 0 and state["voices"]["freq"][0] & 255 == 23
     state = sidtrace.replay_state(load_bytes(sid()), [[(10, 21, 3), (12, 22, 10), (14, 23, 0x85)]])
     assert (state["cutoff"], state["resonance"], state["routing"]) == (83, 8, 5)
+
+
+def test_an_rsid_without_the_booted_kernals_ram_is_refused(monkeypatch):
+    """The RAM an RSID starts on is the booted KERNAL's or none: a run on other RAM is another's."""
+    monkeypatch.setattr(interrupt, "poweron_writes", lambda: None)
+    with pytest.raises(RomFetchError, match="poweron"):
+        interrupt.booted(load_bytes(interrupt_sid("nmi")), 1, False)
+    assert interrupt.booted(load_bytes(interrupt_sid("cia_irq")), 1, False)[1] > 0

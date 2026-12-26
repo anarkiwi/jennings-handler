@@ -15,7 +15,7 @@ from pysidtracker.irqhost import boot, resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
 from pysidtracker.errors import SidError
 from pysidtracker.image import SidImage
-from pysidtracker.roms import poweron_writes
+from pysidtracker.roms import RomFetchError, poweron_writes
 from tqdm import tqdm
 from vagrant_moses.machine import Machine
 from vagrant_moses import memmap
@@ -97,11 +97,15 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, advance):
 
 
 def booted(img, song, detail):
+    """(machine, reset cycle) of `song` under sidplayfp's driver, an RSID on the RAM a booted
+    KERNAL leaves; RomFetchError where that is unavailable, as the run would be another's."""
     image = SidImage.from_bytes(img.sid)
     ntsc, tune_ntsc = resolve_ntsc(image, None)
     chips = sidlog.make_chips(sidlog.devices(img), detail)
     machine = Machine(ntsc=ntsc, sids=chips)
     poweron = poweron_writes() if image.header.is_rsid else None
+    if image.header.is_rsid and poweron is None:
+        raise RomFetchError("poweron: unavailable (offline, not cached)")
     start, _ = boot(machine, image, song - 1, tune_ntsc, poweron)
     return machine, start
 
