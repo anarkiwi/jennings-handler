@@ -323,7 +323,8 @@ the SID later is `differs`, not `foreground`, and only one compared to the end i
 `calls` counts the calls reached. A call is judged once it has every load it asks for, whether or
 not its interrupt has returned: one interrupted for good holds up the rest only while it lacks
 a load. The machine is run for at most `PATIENCE` times the mean time between the calls so far,
-or a video frame where that is less, for each call asked for.
+or a video frame where that is less, for each call asked for. The first call of the
+routine tried is waited for at the pace its calls had when the machine was first watched.
 
 `tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
 

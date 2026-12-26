@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from conftest import sid
@@ -220,6 +221,36 @@ def test_a_source_that_stops_is_waited_for_at_its_own_pace(attempts):
     got = player.find(tune(handler, vector=0x0318, setup=timer), count=2000)
     assert got.calls < 200
     assert max(frames for _, frames in attempts) < 2 * player.WINDOW
+
+
+def test_a_player_never_called_from_a_start_is_waited_for_at_its_own_pace():
+    """The first call has as long to come as the calls take at their pace: a subroutine the
+    machine never calls ends its attempt, at the time a quarter frame's pace gives."""
+    machine, _ = player.interrupt.booted(tune(f"208010 ad0ddc {EXIT}"), 1, False)
+    frame, begin, count = memmap.video(machine.ntsc).cycles_per_frame, machine.cycle, 400
+    args = machine, [0x1FF0], count, set(machine.sids), False
+    for pace, most in ((frame / 4, 0.25), (float("inf"), 1)):
+        machine = args[0].clone()
+        list(player._played(machine, *args[1:], pace))  # pylint: disable=protected-access
+        want = player.WINDOW + player.PATIENCE * count * most
+        assert want <= (machine.cycle - begin) / frame < want + 1
+
+
+def test_the_pace_of_calls_is_the_mean_between_their_starts():
+    """Per subroutine, or per source of interrupts, of those the window shows; one call alone
+    has none."""
+    history = {"cycle": np.arange(0, 1000, 10)}
+
+    def call(start, entry=None, nmi=None):
+        kind = "irq" if entry is None else "jsr"
+        trigger = None if nmi is None else {"nmi": nmi}
+        return SimpleNamespace(start=start, entry=entry, kind=kind, trigger=trigger)
+
+    calls = [call(0, 0x1080), call(4, nmi=1), call(10, 0x1080), call(26, 0x1080)]
+    calls += [call(30, nmi=0), call(34, nmi=1), call(40, 0x2000)]
+    paces = [(True, None), (False, None), (True, 0x1080), (True, 0x2000)]
+    got = [player._pace(history, calls, *p) for p in paces]  # pylint: disable=protected-access
+    assert got == [300, np.inf, 130, np.inf]
 
 
 def test_a_player_is_compared_in_one_attempt(attempts):

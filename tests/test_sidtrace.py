@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import pytest
 from pysidtracker.irqhost import InterruptHost
+from pysidtracker.roms import RomFetchError
 import c64prot
 import zstandard
 
@@ -86,6 +87,32 @@ def test_capture(write, capsys):
     assert run_main(capsys, "sidtrace", path, "--capture", write("empty.csv", b""))[0] == 2
 
 
+@pytest.mark.parametrize(
+    "code,want",
+    [
+        ("8e00d4a24060", 0x19),  # stx $d400: ldx #$40: rts
+        ("8c00d4a04060", 7),  # sty $d400: ldy #$40: rts
+        ("a90169008d00d43860", 1),  # lda #1: adc #0: sta $d400: sec: rts
+        ("a5018d00d4a935850160", 0x37),  # lda $01: sta $d400: lda #$35: sta $01: rts
+    ],
+)
+def test_every_call_enters_play_as_the_driver_does(code, want):
+    """X, Y, the flags and ``$01`` at a call are the driver's, not what the call before left."""
+    init = bytes.fromhex("a219a0071860")  # ldx #$19: ldy #7: clc: rts
+    data = sid(image=init + bytes.fromhex(code), play=0x1006)
+    assert psid.trace_psid(data, 3)[1:] == [[(0, want)]] * 3
+
+
+def test_init_runs_until_it_returns():
+    """The machine play is called on is that of init's end; an init that never returns has none."""
+    # ldx #0: ldy #0: lda #4: sta $fb: wait: dex: bne wait: dey: bne wait: dec $fb: bne wait
+    code = bytes.fromhex("a200a000a90485fbcad0fd88d0fac6fbd0f6 e602 60 60")
+    mpu, mem, play = psid.boot(sid(image=code, play=0x1000 + len(code) - 1))
+    assert (mem[0xFB], mpu.y, play) == (0, 0, 0x1000 + len(code) - 1)
+    with pytest.raises(psid.SidError, match="init did not return"):
+        psid.boot(sid(image=bytes.fromhex("4c001060"), play=0x1003))
+
+
 def test_reference():
     data = sid()
     seen = []
@@ -136,6 +163,15 @@ def interrupt_sid(source):
         speed=int(source == "cia_irq"),
         embed_load=True,
     )
+
+
+def test_a_song_that_jams_in_the_scope_is_refused():
+    """What a jammed song ran is no account of the calls asked for."""
+    good = interrupt_sid("video_irq")
+    assert interrupt.fetched(load_bytes(good), {1: 3}).calls == {1: 3}
+    jam = good.replace(bytes.fromhex("0e19d0"), bytes.fromhex("02eaea"))
+    with pytest.raises(ValueError, match=r"song 1 jams at \$103C"):
+        interrupt.fetched(load_bytes(jam), {1: 3})
 
 
 def test_interrupts(write, capsys):
@@ -319,3 +355,11 @@ def test_replay_state(write, capsys):
     assert state["cycle"] > 0 and state["voices"]["freq"][0] & 255 == 23
     state = sidtrace.replay_state(load_bytes(sid()), [[(10, 21, 3), (12, 22, 10), (14, 23, 0x85)]])
     assert (state["cutoff"], state["resonance"], state["routing"]) == (83, 8, 5)
+
+
+def test_an_rsid_without_the_booted_kernals_ram_is_refused(monkeypatch):
+    """The RAM an RSID starts on is the booted KERNAL's or none: a run on other RAM is another's."""
+    monkeypatch.setattr(interrupt, "poweron_writes", lambda: None)
+    with pytest.raises(RomFetchError, match="poweron"):
+        interrupt.booted(load_bytes(interrupt_sid("nmi")), 1, False)
+    assert interrupt.booted(load_bytes(interrupt_sid("cia_irq")), 1, False)[1] > 0
