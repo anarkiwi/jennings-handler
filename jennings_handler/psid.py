@@ -1,17 +1,21 @@
 """PSID reference renders, data watches and HVSC captures for the sid extra."""
 
+import functools
+
 import numpy as np
 import zstandard
+from awhbitahl import provenance
 from awhbitahl.components import MAX_CYCLES
 from pypsid import parse_sid_header
-from pysidtracker.emu import SidWriteLog, wire_mpu
+from pysidtracker.emu import SidWriteLog, set_iomap, wire_mpu
 from pysidtracker.errors import SidError
 from pysidtracker.gridcmp import verdict_lead
 from pysidtracker.image import SidImage
 from pysidtracker.irqhost import InterruptHost
 from pysidtracker.oracle import sidtrace_cadence
 from pysidtracker.oracle import aligned_match, boot_flat
-from pysidtracker.poweron import place_tune, power_on_ram
+from pysidtracker.poweron import place_tune, power_on_ram, psid_play_bank
+from pysidtracker.psid import psid_entry_regs
 from pysidtracker.registers import sid_model_for_flags
 from pysidtracker.survey import (
     oracle_frames,
@@ -23,6 +27,8 @@ from pysidtracker.survey import (
 from tqdm import tqdm
 
 MODEL_FLAGS = {"6581": 0x10, "8580": 0x20}
+#: The fewest calls `play_entry` checks: their cycles are also what init has to return in.
+LEAST_CALLS = 64
 
 
 def machine(load, image, poke=None, sid_model="6581"):
@@ -49,9 +55,13 @@ def boot(data, song=None, *, poke=None, sid_model=None, setup=None, run_init=Non
     """(mpu, mem, play) after init of 0-based `song` (default the start song) on
     pysidtracker's PSID machine (`oracle.boot_flat`), on the header's SID model unless
     `sid_model`; `poke` {addr: byte} is set and `setup(mpu, ram)` called before init, which
-    `run_init` (as boot_flat's `init_run`) may replace."""
+    `run_init` (as boot_flat's `init_run`) may replace. A SidError where init of a tune
+    with a play address does not return: the driver never calls play then."""
+
+    start = []
 
     def before(mpu, ram):
+        start.append(mpu.sp)
         for addr, value in (poke or {}).items():
             ram[addr] = value
         if setup:
@@ -59,7 +69,11 @@ def boot(data, song=None, *, poke=None, sid_model=None, setup=None, run_init=Non
 
     song = default_song(data) if song is None else song
     image = sid_image(data, sid_model)
-    _, mpu, mem, play = boot_flat(image, song, MAX_CYCLES, setup=before, init_run=run_init)
+    returns = image.header.play_address
+    limit = provenance.MAX_CYCLES if returns else MAX_CYCLES
+    _, mpu, mem, play = boot_flat(image, song, limit, setup=before, init_run=run_init)
+    if returns and mpu.sp < start[0]:
+        raise SidError(f"init did not return within {limit} cycles")
     return mpu, mem, play
 
 
@@ -83,6 +97,16 @@ def header_model(data):
 def default_song(data):
     """0-based start song of a PSID."""
     return parse_sid_header(data).start_song - 1
+
+
+@functools.lru_cache(maxsize=256)
+def play_entry(data, song, calls=LEAST_CALLS):
+    """``((A, X, Y, P), bank)``: the registers and ``$01`` the PSID driver enters play of 0-based
+    `song` with, the same at every call: it sets A and ``$01`` and its interrupt's return
+    restores the X, Y and flags init left. A ValueError where the registers vary within
+    `calls` calls or play stops being called."""
+    play = parse_sid_header(data).play_address
+    return psid_entry_regs(data, song, max(calls, LEAST_CALLS)), psid_play_bank(play)
 
 
 def patched(data, patches):
@@ -113,7 +137,8 @@ def trace_psid(
     remap=None,
 ):
     """SID writes of init then `frames` play calls on `boot`'s machine: a list per frame,
-    init first; init and play run under the jennings Remap `remap`.
+    init first; init and play run under the jennings Remap `remap`. Each play call is entered
+    as the PSID driver enters it (`play_entry`), whatever the call before it left.
 
     Writes to `watch` addresses are passed to on_watch(frame, addr, value); each write is a
     (register, value) pair, with `detail` a pysidtracker SidWriteLog record (register, address
@@ -136,10 +161,16 @@ def trace_psid(
     def run_init(mpu, _mem, init, a, max_cycles):
         mpu.run_to_rts(init, a, max_cycles, remap)
 
+    song = default_song(data) if song is None else song
     mpu, _, play = boot(data, song, poke=poke, sid_model=sid_model, setup=setup, run_init=run_init)
+    driven = frames and parse_sid_header(data).play_address
+    regs, bank = play_entry(bytes(data), song, frames) if driven else (None, None)
     for _ in tqdm(range(frames), desc="psid", unit="frame"):
         depth = mpu.sp
         box[0].start()
+        if driven:
+            _, mpu.x, mpu.y, mpu.p = regs
+            set_iomap(mpu, bank)
         mpu.run_to_rts(play, 0, MAX_CYCLES, remap)
         if mpu.sp < depth:
             raise SidError("play call did not return")

@@ -86,6 +86,32 @@ def test_capture(write, capsys):
     assert run_main(capsys, "sidtrace", path, "--capture", write("empty.csv", b""))[0] == 2
 
 
+@pytest.mark.parametrize(
+    "code,want",
+    [
+        ("8e00d4a24060", 0x19),  # stx $d400: ldx #$40: rts
+        ("8c00d4a04060", 7),  # sty $d400: ldy #$40: rts
+        ("a90169008d00d43860", 1),  # lda #1: adc #0: sta $d400: sec: rts
+        ("a5018d00d4a935850160", 0x37),  # lda $01: sta $d400: lda #$35: sta $01: rts
+    ],
+)
+def test_every_call_enters_play_as_the_driver_does(code, want):
+    """X, Y, the flags and ``$01`` at a call are the driver's, not what the call before left."""
+    init = bytes.fromhex("a219a0071860")  # ldx #$19: ldy #7: clc: rts
+    data = sid(image=init + bytes.fromhex(code), play=0x1006)
+    assert psid.trace_psid(data, 3)[1:] == [[(0, want)]] * 3
+
+
+def test_init_runs_until_it_returns():
+    """The machine play is called on is that of init's end; an init that never returns has none."""
+    # ldx #0: ldy #0: lda #4: sta $fb: wait: dex: bne wait: dey: bne wait: dec $fb: bne wait
+    code = bytes.fromhex("a200a000a90485fbcad0fd88d0fac6fbd0f6 e602 60 60")
+    mpu, mem, play = psid.boot(sid(image=code, play=0x1000 + len(code) - 1))
+    assert (mem[0xFB], mpu.y, play) == (0, 0, 0x1000 + len(code) - 1)
+    with pytest.raises(psid.SidError, match="init did not return"):
+        psid.boot(sid(image=bytes.fromhex("4c001060"), play=0x1003))
+
+
 def test_reference():
     data = sid()
     seen = []
