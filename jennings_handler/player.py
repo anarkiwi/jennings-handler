@@ -245,6 +245,19 @@ class _Frames:
         return np.frombuffer(self.ends, np.int64)[frames] <= cycle
 
 
+def _pace(history, calls, nmi, entry):
+    """The mean cycles, at most a video frame's, from one to the next of the activations `calls`
+    of subroutine `entry`, or where it is None of the NMIs, or of the other interrupts."""
+
+    def counts(call):
+        if entry is None:
+            return call.trigger is not None and bool(call.trigger["nmi"]) == nmi
+        return call.kind == "jsr" and call.entry == entry
+
+    at = history["cycle"][[c.start for c in calls if counts(c)]]
+    return (int(at.max()) - int(at.min())) / (len(at) - 1) if len(at) > 1 else np.inf
+
+
 def _begin(machine, entries, end):
     """Run to the first of `entries`, or `end`: ``(image, registers, SID registers set before
     it, cycle)`` there."""
@@ -264,7 +277,9 @@ def _accesses(machine):
     return log[(np.isin(log["chip"], CHIPS) | under) & ~log["dummy"]]
 
 
-def _played(machine, entries, count, sids, handler):
+def _played(
+    machine, entries, count, sids, handler, pace
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """Run the machine through its first `count` calls of `entries` that are followed by another:
     every run of a subroutine, of a `handler` the first in an interrupt. Yields ``(image,
     registers, SID registers set before them, cycle of the first)``, then as it runs ``(calls,
@@ -272,17 +287,21 @@ def _played(machine, entries, count, sids, handler):
     another follows, for the caller to take from the front, the number of calls whose loads are
     all there, whether code outside interrupts has made any writes, and the cycles the calls
     start at. A load is of the call whose interrupt makes it, a write of the latest call; a
-    call's loads are all there once its interrupt has returned or made a later call."""
+    call's loads are all there once its interrupt has returned or made a later call. The first
+    call has as long to come as `count` calls `pace` cycles apart have."""
     frame = memmap.video(machine.ntsc).cycles_per_frame
-    end = machine.cycle + (WINDOW + PATIENCE * count) * frame
-    yield _begin(machine, entries, end)
+    begin, end = (
+        machine.cycle + int(WINDOW * frame + PATIENCE * count * gap)
+        for gap in (min(frame, pace), frame)
+    )
+    yield _begin(machine, entries, begin)
     starts, marks, rows = [machine.cycle], [], []
     machine.set_trap(lambda mc: marks.append(mc.cycle), set(entries))
     machine.access_arm(HISTORY)
     running = _Frames(machine)
     # The number, start and interrupt of each call that may still load.
     live = np.array([[0], starts, running(starts)])
-    given, calls, outside, limit = {}, deque(), False, end
+    given, calls, outside, limit = {}, deque(), False, end if machine.cycle < begin else begin
     while len(starts) <= count and machine.cycle < limit and not machine.jammed:
         machine.run(min(limit, machine.cycle + CHUNK * frame))
         rows.append(_accesses(machine))
@@ -331,14 +350,16 @@ def _played(machine, entries, count, sids, handler):
     yield calls, len(starts), outside, starts
 
 
-def _attempt(machine, held, entry, handlers, vector, count):
+def _attempt(
+    machine, held, entry, handlers, vector, pace, count
+):  # pylint: disable=too-many-arguments,too-many-positional-arguments
     """The :class:`Player` of subroutine `entry`, or where it is None of the installed `handlers`
-    entered through `vector`, on a clone of `machine` whose SIDs were `held`. The machine stops
-    at the first call that differs."""
+    entered through `vector`, `pace` cycles apart, on a clone of `machine` whose SIDs were
+    `held`. The machine stops at the first call that differs."""
     sids = set(machine.sids)
     kind = "handler" if entry is None else "subroutine"
     entries = handlers if entry is None else [entry]
-    played = _played(machine.clone(), entries, count, sids, entry is None)
+    played = _played(machine.clone(), entries, count, sids, entry is None, pace)
     image, registers, sid, begin = next(played)
     if entry is None:
         entry = _caller(image, vector, registers[3])
@@ -388,7 +409,8 @@ def find(img, song=1, count=CALLS):
     fresh.run(begin)
     starts = (fresh, _held(before)), (machine, _held(before + writes))
     for start, entry in product(starts, entries):
-        got = _attempt(*start, entry, handlers, vector, count)
+        pace = _pace(history, calls, nmi, entry)
+        got = _attempt(*start, entry, handlers, vector, pace, count)
         if got:
             break
     return got
