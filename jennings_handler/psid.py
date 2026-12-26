@@ -15,7 +15,7 @@ from pysidtracker.irqhost import InterruptHost
 from pysidtracker.oracle import sidtrace_cadence
 from pysidtracker.oracle import aligned_match, boot_flat
 from pysidtracker.poweron import place_tune, power_on_ram, psid_play_bank
-from pysidtracker.psid import psid_entry_regs
+from pysidtracker.psid import entry_run, psid_entry_regs, psid_init_regs
 from pysidtracker.registers import sid_model_for_flags
 from pysidtracker.survey import (
     oracle_frames,
@@ -27,7 +27,7 @@ from pysidtracker.survey import (
 from tqdm import tqdm
 
 MODEL_FLAGS = {"6581": 0x10, "8580": 0x20}
-#: The fewest calls `play_entry` checks: their cycles are also what init has to return in.
+#: The fewest calls `play_entry` checks.
 LEAST_CALLS = 64
 
 
@@ -55,7 +55,8 @@ def boot(data, song=None, *, poke=None, sid_model=None, setup=None, run_init=Non
     """(mpu, mem, play) after init of 0-based `song` (default the start song) on
     pysidtracker's PSID machine (`oracle.boot_flat`), on the header's SID model unless
     `sid_model`; `poke` {addr: byte} is set and `setup(mpu, ram)` called before init, which
-    `run_init` (as boot_flat's `init_run`) may replace. A SidError where init of a tune
+    `run_init` (as boot_flat's `init_run`) may replace. Init of a tune with a play address is
+    entered with the registers the PSID driver has (`init_entry`). A SidError where init of a tune
     with a play address does not return: the driver never calls play then."""
 
     start = []
@@ -66,6 +67,8 @@ def boot(data, song=None, *, poke=None, sid_model=None, setup=None, run_init=Non
             ram[addr] = value
         if setup:
             setup(mpu, ram)
+        if returns:
+            _, mpu.x, mpu.y, mpu.p = init_entry(bytes(data), song)
 
     song = default_song(data) if song is None else song
     image = sid_image(data, sid_model)
@@ -97,6 +100,23 @@ def header_model(data):
 def default_song(data):
     """0-based start song of a PSID."""
     return parse_sid_header(data).start_song - 1
+
+
+@functools.lru_cache(maxsize=256)
+def init_entry(data, song):
+    """``(A, X, Y, P)``: the registers the PSID driver enters init of 0-based `song` with."""
+    return psid_init_regs(data, song)
+
+
+@functools.lru_cache(maxsize=256)
+def played(data):
+    """The address the PSID driver calls `data`'s play at, again and again, 0 where the start
+    song plays itself: the header has none, init takes the driver's interrupt over, or play
+    never returns."""
+    play = parse_sid_header(data).play_address
+    if play and len(entry_run(SidImage.from_bytes(data), default_song(data), 2)[0]) < 2:
+        return 0
+    return play
 
 
 @functools.lru_cache(maxsize=256)

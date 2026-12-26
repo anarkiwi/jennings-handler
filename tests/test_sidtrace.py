@@ -164,6 +164,15 @@ def interrupt_sid(source):
     )
 
 
+def test_a_song_that_jams_in_the_scope_is_refused():
+    """What a jammed song ran is no account of the calls asked for."""
+    good = interrupt_sid("video_irq")
+    assert interrupt.fetched(load_bytes(good), {1: 3}).calls == {1: 3}
+    jam = good.replace(bytes.fromhex("0e19d0"), bytes.fromhex("02eaea"))
+    with pytest.raises(ValueError, match=r"song 1 jams at \$103C"):
+        interrupt.fetched(load_bytes(jam), {1: 3})
+
+
 def test_interrupts(write, capsys):
     for source in ("video_irq", "cia_irq", "nmi"):
         img = load_bytes(interrupt_sid(source))

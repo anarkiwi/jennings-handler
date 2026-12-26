@@ -253,6 +253,9 @@ def _fetched(img, song, calls, seconds, progress):
     else:
         marks, _ = _boundaries(machine, cadence, calls, None, progress, fetches.run)
         end = marks[calls]
+    if machine.jammed:
+        at, ran = machine.mpu.pc, machine.cycle - start
+        raise ValueError(f"song {song} jams at ${at:04X} after {ran} of {end - start} cycles")
     return fetches.close(end), end - start, calls
 
 

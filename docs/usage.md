@@ -132,8 +132,8 @@ With `--stages` each stage has its own rows. These rows describe access coverage
 during this run. They give no guarantee about the full size of a table.
 
 For a `.sid` with a play address, each selected song starts from its own
-copy of a booted C64. Init runs with the song index in A and the header's
-clock and SID configuration. Raster waits and SID reads use the running
+copy of a booted C64. Init runs with the registers the PSID driver enters it with, the
+song index in A, and the header's clock and SID configuration. Raster waits and SID reads use the running
 chips. The proof, listing and reducer share this initialization. The start
 state records RAM, the processor port direction and play mapping, init
 stores and the ordered I/O log.
