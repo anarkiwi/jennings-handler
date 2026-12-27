@@ -154,6 +154,36 @@ def test_no_player_is_claimed():
     assert not any(map(bool, (player.find(silent, count=20), got)))
 
 
+def test_a_song_found_again_is_what_a_fresh_find_gives(monkeypatch):
+    """The start of a song is run once for its counts of calls, and is another's for another
+    file, song or set of SIDs."""
+    booted, starts = [], player.interrupt.started
+
+    def watched(sid_file, song, *args):
+        booted.append(song)
+        return starts(sid_file, song, *args)
+
+    def fresh(*args):
+        player._opening.cache_clear()  # pylint: disable=protected-access
+        return player.find(*args)
+
+    def same():
+        return tune(f"208010 ad0ddc {EXIT}", songs=2)
+
+    feeding = tune(f"208010 ad0ddc {EXIT}", play="ad0011 8d00d4 60", main="ee0011 4c0b10")
+    asked = [(same(), 1, 20), (same(), 1, 70), (same(), 1, 20), (feeding, 1, 40), (same(), 2, 20)]
+    want = [fresh(*args) for args in asked]
+    assert [p.calls for p in want[:3]] == [20, 70, 20] and not want[3]
+    player._opening.cache_clear()  # pylint: disable=protected-access
+    monkeypatch.setattr(player.interrupt, "started", watched)
+    assert [player.find(*args) for args in asked] == want
+    assert booted == [1, 1, 2]
+    second = same()
+    second.header["models"] = [2]
+    player.find(second, 2, 20)
+    assert booted == [1, 1, 2, 2]
+
+
 @pytest.fixture(name="attempts")
 def _attempts(monkeypatch):
     """``(entries, frames run)`` of each attempt :func:`player.find` makes."""

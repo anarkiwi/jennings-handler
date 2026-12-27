@@ -274,10 +274,35 @@ def test_fetches_are_the_analysis_s(source, workers):
     assert shorter.cycles == {1: half} and 28 <= shorter.calls[1] <= 32
 
 
-def test_fetches_join_the_songs(monkeypatch):
-    """Songs of different lengths, kept a few frames at a time, joined as the analysis joins
-    them; a song without an interrupt plays by the frame."""
-    monkeypatch.setattr(interrupt, "SPAN", 2)
+def _listed(machine, begin, end):
+    """The fetches of a clone of `machine`, just booted, that its history lists before `end`."""
+    machine.history_arm(end - begin)
+    machine.run(end)
+    rows = machine.history_array()
+    got = {}
+    for pc, op in {(int(r["pc"]), int(r["bytes"][0])) for r in rows[rows["cycle"] < end]}:
+        got.setdefault(pc, []).append(op)
+    return {pc: sorted(ops) for pc, ops in got.items()}
+
+
+@pytest.mark.parametrize("source", ["video_irq", "cia_irq", "nmi"])
+def test_fetches_end_where_the_history_does(source):
+    """The end cuts a run that went past it, at whichever cycle of an instruction it falls."""
+    img = load_bytes(interrupt_sid(source))
+    clock = interrupt.host_cadence(img.sid).clock_hz
+    machine, begin = interrupt.booted(img, 1, False)
+    by_calls = run.interrupt_fetches(img, calls={1: 3})
+    assert by_calls.fetches == _listed(machine.clone(), begin, begin + by_calls.cycles[1])
+    first = machine.cycle - begin
+    for cycles in range(first + 1, first + 40):
+        got = run.interrupt_fetches(img, seconds={1: cycles / clock})
+        assert got.cycles == {1: cycles}
+        assert got.fetches == _listed(machine.clone(), begin, begin + cycles)
+
+
+def test_fetches_join_the_songs():
+    """Songs of different lengths joined as the analysis joins them; a song without an interrupt
+    plays by the frame."""
     code = bytes.fromhex("0a aa bd1010 8d00d4 e8 4c0810") + bytes(5) + bytes.fromhex("11 22 33 44")
     img = load_bytes(sid(image=code, kind="RSID", play=0, songs=2, embed_load=True))
     calls = {1: 5, 2: 9}
@@ -288,6 +313,7 @@ def test_fetches_join_the_songs(monkeypatch):
     assert list(got.cycles) == [1, 2] and got.calls == calls
     with pytest.raises(run.RunError, match="positive"):
         run.interrupt_fetches(img, calls={1: 0})
+    assert not run.interrupt_fetches(img, calls={}).fetches
 
 
 @pytest.mark.parametrize("tune", [sid(), interrupt_sid("nmi")])
