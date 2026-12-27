@@ -189,6 +189,9 @@ class _Reader(pickle.Unpickler):
             "awhbitahl.synth": "Synthesized Run Side",
             "awhbitahl.synthexplain": "Evidence Explanation",
             "darc_cyty.extents": "Layout Program Table Flow Overrun",
+            "darc_cyty.layout": "Layout Overrun",
+            "darc_cyty.partition": "Table",
+            "darc_cyty.program": "Program Flow",
             "cloudchaymber.flow.graph": "Graph",
             "cloudchaymber.ranges": "Range",
         }

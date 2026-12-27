@@ -25,9 +25,6 @@ from .records import InterruptFetches, InterruptRun, InterruptSong
 
 __all__ = ["record", "analyze", "fetched", "verify_translation", "SidError"]
 
-#: The video frames whose instructions are kept at a time.
-SPAN = 50
-
 
 def _dispatch(machine, end, vectors):
     while machine.cycle < end and not machine.jammed:
@@ -96,18 +93,24 @@ def _boundaries(machine, cadence, frames, frame_pc, progress, advance):
     return marks, events if frame_pc is None else machine.events
 
 
-def booted(img, song, detail):
-    """(machine, reset cycle) of `song` under sidplayfp's driver, an RSID on the RAM a booted
-    KERNAL leaves; RomFetchError where that is unavailable, as the run would be another's."""
-    image = SidImage.from_bytes(img.sid)
+def started(sid, song, devices, detail):
+    """(machine, reset cycle) of `song` of the file `sid`, its SIDs :func:`.sidlog.devices`,
+    under sidplayfp's driver, an RSID on the RAM a booted KERNAL leaves; RomFetchError where that
+    is unavailable, as the run would be another's."""
+    image = SidImage.from_bytes(sid)
     ntsc, tune_ntsc = resolve_ntsc(image, None)
-    chips = sidlog.make_chips(sidlog.devices(img), detail)
+    chips = sidlog.make_chips(devices, detail)
     machine = Machine(ntsc=ntsc, sids=chips)
     poweron = poweron_writes() if image.header.is_rsid else None
     if image.header.is_rsid and poweron is None:
         raise RomFetchError("poweron: unavailable (offline, not cached)")
     start, _ = boot(machine, image, song - 1, tune_ntsc, poweron)
     return machine, start
+
+
+def booted(img, song, detail):
+    """:func:`started` of an image's `song`."""
+    return started(img.sid, song, sidlog.devices(img), detail)
 
 
 def _prepare(img, song, inputs, drives, detail):
@@ -212,55 +215,35 @@ def analyze(img, counts, inputs, drives, progress):
     return InterruptRun(observed, interrupts, scope), ends
 
 
-class _Fetched:
-    """The opcodes the instructions of ``machine`` fetch at each PC, as a set of flags. The
-    instructions of the last :meth:`run` are held back until :meth:`close` says where they end."""
-
-    def __init__(self, machine):
-        self.machine, self.step = machine, SPAN * memmap.video(machine.ntsc).cycles_per_frame
-        self.seen, self.held = np.zeros(1 << 24, bool), []
-        machine.history_arm(self.step + 2)
-
-    def run(self, end):
-        self._fold(self.held)
-        self.held = []
-        while self.machine.cycle < end and not self.machine.jammed:
-            self.machine.run(min(end, self.machine.cycle + self.step))
-            self.held.append(self.machine.history_array(take=True))
-
-    def _fold(self, batches):
-        for rows in batches:
-            self.seen[rows["pc"].astype(np.int64) << 8 | rows["bytes"][:, 0]] = True
-
-    def close(self, end):
-        self._fold([rows[rows["cycle"] < end] for rows in self.held])
-        self.machine.history_disarm()
-        return self.seen
+def _sites(rows, end):
+    """``pc << 8 | opcode`` of the coverage `rows` first fetched before `end`."""
+    rows = rows[rows["cycle"] < end]
+    return rows["pc"].astype(np.int64) << 8 | rows["opcode"]
 
 
 def _fetched(img, song, calls, seconds, progress):
-    """``(opcode flags, cycles, calls)`` of `song` run for `calls`, or where None `seconds`,
+    """``(opcode sites, cycles, calls)`` of `song` run for `calls`, or where None `seconds`,
     its calls then those that begin in them."""
     machine, start, cadence = _prepare(img, song, (), (), False)
     period = cadence.cycles_per_call
     if (calls if seconds is None else seconds) <= 0:
         raise ValueError("positive length required")
-    fetches = _Fetched(machine)
+    machine.coverage_arm()
     if seconds is not None or cadence.source is None:
         length = calls * period if seconds is None else round(seconds * cadence.clock_hz)
         end = start + length
-        fetches.run(end)
+        machine.run(end)
         if cadence.source is None:
             calls = ceil(length / period)
         else:
             calls = sum(name == _entry(cadence) and at < end for at, name in machine.events)
     else:
-        marks, _ = _boundaries(machine, cadence, calls, None, progress, fetches.run)
+        marks, _ = _boundaries(machine, cadence, calls, None, progress, machine.run)
         end = marks[calls]
     if machine.jammed:
         at, ran = machine.mpu.pc, machine.cycle - start
         raise ValueError(f"song {song} jams at ${at:04X} after {ran} of {end - start} cycles")
-    return fetches.close(end), end - start, calls
+    return _sites(machine.coverage_array(), end), end - start, calls
 
 
 def fetched(img, calls=None, seconds=None, workers=1, progress=False):
@@ -274,13 +257,13 @@ def fetched(img, calls=None, seconds=None, workers=1, progress=False):
         spans = (d and d[song] for d in (calls, seconds))
         return _fetched(img, song, *spans, alone)
 
-    seen, cycles, counts = np.zeros(1 << 24, bool), {}, {}
+    sites, cycles, counts = [np.empty(0, np.int64)], {}, {}
     with ThreadPoolExecutor(workers) as pool:
         got = tqdm(pool.map(one, songs), "songs", len(songs), disable=not progress or alone)
         for song, (ran, cycles[song], counts[song]) in zip(songs, got):
-            seen |= ran
+            sites.append(ran)
     fetches = defaultdict(list)
-    for site in np.flatnonzero(seen).tolist():
+    for site in np.unique(np.concatenate(sites)).tolist():
         fetches[site >> 8].append(site & 0xFF)
     order = sorted(songs)
     return InterruptFetches(

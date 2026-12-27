@@ -325,6 +325,8 @@ not its interrupt has returned: one interrupted for good holds up the rest only 
 a load. The machine is run for at most `PATIENCE` times the mean time between the calls so far,
 or a video frame where that is less, for each call asked for. The first call of the
 routine tried is waited for at the pace its calls had when the machine was first watched.
+Finding a song again, as for another `count`, starts from the same first watch: that of the last
+`OPENINGS` songs is kept, by the file's bytes, the song and the SIDs' addresses and models.
 
 `tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
 

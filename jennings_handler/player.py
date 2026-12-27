@@ -5,6 +5,7 @@ from its devices, repeats the machine's SID writes."""
 from array import array
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import product
 from types import SimpleNamespace
 
@@ -36,6 +37,8 @@ CHIPS = [ACCESS_CHIPS.index(c) for c in ("vic", "sid", "colour", "cia1", "cia2",
 SID = ACCESS_CHIPS.index("sid")
 REGISTERS, SPAN = 25, 32
 CPU = ("pc", "a", "x", "y", "sp", "p")
+#: The songs whose machines at the starts looked from are kept.
+OPENINGS = 4
 #: What a call lacking a load that may yet come returns.
 WAITING = object()
 #: The end of an interrupt that has not returned.
@@ -389,10 +392,12 @@ def _attempt(
     return Player(kind, entry, handlers, bytes(image), registers, sid, *calls, reads)
 
 
-def find(img, song=1, count=CALLS):
-    """The :class:`Player` of 1-based `song` of a SID without a play address, compared with the
-    machine over `count` calls."""
-    machine, _ = interrupt.booted(img, song, False)
+@lru_cache(maxsize=OPENINGS)
+def _opening(sid, song, devices):
+    """What :func:`find` knows of 1-based `song` of the file `sid` on the SIDs `devices`
+    whatever the number of calls: the :class:`Player` where there is none to try, else the
+    arguments of each :func:`_attempt` but the last. The machines of these are only cloned."""
+    machine, _ = interrupt.started(sid, song, devices, False)
     fresh = machine.clone()
     begin = machine.cycle
     history, calls, before, writes = _window(machine)
@@ -408,9 +413,18 @@ def find(img, song=1, count=CALLS):
     entries = (*tops, None) if len(tops) == 1 and None not in tops else (None,)
     fresh.run(begin)
     starts = (fresh, _held(before)), (machine, _held(before + writes))
-    for start, entry in product(starts, entries):
-        pace = _pace(history, calls, nmi, entry)
-        got = _attempt(*start, entry, handlers, vector, pace, count)
+    paces = [(entry, handlers, vector, _pace(history, calls, nmi, entry)) for entry in entries]
+    return tuple((*start, *pace) for start, pace in product(starts, paces))
+
+
+def find(img, song=1, count=CALLS):
+    """The :class:`Player` of 1-based `song` of a SID without a play address, compared with the
+    machine over `count` calls."""
+    opening = _opening(bytes(img.sid), song, sidlog.devices(img))
+    if isinstance(opening, Player):
+        return opening
+    for attempt in opening:
+        got = _attempt(*attempt, count)
         if got:
             break
     return got
