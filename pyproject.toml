@@ -39,7 +39,7 @@ dependencies = [
 browser = ["playwright"]
 sid = ["pylibresidfp>=0.6.1", "pysidtracker[survey]>=0.80.0", "zstandard"]
 refs = ["deity-informant>=0.93.0"]
-dev = ["pyfixturecache>=0.1.0", "pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.9.0"]
+dev = ["pyfixturecache>=0.1.0", "pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "build", "black", "pylint", "pysayme>=0.15"]
 
 [project.scripts]
 jennings-handler = "jennings_handler.cli:main"
@@ -83,16 +83,9 @@ disable = [
 [tool.pysayme]
 roots = ["jennings_handler", "tests", "tools"]
 behaviour = true
-
-[tool.pysayme.ignore-dists]
-pytest = "test runner: tests call it, they do not reimplement it"
-pytest-xdist = "test runner plugin"
-pytest-cov = "test runner plugin"
-pytest-timeout = "test runner plugin"
-build = "packaging tool, never imported"
-black = "formatter, never imported"
-pylint = "linter, never imported"
-pysayme = "the gate itself"
+strict-roots = true
+strict-reasons = true
+vectorize = true
 
 [tool.setuptools.package-data]
 jennings_handler = ["timeline.html"]
