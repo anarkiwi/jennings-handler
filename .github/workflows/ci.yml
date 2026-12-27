@@ -50,3 +50,13 @@ jobs:
           cd "$RUNNER_TEMP"
           /tmp/wheel/bin/python -I -c "import jennings_handler"
           /tmp/wheel/bin/jennings-handler --help > /dev/null
+
+  ci:
+    if: always()
+    needs: [test, wheel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
