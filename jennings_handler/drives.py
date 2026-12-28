@@ -1,5 +1,5 @@
 """``--drive`` and ``--no-drive``: the disk drives on the serial bus of a run or a debugger
-session, as awhbitahl ``freerun`` takes ``drives=`` (``(unit, model, disk)``, the disk a
+session, as vagrant-moses ``freerun`` takes ``drives=`` (``(unit, model, disk)``, the disk a
 vagrant-moses ``Disk`` or ``MfmDisk``, None an empty drive). A program loaded from a disk image
 has that disk in drive 8 (:func:`chosen`)."""
 
@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import argparse
 
-from awhbitahl.peripherals import MODELS
 from vagrant_moses.images import disks
+from vagrant_moses.peripherals import MODELS
 
 __all__ = ["DEFAULT_UNIT", "MODELS", "UNITS", "chosen", "options", "spec"]
 

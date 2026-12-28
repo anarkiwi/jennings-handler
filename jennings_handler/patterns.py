@@ -3,11 +3,11 @@
 from functools import cache
 
 import numpy as np
-from awhbitahl.copies import MEMORY
 from cloudchaymber.flow.graph import branch_target
 from cloudchaymber.flow.semantics import deps, roles
 from vagrant_moses import regnames
 from vagrant_moses.machine import ACCESS_CHIPS
+from vagrant_moses.copies import MEMORY
 
 from .fetch import RAM, addressing, base as operand, branches, normalize, touches
 

@@ -7,9 +7,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Optional
 
-from awhbitahl import freerun
 from jennings.replay import Checkpoints
-from vagrant_moses import kernal
+from vagrant_moses import freerun, kernal
 from vagrant_moses.machine import Machine
 from vagrant_moses.roms import RomFetchError
 

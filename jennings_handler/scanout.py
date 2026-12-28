@@ -7,8 +7,7 @@ from itertools import groupby
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from awhbitahl import freerun
-from vagrant_moses import memmap, raster, smc, video
+from vagrant_moses import freerun, memmap, raster, smc, video
 
 from .result import address_ranges
 

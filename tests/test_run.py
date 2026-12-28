@@ -5,8 +5,7 @@ import numpy as np
 import pytest
 from asm import assemble
 from awhbitahl import facts as certified
-from awhbitahl import freerun, provenance
-from awhbitahl.peripherals import DriveState
+from awhbitahl import provenance, runfacts
 from awhbitahl.trace import Facts
 from conftest import (
     BASIC,
@@ -22,8 +21,9 @@ from conftest import (
     vsf_chips,
 )
 from darc_cyty import extents as layout
-from vagrant_moses import roms
+from vagrant_moses import freerun, roms
 from vagrant_moses.regnames import lookup
+from vagrant_moses.peripherals import DriveState
 
 import jennings_handler as jh
 from jennings_handler import run
@@ -142,8 +142,7 @@ def test_mixed_extents_are_those_of_the_joined_songs(capsys):
     states = provenance.starts(img.mem.tobytes(), init, run.VOLATILE, accs=[0, 1])
     images = [bytes(s.memory) for s in states]
     parts = [
-        certified.certify([im], play, run.VOLATILE, values=True, calls=[n])
-        for im, n in zip(images, (3, None))
+        runfacts.certify([im], play, run.VOLATILE, calls=[n]) for im, n in zip(images, (3, None))
     ]
     joined = certified.joined(parts, images)
     want = layout.layout(joined, images, [play], run.VOLATILE, lookup).extents()

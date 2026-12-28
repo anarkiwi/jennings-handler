@@ -81,7 +81,7 @@ its name, or a shell pattern of either. A container holding one file needs no `-
 ## `--run`
 
 `--run` runs the program free on a booted C64 (vagrant-moses' machine with the real ROMs,
-interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
+interrupts and I/O), observed by vagrant-moses' `freerun`, before disassembling it:
 
 - **A `.sid`:** for each song (`--song N`, repeatable; default every song), init is called
   with the zero-based song number under the `$01` of its entry. The observation budget is
@@ -93,12 +93,12 @@ interrupts and I/O), observed by awhbitahl's `freerun`, before disassembling it:
 - **A PRG:** from its BASIC `SYS` target, or an `--entry`, for `--frames` frames.
 - **A VICE snapshot:** resumed with its registers and `$00`/`$01`, for `--frames` frames. An
   x64sc snapshot (a `C64SC` one with a `VIC-II` module) also resumes its CIAs, VIC-II, SIDs and
-  REU as the snapshot holds them, PAL or NTSC as its VIC-II is (awhbitahl `freerun.resume`,
+  REU as the snapshot holds them, PAL or NTSC as its VIC-II is (vagrant-moses `freerun.resume`,
   `states` and `stages` with `chips=`, vagrant-moses `vsf.machine`). Any other snapshot resumes
   on a booted C64 with its RAM and registers, and stderr says so:
   `the snapshot has no x64sc chip state: resumed on a booted C64 with its RAM and registers`.
 
-- **A `.crt`:** attached and the C64 reset with it mapped (awhbitahl `freerun` with
+- **A `.crt`:** attached and the C64 reset with it mapped (vagrant-moses `freerun` with
   `cartridge=`), for `--frames` frames from the reset vector's first instruction.
 - **A `.tap`:** in the datasette of a C64 booted to `READY` (`tape=`), PLAY pressed at frame 100
   (`tape_play`), for `--frames` frames from `READY`. Unless `--keys` types something, the run
@@ -184,7 +184,7 @@ saved case and witness to reappear and pass replay.
 For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
 `freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
 memory, its segments and entries kept, so code the run copied, decrypted or unpacked is listed
-decoded at its run address. Its oracle is the run's stages (awhbitahl `freerun.stages`, as
+decoded at its run address. Its oracle is the run's stages (vagrant-moses `freerun.stages`, as
 `--stages` cuts them) through dejennings `end_facts`: each address is decoded with the facts of
 the last stage that executed it, so an earlier generation's opcodes at that address are left
 out (dejennings docs/rules.md, *Stages*). One line on stderr reports the end state:
@@ -213,7 +213,7 @@ D000  A9 02     DD000: LDA #$02  ; loaded at $086F
 Use [`--extract DIR`](extract.md) with `dis --run --stages` to save each cut’s RAM, mappings and execution facts.
 
 `--stages` (with `--run`, on a program that is not a `.sid`) lists the run by generation
-instead: awhbitahl `freerun.stages` cuts the run at each first execution of a byte it wrote,
+instead: vagrant-moses `freerun.stages` cuts the run at each first execution of a byte it wrote,
 and dejennings lists each stage under a `; ==== stageN (c64) ====` heading from its memory at
 the cut and its own facts (dejennings `sections.listings(stages=...)`; docs/rules.md,
 *Stages*). Stage 0 is the load image from the run's entry; each later stage's cut PC is a
@@ -239,7 +239,7 @@ first and certification calls second. `run.documented_calls` returns only the ca
 ### Workers
 
 `--workers N` (default 1) certifies play's distinct song start states in up to N threads at once
-(awhbitahl 0.8.11 `facts.certify(..., values=True, workers=N)`), each holding its own observation and proof
+(awhbitahl `runfacts.certify(..., workers=N)`), each holding its own observation and proof
 state, so N bounds both the threads and the memory they take. `--workers auto` is the number of
 CPUs the process may run on (`os.sched_getaffinity`). The output is the same for every N: the
 states keep their order and songs with the same start state and call count share one task. It
@@ -310,14 +310,14 @@ C000  40 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F  DC000: .byte $40,$41,$42,
 
 `--run`, `--stages`, `where`, `who-writes` and `debug` take inputs, each repeatable, timed in
 frames from the run's start (for a `.sid`, each song's start; for `debug`, the session's
-start), a frame as long as the image's clock makes it (awhbitahl `freerun.frame_cycles`):
+start), a frame as long as the image's clock makes it (vagrant-moses `freerun.frame_cycles`):
 
 | Option | Input |
 |---|---|
 | `--keys FRAME:TEXT` | TEXT typed as PETSCII from FRAME, each key held 3 frames and 3 frames apart, SHIFT as a code needs it; `\r` or `{return}` is RETURN (vagrant-moses `inputs.petscii`, `key_events`) |
 | `--joy FRAME:PORT:DIRS` | joystick PORT (1 or 2) holds DIRS, a comma list of `up`, `down`, `left`, `right` and `fire`, from FRAME on; an empty list releases it |
 | `--restore FRAME` | RESTORE pressed at FRAME and released a frame later |
-| `--freeze FRAME` | the cartridge's freeze button pressed at FRAME (awhbitahl `(frame, "freeze")`); a run of anything but a cartridge refuses it |
+| `--freeze FRAME` | the cartridge's freeze button pressed at FRAME (vagrant-moses `(frame, "freeze")`); a run of anything but a cartridge refuses it |
 
 ```
 jennings-handler who-writes game.prg c000 --keys '50:RUN\r' --joy 200:2:up,fire --joy 210:2:
@@ -348,8 +348,8 @@ jennings-handler dis game.d64 --run --no-drive                       # as if no 
 jennings-handler who-writes game.prg c100 --drive 8:1541:data.d64 --drive 9:1571
 ```
 
-They are awhbitahl's `drives=` on its runs and, in `debug`, attached to the machine before its
-first checkpoint (awhbitahl `peripherals.attach`, vagrant-moses `Machine.attach_drive`). The DOS
+They are `drives=` on vagrant-moses' `freerun` runs and, in `debug`, attached to the machine before its
+first checkpoint (vagrant-moses `peripherals.attach`, `Machine.attach_drive`). The DOS
 ROMs come from vagrant-moses `roms.drive_rom`. A malformed option is an error; a drive the
 library refuses (a unit attached twice, a disk of the wrong kind for its model) is an error of
 the run or the session; without `--run`, `dis`, `xref` and `info` refuse both options.
@@ -358,7 +358,7 @@ What each drive's CPU ran over the run, code a program uploads with `M-W` and ru
 included, is in `run.observe(...).drives[UNIT]` (awhbitahl `Facts.drives`, in the drive's own
 address space). With `--run`, `dis`, `xref` and `info` list each drive that ran code outside
 its DOS ROM in its own address space, under `; ==== driveUNIT (MODEL) ====` after the C64's
-listing (or its stages): the drive's RAM at the run's end (awhbitahl `RunState.drives`) from
+listing (or its stages): the drive's RAM at the run's end (vagrant-moses `RunState.drives`) from
 `$0000` with what the drive ran as the oracle, its I/O registers and job queue named. With
 `--stages` it is listed once, from the end of the run. A `.sid`'s drives are listed from each
 song's end, as `driveUNIT.songN` when several songs run. `--roms` adds the DOS ROM code the drive
@@ -382,12 +382,12 @@ chip state, a cartridge from its reset and a tape from `READY` too; `--entry` is
 cartridge or a tape) and query the run at its cuts. A cut is `end` (the end of the run, or where the
 CPU jammed), `unpacked` (the last stage's cut), `pc=ADDR` (the first execution of ADDR),
 `cycle=N` (the first instruction from cycle N of the run) or `stage=K` (stage K's cut, as
-`--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (awhbitahl
+`--stages` cuts; 0 is the run's start), a number decimal, `0x` or `$` hexadecimal (vagrant-moses
 `freerun.cut`). Both take `--file`, `--base`, `--kind`, `--entry ADDR`, `--frames N`
 (default 3000), the run's inputs (*Inputs to the run*) and drives (*Drives on the serial bus*).
 
 `jennings-handler where IMAGE VALUE... [--text TEXT] [--at CUT]... [--max N]` searches RAM at
-each cut (default `cycle=0` and `end`; awhbitahl `freerun.states`, then `freerun.where`) for the
+each cut (default `cycle=0` and `end`; vagrant-moses `freerun.states`, then `freerun.where`) for the
 value: hex bytes in memory order, or `--text`. Each cut gives one line with its cycle, the pc
 about to execute, the number of hits and the first `--max` (default 32) addresses (or `none`),
 then what is new and gone since the cut before it:
@@ -404,7 +404,7 @@ A cut the run never reaches is `not reached`.
 
 `jennings-handler who-writes IMAGE RANGE [--at CUT] [--log] [--limit N]` names the last writer
 of each byte of RANGE (`ADDR`, `LO-HI` or `LO:HI`, hex, inclusive) up to the cut (default `end`;
-awhbitahl `freerun.who_writes`): its pc, the writer's kind (`cpu`, `cpu_port`, ...), the opcode
+vagrant-moses `freerun.who_writes`): its pc, the writer's kind (`cpu`, `cpu_port`, ...), the opcode
 of a CPU store and the cycle, or that no write changed the byte. `--log` adds every write kept
 (the latest `--limit`, default vagrant-moses' `smc.WATCH_LIMIT`), oldest first, and how many
 were dropped. The host's own writes are not kept.

@@ -1,5 +1,5 @@
 """Facts from running a loaded program, as dejennings takes them: awhbitahl's observed facts of
-the program running free on a C64 with ROMs and interrupts (``awhbitahl.freerun``) as an
+the program running free on a C64 with ROMs and interrupts (``vagrant_moses.freerun``) as an
 ``Oracle`` with its interrupt entries named and their beams as notes, the run's stages and end
 state (``freerun.stages``, ``freerun.states``), each drive that ran code outside its DOS ROM as
 an address space of its own (``RunState.drives``, ``Facts.drives``), where a value lives at the
@@ -21,11 +21,10 @@ import sys
 import dejennings
 import numpy as np
 from awhbitahl import facts as certified
-from awhbitahl import freerun
 from darc_cyty import extents as layout, typed
 from dejennings.space import space
 from vagrant_moses import cartridge as crt
-from vagrant_moses import memmap, vsf
+from vagrant_moses import freerun, memmap, vsf
 from vagrant_moses.regnames import lookup
 from vagrant_moses.roms import RomFetchError
 
@@ -812,7 +811,7 @@ def extents(img, want=(), calls=None, workers=pool.DEFAULT):
     """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
     awhbitahl cannot certify it. ``calls`` maps a song to its play-call count, certified in
-    length mode; a song without one is certified forever, all in one ``facts.certify`` whose
+    length mode; a song without one is certified forever, all in one ``runfacts.certify`` whose
     states each keep their own scope, in up to ``workers`` threads. The scope held goes to
     stderr."""
     init, play = _at(img, "init"), _at(img, "play")
