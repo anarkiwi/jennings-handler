@@ -10,7 +10,7 @@ from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
-from awhbitahl import freerun, peripherals, trace
+from awhbitahl import trace
 from pysidtracker.irqhost import boot, resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
 from pysidtracker.errors import SidError
@@ -18,7 +18,7 @@ from pysidtracker.image import SidImage
 from pysidtracker.roms import RomFetchError, poweron_writes
 from tqdm import tqdm
 from vagrant_moses.machine import Machine
-from vagrant_moses import memmap
+from vagrant_moses import freerun, memmap, peripherals
 
 from . import sidlog
 from .records import InterruptFetches, InterruptRun, InterruptSong

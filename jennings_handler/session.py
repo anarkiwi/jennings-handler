@@ -9,11 +9,10 @@ from __future__ import annotations
 from typing import NamedTuple, Optional
 
 import numpy as np
-from awhbitahl import freerun, peripherals
 from dejennings.space import space as address_space
 from jennings.replay import Checkpoints, Nondeterministic
 from tqdm import tqdm
-from vagrant_moses import binmon, kernal, smc, vsf
+from vagrant_moses import binmon, freerun, kernal, peripherals, smc, vsf
 from vagrant_moses import memmap as mm
 from vagrant_moses import roms as vroms
 from vagrant_moses.machine import Machine

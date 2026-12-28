@@ -2,9 +2,9 @@
 
 from functools import lru_cache
 
-from awhbitahl import freerun, native, provenance
+from awhbitahl import native, provenance
 from jennings.devices.mpu6502 import HOME
-from vagrant_moses import smc
+from vagrant_moses import freerun, smc
 
 from . import sidlog
 from .load import is_ntsc

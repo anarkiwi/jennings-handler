@@ -1,9 +1,9 @@
 """Differential playback of port-selected certificates on the C64."""
 
-from awhbitahl import facts, freerun, native
+from awhbitahl import facts, native
 from cloudchaymber.isa import pointer_bytes
 from jennings.devices.mpu6502 import HOME
-from vagrant_moses import memmap, smc
+from vagrant_moses import freerun, memmap, smc
 
 from . import run, sidlog, song
 from .load import is_ntsc

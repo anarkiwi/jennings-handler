@@ -13,7 +13,7 @@ capability is implemented.
 | D1 | Descent fast by default: prove only the branch sides that change the listing, a flags-only proof tier, a native `semantics.image` | dejennings, cloudchaymber | done (cloudchaymber 0.16.0 native image, table resolution and index-range analysis; dejennings 0.3.3; p99 under 1 s on the HVSC sample, [hvsc.md](hvsc.md)) |
 | D2 | Containers: zip, gz, D64/D71/D81, T64, P00, a TAP's KERNAL files | vagrant-moses `media`, app | done |
 | D2 | CRT cartridges (ROML/ROMH banks) | vagrant-moses `cartridge.read_crt`, app | done (vagrant-moses 0.45.0: a `.crt`, bare or in zip/gz, lists bank 0 as `c64` and each other bank as `romlN`/`romhN`, see P13); done for runs (awhbitahl 0.8.8 `Facts.banks`: `--run` lists each bank with the facts of the starts it ran, bank 0 in the `c64` listing over the end state) |
-| D3 | Run, then disassemble with the observed facts | awhbitahl `freerun`, app `--run` | done |
+| D3 | Run, then disassemble with the observed facts | vagrant-moses `freerun`, app `--run` | done |
 | D4 | Unpacking: run until the program executes bytes it wrote | awhbitahl, dejennings | done (P1, P2: the end state as the image, `--stages`) |
 | D5 | Comments, data types, named extents and labels in a project file; label export (VICE `.vs`, ACME, KickAss) | app, dejennings | done ([project annotations](usage.md#live-disassembly-and-symbols) and VICE, ACME and Kick Assembler exports) |
 | D6 | KickAss, 64tass and ca65 output, each round trip proven in CI | dejennings | [done](usage.md#source-dialects) in 0.8.0 |

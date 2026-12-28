@@ -1,5 +1,5 @@
 """``--workers``: how many threads certify play's start states at once, and the certification
-that takes them (awhbitahl's ``facts.certify`` ``workers``, docs/usage.md#workers)."""
+that takes them (awhbitahl's ``runfacts.certify`` ``workers``, docs/usage.md#workers)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import os
 from functools import lru_cache
 
 import numpy as np
-from awhbitahl import facts, bankmap, freerun, runfacts
-from vagrant_moses import memmap
+from awhbitahl import facts, bankmap, runfacts
+from vagrant_moses import freerun, memmap
 
 __all__ = ["DEFAULT", "certify", "count", "options"]
 
@@ -48,14 +48,14 @@ def options(group):
 
 
 def certify(images, play, volatile, calls, workers=DEFAULT):
-    """``awhbitahl.facts.certify(images, play, volatile, values=True, calls=calls)``, its
+    """``awhbitahl.runfacts.certify(images, play, volatile, calls=calls)``, its
     start states certified in up to ``workers`` threads.
 
     Raises:
       awhbitahl.facts.Unproven: no proof makes the facts of some state exact.
     """
     try:
-        got = facts.certify(images, play, volatile, values=True, calls=calls, workers=workers)
+        got = runfacts.certify(images, play, volatile, calls=calls, workers=workers)
     except facts.Unproven:
         pass
     else:

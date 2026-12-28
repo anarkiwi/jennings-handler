@@ -1,7 +1,7 @@
 import argparse
 
 import pytest
-from awhbitahl import freerun
+from vagrant_moses import freerun
 from vagrant_moses import inputs as vm
 
 from jennings_handler import inputs

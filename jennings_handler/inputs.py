@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from awhbitahl import freerun
+from vagrant_moses import freerun
 from vagrant_moses import inputs as vm
 
 __all__ = [
@@ -148,6 +148,6 @@ def cycles(events, ntsc, start=0):
 
 
 def scheduled(events, ntsc):
-    """``events`` timed in frames as awhbitahl's ``freerun`` takes them: a freeze in frames,
+    """``events`` timed in frames as vagrant-moses' ``freerun`` takes them: a freeze in frames,
     every other event in machine cycles (:func:`cycles`)."""
     return [e if e[1] == "freeze" else cycles([e], ntsc)[0] for e in events]
