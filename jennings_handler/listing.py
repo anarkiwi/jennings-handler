@@ -1,4 +1,4 @@
-"""Static 6502 listing for awhbitahl's coverage reporting: dejennings' recursive descent from
+"""Static 6502 coverage listing from dejennings' recursive descent from
 entry points and the code a run executed, each instruction on its own source line, with a
 ``.jcov`` sidecar."""
 
@@ -6,11 +6,11 @@ import dataclasses
 
 import dejennings as dj
 import numpy as np
-from cloudchaymber import masks
-from cloudchaymber.vsa.resolve import split_table
+from deity_informant_analysis import masks
+from deity_informant_analysis.vsa.resolve import split_table
 
-from awhbitahl.coverage import EXEC, READ, WRITE
-from awhbitahl.coverage.plugin import save_sidecar
+from deity_informant_evidence.coverage import EXEC, READ, WRITE
+from deity_informant_evidence.coverage.plugin import save_sidecar
 
 __all__ = ["Listing", "descended", "facts_oracle", "oracle"]
 
@@ -38,7 +38,7 @@ def oracle(cov):
 
 
 def facts_oracle(facts):
-    """The :class:`dejennings.Oracle` of observed :class:`awhbitahl.trace.Facts`: executed
+    """The :class:`dejennings.Oracle` of observed ``trace.Facts``: executed
     starts, edges, fetched opcodes per start, data addresses per ``(pc, store)`` and
     interrupt entries, named by kind where ``facts.entries`` is ``{pc: kind}``."""
     return dj.Oracle(
@@ -63,7 +63,7 @@ def descended(mem, entries, cov=None, ranges=(), resolve=False, tables=(), names
     for t in tables:
         words, cells = split_table(m, *t)
         roots.update({w: "table" for w in words.tolist() if w not in roots})
-        extents += [dj.Extent(lo, lo + n) for lo, n in masks.runs(masks.mask(at=cells))]
+        extents += [dj.Extent(lo, lo + n) for lo, n in masks.runs(masks.mask(at=cells, size=65536))]
     image = m
     if ranges:
         image = dj.Image(mem=m)
@@ -116,7 +116,8 @@ def _transitions(lst, facts):
 
 class Listing:
     """``source`` text with ``lines`` [[line, address]], static ``arcs`` [[from, to]] and
-    ``transitions`` [[address, flag, from, to]] (see ``awhbitahl.coverage.plugin``)."""
+    ``transitions`` [[address, flag, from, to]] (see ``deity_informant_evidence.coverage.plugin``).
+    """
 
     __slots__ = ("source", "lines", "arcs", "transitions", "resolved")
 

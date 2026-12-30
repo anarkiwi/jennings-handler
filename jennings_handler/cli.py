@@ -64,7 +64,7 @@ class Front(FrontEnd):
             "--run",
             action="store_true",
             help="run the program first on a C64 with ROMs and interrupts; its observed facts "
-            "are the oracle (a .sid also gets darc-cyty extents of play's certified facts), and "
+            "are the oracle (a .sid also gets table extents for certified play), and "
             "a program that is not a .sid is listed from the run's end state, reported on stderr; "
             "a drive that ran code outside its DOS ROM is listed in its own address space; a .crt "
             "runs from its reset, each bank listed with its own facts, and a .tap from READY in "

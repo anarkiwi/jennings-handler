@@ -43,7 +43,7 @@ image from [deity-informant](https://github.com/anarkiwi/deity-informant/blob/ma
 Omit `--c` to generate the other artifacts without LLVM.
 
 ```sh
-pip install 'jennings-handler[sid,refs]'
+pip install 'jennings-handler[sid]'
 python -m jennings_handler.digi_refs --hvsc /path/to/C64Music --output build/examples --c
 ```
 

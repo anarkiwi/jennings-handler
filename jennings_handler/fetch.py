@@ -4,10 +4,10 @@ from functools import cache
 
 import dejennings
 import numpy as np
-from cloudchaymber import isa
-from cloudchaymber.flow.graph import LEN
-from cloudchaymber.flow.memory import INDEXED
-from cloudchaymber.flow.semantics import INDIRECT, roles
+from deity_informant_6502 import isa
+from deity_informant_analysis.flow.graph import LEN
+from deity_informant_analysis.flow.memory import INDEXED
+from deity_informant_analysis.flow.semantics import INDIRECT, roles
 from vagrant_moses import cartridge
 from vagrant_moses.machine import ACCESS_CHIPS
 

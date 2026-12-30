@@ -2,7 +2,7 @@
 
 from heapq import merge
 
-from awhbitahl.components import MAX_CYCLES
+from deity_informant_evidence.components import MAX_CYCLES
 from vagrant_moses import freerun, kernal, memmap, peripherals
 from vagrant_moses.machine import Machine, NativeSid
 

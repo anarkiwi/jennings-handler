@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass
 from functools import partial
-from awhbitahl import facts, native, provenance, synth, trace, synthdomain
-from cloudchaymber import frontier
-from darc_cyty import cells, extents
+from deity_informant_evidence import facts, native, provenance, synth, trace, synthdomain
+from deity_informant_analysis import frontier
+from deity_informant.memory_adapter import extents
+from deity_informant_memory import cells
 from vagrant_moses.regnames import lookup
 from . import mapped, reducecost, run, song
 from . import workers as pool

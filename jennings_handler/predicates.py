@@ -3,7 +3,7 @@
 from functools import lru_cache
 import time
 
-from awhbitahl import facts
+from deity_informant_evidence import facts
 
 from .reducecost import Caps, measure
 

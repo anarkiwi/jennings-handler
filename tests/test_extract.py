@@ -4,7 +4,7 @@ import json
 
 import pytest
 from asm import assemble
-from awhbitahl.trace import Facts
+from deity_informant_evidence.trace import Facts
 from conftest import run_cli, prg
 from jennings import acme
 from test_media import magic_desk

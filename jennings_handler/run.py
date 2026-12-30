@@ -1,10 +1,10 @@
-"""Facts from running a loaded program, as dejennings takes them: awhbitahl's observed facts of
+"""Observed facts from running a loaded program. Dejennings consumes the facts of
 the program running free on a C64 with ROMs and interrupts (``vagrant_moses.freerun``) as an
 ``Oracle`` with its interrupt entries named and their beams as notes, the run's stages and end
 state (``freerun.stages``, ``freerun.states``), each drive that ran code outside its DOS ROM as
 an address space of its own (``RunState.drives``, ``Facts.drives``), where a value lives at the
 run's cuts (``freerun.where``), who writes a range (``freerun.who_writes``), a VICE snapshot
-resumed with its chip state, and darc-cyty's presentation extents of play's certified facts as
+resumed with its chip state, and presentation extents for certified play as
 ``Extent``\\ s. Every run takes input events and disk drives on its serial bus
 (:mod:`jennings_handler.inputs`, :mod:`jennings_handler.drives`); a cartridge runs attached from
 its reset, each bank's code with its own facts (:func:`banked`), and a tape runs in the
@@ -20,8 +20,8 @@ import sys
 
 import dejennings
 import numpy as np
-from awhbitahl import facts as certified
-from darc_cyty import extents as layout, typed
+from deity_informant_evidence import facts as certified
+from deity_informant.memory_adapter import extents as layout, typed
 from dejennings.space import space
 from vagrant_moses import cartridge as crt
 from vagrant_moses import freerun, memmap, vsf
@@ -228,7 +228,7 @@ def interrupt_fetches(img, *, calls=None, seconds=None, workers=1, progress=Fals
 
 
 def observe(img, frames, want=(), progress=False, inputs=(), drives=(), end=False):
-    """awhbitahl's observed facts (``trace.Facts``) of ``img`` running free for ``frames``
+    """Observed facts (``trace.Facts``) of ``img`` running free for ``frames``
     frames (an integer or a song-to-count mapping): a ``.sid``'s init per song then play
     paced by the song's video or CIA clock under the driver's banking, a
     snapshot from its RAM and registers, else from :func:`entry` as ``SYS`` enters it.
@@ -703,7 +703,7 @@ def drive_spaces(facts, ends, drives=()):
 
 
 def oracle(facts):
-    """The dejennings ``Oracle`` of observed ``facts`` (awhbitahl ``facts_oracle``)."""
+    """The dejennings ``Oracle`` of observed ``facts``."""
     return facts_oracle(facts)
 
 
@@ -808,9 +808,9 @@ def certified_layout(img, counts, workers=pool.DEFAULT):
 
 
 def extents(img, want=(), calls=None, workers=pool.DEFAULT):
-    """``dejennings.Extent``\\ s of darc-cyty's presentation extents of play's certified facts
+    """``dejennings.Extent``\\ s of presentation extents for certified play
     from each song's start state, or ``[]`` with the reason on stderr when there is no play or
-    awhbitahl cannot certify it. ``calls`` maps a song to its play-call count, certified in
+    certification fails. ``calls`` maps a song to its play-call count, certified in
     length mode; a song without one is certified forever, all in one ``runfacts.certify`` whose
     states each keep their own scope, in up to ``workers`` threads. The scope held goes to
     stderr."""

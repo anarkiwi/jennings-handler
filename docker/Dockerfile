@@ -26,14 +26,17 @@ print('\n'.join(p['dependencies'] + [dep for extra in ('dev', 'sid', 'refs') for
     && pip install --no-cache-dir -r /requirements.txt
 
 FROM deps AS roms
-ENV VAGRANT_MOSES_ROMCACHE=/roms
+ENV VAGRANT_MOSES_ROMCACHE=/cache/roms PYSID_TUNECACHE=/cache
 RUN python -c "from vagrant_moses import roms; \
-[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', *roms.DRIVE_ROMS)]"
+[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', 'poweron', *roms.DRIVE_ROMS)]"
 
 FROM roms AS fixtures
 ENV FIXTURECACHE_DIR=/fixtures
 COPY fixtures.toml .
-RUN fixturecache fetch fixtures.toml
+RUN python -c "from fixturecache import Cache, Manifest; \
+    fixtures = Manifest.load('fixtures.toml'); cache = Cache(); \
+    [cache.resolve(fixtures[name]) for name in ('defmon', 'sentinel')]"
+ENV FIXTURECACHE_OFFLINE=1
 
 FROM fixtures AS test
 ARG LLVM_VERSION=22
@@ -49,4 +52,4 @@ COPY --from=exomizer /exomizer/src/exomizer /usr/local/bin/exomizer
 COPY --from=exomizer /pu/pucrunch /bb/b2/b2 /ts/tscrunch /usr/local/bin/
 COPY . .
 RUN pip install --no-cache-dir --no-deps -e .
-CMD ["./check.sh", "--fixture-required"]
+CMD ["./check.sh", "--fixture-required", "-m", "not local_hvsc"]

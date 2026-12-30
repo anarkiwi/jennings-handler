@@ -2,9 +2,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from awhbitahl.coverage import CoverageMPU
-from awhbitahl.coverage.elf import load_elf
-from cloudchaymber.vm import PcodeMPU as MPU
+from deity_informant_evidence.coverage import CoverageMPU
+from deity_informant_evidence.coverage.elf import load_elf
+from deity_informant_6502.vm import PcodeMPU as MPU
 from jennings.assembler import Assembler
 
 from jennings_handler.listing import Listing

@@ -4,8 +4,8 @@ import functools
 
 import numpy as np
 import zstandard
-from awhbitahl import provenance
-from awhbitahl.components import MAX_CYCLES
+from deity_informant_evidence import provenance
+from deity_informant_evidence.components import MAX_CYCLES
 from pypsid import parse_sid_header
 from pysidtracker.emu import SidWriteLog, set_iomap, wire_mpu
 from pysidtracker.errors import SidError

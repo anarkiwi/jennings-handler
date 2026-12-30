@@ -2,8 +2,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from awhbitahl.coverage import CoverageMPU, call
-from awhbitahl.coverage.elf import load_elf
+from deity_informant_evidence.coverage import CoverageMPU, call
+from deity_informant_evidence.coverage.elf import load_elf
 from conftest import PLAYER, PLAYER_LOAD, TABLE
 
 from jennings_handler import sites

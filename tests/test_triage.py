@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from awhbitahl.factsources import Sources
+from deity_informant_evidence.factsources import Sources
 from conftest import PLAYER, sid
 
 from jennings_handler import load_bytes, proof, run, triage

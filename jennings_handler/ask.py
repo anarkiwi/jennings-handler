@@ -8,7 +8,7 @@ import subprocess
 import time
 
 import dejennings
-from awhbitahl import facts
+from deity_informant_evidence import facts
 
 from . import drives, inputs, predicates, proof, query, run, workers
 from .options import frames_option

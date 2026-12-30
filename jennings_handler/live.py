@@ -9,7 +9,7 @@ from pathlib import Path
 
 import dejennings
 import numpy as np
-from cloudchaymber.flow.graph import LEN
+from deity_informant_analysis.flow.graph import LEN
 from dejennings.decode import operand_text
 from dejennings.space import space as address_space
 from dejennings.debug_symbols import read_names

@@ -4,7 +4,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 import numpy as np
-from cloudchaymber.isa import OPCODES, length
+from deity_informant_6502.isa import OPCODES, length
 
 from .reducecost import ADDR, STORE
 

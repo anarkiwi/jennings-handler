@@ -3,7 +3,7 @@
 from types import SimpleNamespace as NS
 
 import pytest
-from awhbitahl import facts
+from deity_informant_evidence import facts
 
 from conftest import sid
 from jennings_handler import predicates

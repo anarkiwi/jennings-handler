@@ -10,7 +10,7 @@ from itertools import product
 from types import SimpleNamespace
 
 import numpy as np
-from awhbitahl.components import MAX_CYCLES
+from deity_informant_evidence.components import MAX_CYCLES
 from jennings.devices.mpu6502 import MPU
 from jennings.memory import ObservableMemory
 from vagrant_moses import memmap

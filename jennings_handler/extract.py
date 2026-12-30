@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from cloudchaymber.flow.graph import LEN
+from deity_informant_analysis.flow.graph import LEN
 from tqdm import tqdm
 
 from . import fetch, media, payload, run

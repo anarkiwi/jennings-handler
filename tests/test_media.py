@@ -7,7 +7,7 @@ import json
 import dejennings
 import pytest
 from asm import assemble
-from awhbitahl.trace import Facts
+from deity_informant_evidence.trace import Facts
 from conftest import BASIC, gz, prg, run_cli, sid, zipped
 from vagrant_moses import cartridge as C
 from vagrant_moses import roms, tape
@@ -204,7 +204,7 @@ def test_a_zip_lists_its_crt_whole_and_its_tapes_files(write):
 
 
 def mapped(port, bank, exrom=True, game=False, ram=False):
-    """A packed trace mapping (awhbitahl ``Facts.banks``, vagrant-moses ``cartridge.mapping``)."""
+    """A packed trace mapping (``Facts.banks``, vagrant-moses ``cartridge.mapping``)."""
     return port | exrom << 3 | game << 4 | ram << 5 | 64 | bank << 7
 
 

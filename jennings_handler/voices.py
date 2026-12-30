@@ -3,9 +3,9 @@
 from collections import defaultdict
 
 import networkx as nx
-from cloudchaymber.flow.graph import copies
-from cloudchaymber.isa import OPCODES
-from darc_cyty.extents import Program
+from deity_informant_analysis.flow.graph import copies
+from deity_informant_6502.isa import OPCODES
+from deity_informant.memory_adapter.extents import Program
 from vagrant_moses import memmap
 from vagrant_moses.regnames import SID_VOICE_FIELDS, lookup
 
@@ -105,8 +105,8 @@ def evidence(facts, image, *, layout=None):
     else:
         sites, writers = _stores(facts.accesses)
         program = (
-            layout.P
-            if layout is not None and layout.P.f is facts
+            layout.context
+            if layout is not None and layout.context.f is facts
             else Program(
                 facts,
                 [image],
@@ -164,7 +164,7 @@ def _control(graph, stores):
 
 
 def explain(query, layout, counts):
-    report = evidence(layout.P.f, layout.P.mem, layout=layout)
+    report = evidence(layout.context.f, layout.context.mem, layout=layout)
     sources = defaultdict(list)
     for row in memory.sites(layout):
         if not row["store"]:
@@ -196,7 +196,9 @@ def explain(query, layout, counts):
                 )
     stores = {s["pc"] for group in report["families"] for s in group["stores"]}
     report["routines"], report["loops"] = (
-        _control(layout.P.graph, stores) if stores and layout.P.f.banks is None else ([], [])
+        _control(layout.context.graph, stores)
+        if stores and layout.context.f.banks is None
+        else ([], [])
     )
     for loop in report["loops"]:
         lines.append(f'loop ${loop["latch"]:04X} back to ${loop["header"]:04X}')

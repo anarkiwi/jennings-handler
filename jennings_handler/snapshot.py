@@ -14,7 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 
-from awhbitahl import facts, factsdiff
+from deity_informant_evidence import facts, factsdiff
 from dejennings import cli
 
 from . import accessfile, proof, run, triage
@@ -22,7 +22,10 @@ from .records import InterruptRun, ProgramRun, typed
 from .load import load
 from .result import address_ranges
 
-_LIBS = "awhbitahl darc-cyty cloudchaymber dejennings pypsid vagrant-moses jennings numpy"
+_LIBS = (
+    "deity-informant deity-informant-ir deity-informant-evidence deity-informant-memory "
+    "deity-informant-6502 deity-informant-analysis dejennings pypsid vagrant-moses jennings numpy"
+)
 _FIELDS = "entry form kind closed calls scope claim exact"
 
 
@@ -182,19 +185,19 @@ class _Reader(pickle.Unpickler):
             "jennings_handler.scanout": "Evidence",
             "vagrant_moses.raster": "Raster",
             "vagrant_moses.memmap": "Video",
-            "awhbitahl.trace": "Facts",
-            "awhbitahl.facts": "Facts",
             "vagrant_moses.freerun": "WhoWrites",
-            "awhbitahl.provenance": "State",
-            "awhbitahl.synth": "Synthesized Run Side",
-            "awhbitahl.synthresult": "Synthesized Run Side",
-            "awhbitahl.synthexplain": "Evidence Explanation",
-            "darc_cyty.extents": "Layout Program Table Flow Overrun",
-            "darc_cyty.layout": "Layout Overrun",
-            "darc_cyty.partition": "Table",
-            "darc_cyty.program": "Program Flow",
-            "cloudchaymber.flow.graph": "Graph",
-            "cloudchaymber.ranges": "Range",
+            "deity_informant_evidence.core.observation": "Facts",
+            "deity_informant_evidence.core.proof": "Facts",
+            "deity_informant_evidence.core.origins": "State",
+            "deity_informant_evidence.core.records": "Synthesized Run Side Evidence",
+            "deity_informant_evidence.synthexplain": "Explanation",
+            "deity_informant.memory_adapter.extents": "Program",
+            "deity_informant_memory.layout": "Layout Overrun",
+            "deity_informant_memory.partition": "Table",
+            "deity_informant_memory.program": "Program Flow Range Instruction Access Transfer",
+            "deity_informant_ir": "Site Address",
+            "deity_informant_analysis.flow.graph": "Graph",
+            "deity_informant_analysis.ranges": "Range",
         }
         if name not in allowed.get(module, "").split():
             raise pickle.UnpicklingError(f"unsupported snapshot type {module}.{name}")

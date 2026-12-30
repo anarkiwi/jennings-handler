@@ -1,8 +1,6 @@
-"""jennings-handler: the C64 reverse-engineering app. It loads any C64 file, runs it for facts
-and disassembles it, composing dejennings, jennings, pypsid, vagrant-moses, awhbitahl and
-darc-cyty."""
+"""Load, trace and disassemble C64 programs."""
 
 from .load import load, load_bytes, members, sid_image
 
 __all__ = ["load", "load_bytes", "members", "sid_image"]
-__version__ = "0.45.2"
+__version__ = "0.52.0"

@@ -13,7 +13,7 @@ import sys
 
 import dejennings as dj
 import numpy as np
-from awhbitahl import runfacts
+from deity_informant_evidence import runfacts
 
 
 def _hex(text):
@@ -22,7 +22,7 @@ def _hex(text):
 
 def accesses(state, pc, calls):
     """The sorted access keys (``pc << 17 | store << 16 | address``) of the first ``calls``
-    calls of ``pc`` from ``state``, as awhbitahl's length mode observes them."""
+    calls of ``pc`` from ``state``, as deity_informant_evidence's length mode observes them."""
     got = runfacts.certify([bytes(state)], pc, (), calls=calls).accesses
     keys = [q << 17 | int(store) << 16 | a for (q, store), at in got.items() for a in at]
     return np.unique(np.asarray(keys, dtype=np.int64))

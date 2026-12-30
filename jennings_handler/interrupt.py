@@ -10,7 +10,7 @@ from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
-from awhbitahl import trace
+from deity_informant_evidence import trace
 from pysidtracker.irqhost import boot, resolve_ntsc, host_cadence
 from pysidtracker.cadence import TriggerSource
 from pysidtracker.errors import SidError

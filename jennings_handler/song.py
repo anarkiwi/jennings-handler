@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from awhbitahl import native, provenance
+from deity_informant_evidence import native, provenance
 from jennings.devices.mpu6502 import HOME
 from vagrant_moses import freerun, smc
 

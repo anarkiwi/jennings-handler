@@ -17,6 +17,13 @@ def test_save_diff_restore(write, capsys, tmp_path):
             capsys, "dis", path, "--run", "--save", str(directory), "--frames", "9"
         )
         assert status == 0, err
+        versions = json.loads((directory / "stamp.json").read_text())["versions"]
+        assert {
+            "deity-informant-memory",
+            "deity-informant-evidence",
+            "deity-informant-6502",
+            "deity-informant-analysis",
+        } <= versions.keys()
         assert (directory / "listing.s").read_text() == out
         assert json.loads((directory / "because.json").read_text())["4131"]["object"][0] == 4128
     assert run_main(capsys, "why", str(a), "1023", "--expect", "song")[0] == 0
