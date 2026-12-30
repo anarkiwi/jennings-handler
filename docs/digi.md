@@ -37,9 +37,9 @@ settings, not recovered original PCM amplitudes.
 
 ## Rebuild references
 
-For `--c`, put LLVM 22's `mlir-opt`, `mlir-translate` and `opt` on PATH
-or build the `di-mlir`
-image from [deity-informant](https://github.com/anarkiwi/deity-informant/blob/main/docker/mlir.Dockerfile).
+For `--c`, [install the LLVM tools](https://github.com/anarkiwi/deity-informant/blob/main/docs/cgen.md#llvm-tools)
+with LLVM 22's `mlir-opt`, `mlir-translate`, `opt` and DI's `di-state` on PATH.
+Rebuild `di-state` from the installed wheel after upgrading deity-informant.
 Omit `--c` to generate the other artifacts without LLVM.
 
 ```sh

@@ -38,7 +38,7 @@ RUN python -c "from fixturecache import Cache, Manifest; \
     [cache.resolve(fixtures[name]) for name in ('defmon', 'sentinel')]"
 ENV FIXTURECACHE_OFFLINE=1
 
-FROM fixtures AS test
+FROM fixtures AS llvm
 ARG LLVM_VERSION=22
 RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
@@ -47,6 +47,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/llvm-${LLVM_VERSION}/bin:${PATH}"
 RUN mlir-opt --version && mlir-translate --version && opt --version
+
+FROM llvm AS analyzer
+RUN apt-get update && apt-get install -y --no-install-recommends g++ llvm-${LLVM_VERSION}-dev
+RUN src=$(python -c 'from importlib.resources import files; print(files("deity_informant") / "_llvm")') \
+    && LLVM_CONFIG=llvm-config-${LLVM_VERSION} sh "$src/build-di-state.sh" /di-state
+
+FROM llvm AS test
+COPY --from=analyzer /di-state /usr/local/bin/
+RUN python -c 'from deity_informant.cgen import mlir; assert mlir.runner() == []'
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=exomizer /exomizer/src/exomizer /usr/local/bin/exomizer
 COPY --from=exomizer /pu/pucrunch /bb/b2/b2 /ts/tscrunch /usr/local/bin/
