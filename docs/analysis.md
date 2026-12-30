@@ -28,7 +28,7 @@ or repeat search. `--workers N` certifies the songs in up to N threads
 a cell query to get its values across play.
 
 A side is taken by a song, closed by a synthetic run, proven unreachable or open.
-A side query on a side that is not taken adds awhbitahl's explanation of it
+A side query on a side that is not taken adds deity-informant-evidence's explanation of it
 (`synth.explain(got, branch, target)`, one `synthexplain.Explanation` from the search's
 record in `Synthesized.evidence` and the side's operands): how its search ended where that
 differs from the outcome, what decides it (`decided by the branch BEQ at $100F: Z=1 at
@@ -72,7 +72,8 @@ A saved run retains its original song selection and proof scope.
 Banked proofs separate accesses by CPU port mapping and resolve registers only
 when I/O is visible. They omit flat table, flow and instruction patch inferences.
 
-Python consumers can reuse a detected C64 `darc_cyty.extents.Layout` directly.
+Python consumers can reuse a C64 layout returned by `run.certified_layout`.
+Its `context` carries the machine program and certificate for access reports.
 The report contains plain JSON values and requires no C generation.
 
 ```python
@@ -103,7 +104,7 @@ Use `voices` to find stores to the same SID field on multiple voices.
 A family records each original PC, bus address, canonical register and
 zero-based voice. An indexed family uses one indexed store. A patched family
 writes the operand of an absolute store. Copied stores need matching code
-identified by cloudchaymber's instruction graph. Three unrelated writes to
+identified by the instruction graph from deity-informant-analysis. Three unrelated writes to
 registers seven bytes apart are insufficient.
 
 For flat play layouts, `sources` gives load sites that can reach a family,
@@ -328,7 +329,20 @@ routine tried is waited for at the pace its calls had when the machine was first
 Finding a song again, as for another `count`, starts from the same first watch: that of the last
 `OPENINGS` songs is kept, by the file's bytes, the song and the SIDs' addresses and models.
 
-`tests/test_player.py` checks it on tunes of each kind, which `fixtures.toml` pins.
+### Local library tests
+
+`tests/test_player.py` checks each kind against the local library pinned in `fixtures.toml`.
+Before merging, require both the GitHub test suite and the offline corpus check below.
+Set `FIXTURECACHE_SOURCES` to an existing HVSC directory and `C64_ROMS` to
+the directory with the verified C64 ROMs and power-on data.
+The offline check verifies each input hash and fails on missing fixtures.
+
+```sh
+tools/check_hvsc.sh
+```
+
+The CI container runs the remaining tests with required program fixtures and the same
+coverage threshold. Its test stage uses an offline fixture cache.
 
 ## Snapshots
 
@@ -344,7 +358,7 @@ digests, observed and certified facts, side outcomes, memory layout, cell classi
 byte explanations and a full listing. The pickles keep synth's evidence and its side
 explanations, so `why` on a saved run explains a side as the run did. For programs without a SID play routine the
 proof-specific records are empty. Keep the pickle files for `why` on the same installation.
-Use only trusted snapshots. The portable comparison uses JSON and the listing even
+Use only trusted snapshots. Regenerate saved Python objects after migrating providers. The portable comparison uses JSON and the listing even
 when pickle files are missing. Exit status is 0 for equal stages, 1 for a difference
 and 2 for invalid input. The input hash and installation versions describe the run
 and do not count as stage differences.
@@ -352,7 +366,7 @@ and do not count as stage differences.
 ### Comparing existing analyses in Python
 
 `jennings_handler.triage` also accepts results produced by another caller of
-awhbitahl and darc-cyty. Save the resulting dictionaries as JSON to compare
+deity-informant-evidence and deity-informant-memory. Save the resulting dictionaries as JSON to compare
 analyses without replaying the tune.
 
 ```python
@@ -376,7 +390,7 @@ rows from `tables(addr)` for matching load PCs, with the address in `addr`.
 The keys include synthetic stores omitted from the join.
 
 `song` is certified Facts. The synthetic result, JSON scope and dispatch
-tables are optional. Pass an awhbitahl `Sources` instance as the second
+tables are optional. Pass a deity-informant-evidence `Sources` instance as the second
 argument to `Evidence` for individual run contributors. Compare two reports
 with `elements_diff(old["song"], new["song"])` and `synth_diff(old, new)`.
 Use `memory_diff` on two models to locate changes to objects, overruns,

@@ -3,7 +3,7 @@
 from dataclasses import replace
 import json
 import pytest
-from awhbitahl import facts
+from deity_informant_evidence import facts
 from jennings import acme
 from conftest import run_cli, sid
 from tools import check_banked

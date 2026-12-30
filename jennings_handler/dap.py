@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Event, Lock
 
 import dejennings
-from cloudchaymber.flow.graph import LEN
+from deity_informant_analysis.flow.graph import LEN
 
 from . import debug, drives, dap_source, debug_replay, options
 from .session import condition

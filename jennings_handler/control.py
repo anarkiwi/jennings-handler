@@ -3,10 +3,10 @@
 from collections import defaultdict
 
 import dejennings
-from cloudchaymber.flow.graph import store_bytes
-from cloudchaymber.frontier import unreachable_static
-from cloudchaymber.vsa import TOP8, bits, is_single
-from cloudchaymber.vsa.resolve import replay
+from deity_informant_analysis.flow.graph import store_bytes
+from deity_informant_analysis.frontier import unreachable_static
+from deity_informant_analysis.vsa import TOP8, bits, is_single
+from deity_informant_analysis.vsa.resolve import replay
 from dejennings.model import flow_edges
 from dejennings.space import space
 from dejennings.values import chain

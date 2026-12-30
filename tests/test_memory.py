@@ -156,7 +156,10 @@ def test_memory_requires_player(write):
 
 def test_layout_without_synthetic_branch_search(write):
     path = write("alt.sid", sid(play=0x1001, image=bytes.fromhex("60 ad1010 f003 8d00d4 60")))
-    with patch("awhbitahl.synth.synth", side_effect=AssertionError("unexpected branch search")):
+    with patch(
+        "deity_informant_evidence.synth.synth",
+        side_effect=AssertionError("unexpected branch search"),
+    ):
         report = _memory(path)
     assert all(not row["store"] for row in report["sites"])
     assert report["sites"][0]["addresses"] == [0x1010]

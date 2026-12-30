@@ -5,7 +5,7 @@ jennings-handler dis game.prg --run --frames 100 --stages --extract cuts > listi
 ```
 
 Choose a new directory. Each [stage](usage.md#--run) gets a raw 64 KiB
-physical C64 RAM image and a JSON file of observed awhbitahl facts.
+physical C64 RAM image and a JSON file of observed deity-informant-evidence facts.
 The command writes `manifest.json` last. An interrupted export can leave
 partial files in the directory.
 
@@ -59,7 +59,7 @@ or the end of the run. All addresses and times are decimal integers.
 - `changed_code` intersects `executed_ram` with `changed`. This excludes
   unrelated writes such as screen updates. Code bytes can change again
   during the stage, so the cut image may differ from later fetches.
-- `facts` names the stage's `awhbitahl.trace.Facts` file. Load it with
+- `facts` names the stage's `deity_informant_evidence.trace.Facts` file. Load it with
   `Facts.loads(path.read_text())` to inspect executed addresses, interrupt
   entries, per-instruction bank mappings and copy sites.
 - `copies` lists observed transfers during this stage as

@@ -1,16 +1,16 @@
 """Portable records and structural changes from an existing play analysis."""
 
-from awhbitahl import facts, synth
-from awhbitahl.factsources import element
-from darc_cyty import cells
-from darc_cyty.because import because
+from deity_informant_evidence import facts, synth
+from deity_informant_evidence.factsources import element
+from deity_informant_memory import cells
+from deity_informant_memory.because import because
 from tqdm import tqdm
 
 _FIELDS = "entry form kind closed calls scope claim cost exact".split()
 
 
 def listed(got, *, numeric=True):
-    """Sorted JSON rows grouped by awhbitahl element kind."""
+    """Sorted JSON rows grouped by deity_informant_evidence element kind."""
     if got is None:
         return None
     rows = facts.elements(got)
@@ -129,7 +129,7 @@ def strongest(origins):
 
 
 class Evidence:
-    """Query a JSON summary with optional awhbitahl Sources for per-run evidence."""
+    """Query a JSON summary with optional deity_informant_evidence Sources for per-run evidence."""
 
     def __init__(self, report, sources=None):
         self.sources = sources

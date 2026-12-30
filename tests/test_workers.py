@@ -5,7 +5,7 @@ import os
 import re
 
 import pytest
-from awhbitahl import provenance, runfacts
+from deity_informant_evidence import provenance, runfacts
 from conftest import VARIED, run_cli, sid, songlengths
 
 import jennings_handler as jh
@@ -24,7 +24,7 @@ def test_count_is_a_positive_integer_or_auto():
 
 
 @pytest.mark.parametrize("calls", [[None] * SONGS, [3, None, 5], [2, 2, 7]])
-def test_certify_is_awhbitahls_valued_certify(calls):
+def test_certify_matches_valued_certification(calls):
     img = jh.sid_image(sid(songs=SONGS, image=VARIED))
     init, play = run._at(img, "init"), run._at(img, "play")  # pylint: disable=protected-access
     states = provenance.starts(img.mem.tobytes(), init, run.VOLATILE, accs=range(SONGS))
@@ -36,7 +36,7 @@ def test_certify_is_awhbitahls_valued_certify(calls):
 
 
 def settled(got):
-    """``run_cli``'s ``got`` without awhbitahl's progress bars, whose rates vary by run."""
+    """``run_cli``'s ``got`` without progress bars, whose rates vary by run."""
     code, out, err = got
     lines = (line.rsplit("\r", 1)[-1] for line in err.split("\n"))
     return code, out, [line for line in lines if not re.search(r"\d+%\|", line)]

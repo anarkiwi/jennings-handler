@@ -1,7 +1,7 @@
 """Test helpers: programs assembled into an MPU, run to an address, and coverage.py data."""
 
 import coverage
-from cloudchaymber.vm import PcodeMPU
+from deity_informant_6502.vm import PcodeMPU
 from jennings.assembler import Assembler
 
 
@@ -31,9 +31,9 @@ def run_to(mpu, end, limit=1000):
 
 def load_coverage(directory, data_file):
     """A loaded ``coverage.Coverage`` of ``data_file``, configured by an rc file written in
-    ``directory`` that enables awhbitahl's plugin and branch coverage."""
+    ``directory`` that enables deity_informant_evidence's plugin and branch coverage."""
     rc = directory / "rc"
-    rc.write_text("[run]\nplugins = awhbitahl.coverage.plugin\nbranch = True\n")
+    rc.write_text("[run]\nplugins = deity_informant_evidence.coverage.plugin\nbranch = True\n")
     c = coverage.Coverage(data_file=str(data_file), config_file=str(rc))
     c.load()
     return c

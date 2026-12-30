@@ -90,7 +90,7 @@ def test_cycles_place_frames_by_the_clock_from_a_start(ntsc):
     assert inputs.cycles(events, ntsc, 100)[1] == (100 + 3 * per, "joy", 2, 0x10)
 
 
-def test_freeze_is_a_frame_awhbitahl_counts_in_frames():
+def test_freeze_counts_in_observed_frames():
     got = inputs.freeze("7")
     assert got == [(7, "freeze")]
     with pytest.raises(argparse.ArgumentTypeError, match="at least 0"):

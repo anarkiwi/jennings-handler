@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
-from awhbitahl import banked, native
-from cloudchaymber.flow.graph import instruction_bytes
+from deity_informant_evidence import banked, native
+from deity_informant_analysis.flow.graph import instruction_bytes
 from pypsid import SidFile
 from vagrant_moses import c64
 

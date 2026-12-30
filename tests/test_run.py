@@ -4,9 +4,9 @@ import dejennings
 import numpy as np
 import pytest
 from asm import assemble
-from awhbitahl import facts as certified
-from awhbitahl import provenance, runfacts
-from awhbitahl.trace import Facts
+from deity_informant_evidence import facts as certified
+from deity_informant_evidence import provenance, runfacts
+from deity_informant_evidence.trace import Facts
 from conftest import (
     BASIC,
     SYS,
@@ -20,7 +20,7 @@ from conftest import (
     vsf,
     vsf_chips,
 )
-from darc_cyty import extents as layout
+from deity_informant.memory_adapter import extents as layout
 from vagrant_moses import freerun, roms
 from vagrant_moses.regnames import lookup
 from vagrant_moses.peripherals import DriveState

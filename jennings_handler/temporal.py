@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import numpy as np
-from darc_cyty import display
+from deity_informant.memory_adapter import display
 from vagrant_moses import memmap, raster, smc
 from vagrant_moses.machine import ACCESS_CHIPS
 

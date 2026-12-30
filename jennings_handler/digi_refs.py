@@ -66,7 +66,11 @@ def translate(tune, entries, dest):
     stop = start + len(tune.image)
     image[start:stop] = tune.image
     code, header, info = cgen.translate(
-        image, list(entries.items()), [(0xD000, 0xE000)], loaded=(start, stop), header="decompile.h"
+        image,
+        list(entries.items()),
+        [(0xD000, 0xE000)],
+        translation=cgen.Translation(loaded=(start, stop)),
+        output=cgen.Output(header="decompile.h"),
     )
     (dest / "decompile.c").write_text(code, encoding="utf8")
     (dest / "decompile.h").write_text(header, encoding="utf8")

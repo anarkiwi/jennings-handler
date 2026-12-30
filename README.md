@@ -25,6 +25,8 @@ jennings-handler dis game.prg --run --frames 100 --stages
 
 ## Development
 
-Install with `pip install -e '.[dev,sid]'` and run `./check.sh`, or `tools/check_docker.sh` to run it in the CI test image.
+Install with `pip install -e '.[dev,sid]'` and run `./check.sh`.
+Merge checks include the CI suite (`tools/check_docker.sh`) and the
+[offline library suite](docs/analysis.md#local-library-tests) (`tools/check_hvsc.sh`).
 See the [design](docs/design.md), [acceptance programs](docs/acceptance.md),
 [gap register](docs/gaps.md) and [roadmap](docs/roadmap.md).

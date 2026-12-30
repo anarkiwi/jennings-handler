@@ -350,6 +350,7 @@ HVSC = {
 
 
 @pytest.mark.skipif(not roms.roms_available(), reason="no real C64 ROMs")
+@pytest.mark.local_hvsc
 @pytest.mark.parametrize("name", HVSC)
 def test_hvsc(name, fixture_cache):
     kind, entry, handler = HVSC[name]

@@ -109,7 +109,7 @@ interrupts and I/O), observed by vagrant-moses' `freerun`, before disassembling 
 The run needs the C64 ROMs (vagrant-moses `roms`); without them `--run` fails with the reason.
 The observed facts (executed starts, transfers, opcodes fetched at each start, the addresses
 each instruction read or stored, and interrupt entries) are dejennings' oracle. Each interrupt
-entry is named `irq` or `nmi` from the run's entry events (awhbitahl `Facts.entries`, as
+entry is named `irq` or `nmi` from the run's entry events (deity-informant-evidence `Facts.entries`, as
 `Oracle.entry_kinds`), labelled `IRQ_XXXX` or `NMI_XXXX` in every listing and every stage. The
 handler's row (`dis`, `--source`) and its `info` entry line carry a comment with the raster line
 and line cycle of each beam position the CPU began entering it at (`Facts.entry_beams`; the
@@ -142,12 +142,12 @@ Play certification covers every call, or the first N calls for songs with
 a specified count. The command prints each song's scope to stderr.
 A flat certificate is used only when its accesses and instruction fetches
 allow it. Calls touching the CPU port or reading the BASIC or KERNAL
-windows, including RAM under ROM, use awhbitahl's banked orbit. It takes
+windows, including RAM under ROM, use deity-informant-evidence's banked orbit. It takes
 the play entry mapping and tracks port changes across calls. Mapped I/O
 is output-only on this route. A read of a mapped device prevents a banked
 certificate. The listing reports certification failures on stderr.
 
-darc-cyty builds the layout from the certified accesses. The flat route
+deity-informant-memory builds the layout from the certified accesses. The flat route
 can also recover table strides and split words from per-operand facts.
 Banked certificates retain instruction bytes, operand values and indexed
 bases by mapping, site, direction and slot. `why cell:A000` groups bus
@@ -181,7 +181,7 @@ saved case and witness to reappear and pass replay.
 
 `--run` cannot be combined with `--facts`.
 
-For a program that is not a `.sid`, `--run` also takes the run's end state (awhbitahl
+For a program that is not a `.sid`, `--run` also takes the run's end state (deity-informant-evidence
 `freerun.stages(..., end=True)`, the `RunState` at its end, from the stages' own replay): the end state's RAM becomes the image's
 memory, its segments and entries kept, so code the run copied, decrypted or unpacked is listed
 decoded at its run address. Its oracle is the run's stages (vagrant-moses `freerun.stages`, as
@@ -196,14 +196,14 @@ run CPU jammed at $0812, cycle 20: A=$01 X=$00 Y=$0A SP=$F1 P=$30 $00=$2F $01=$3
 
 A CPU that stops at a `JAM` ends the run there, reported with its PC.
 
-The blocks the run's CPU copied unchanged (awhbitahl `Facts.copies`: a load and a store of the
+The blocks the run's CPU copied unchanged (deity-informant-evidence `Facts.copies`: a load and a store of the
 same byte, not transformed between them) are given to dejennings as `--copy` would give them
 (`FrontEnd.copies`): a copied block whose source is in the load image and whose run address no
 other span or copy takes is listed at its run address, each row's comment naming where it was
 loaded. A copy into the RAM under I/O is one like any other; a destination copied from several
 sources gets one copy per source, and dejennings places none of those that overlap. A copy
 from outside the load image (a ROM, or bytes the run made) is not placed. When the run made
-more copies in a frame than awhbitahl keeps, stderr says how many it dropped.
+more copies in a frame than deity-informant-evidence keeps, stderr says how many it dropped.
 
 ```
 0400  EE 20 D0  D0400: INC VIC_EXTCOL  ; loaded at $0866; read $D020 at line 303 cycle 20; ...
@@ -239,7 +239,7 @@ first and certification calls second. `run.documented_calls` returns only the ca
 ### Workers
 
 `--workers N` (default 1) certifies play's distinct song start states in up to N threads at once
-(awhbitahl `runfacts.certify(..., workers=N)`), each holding its own observation and proof
+(deity-informant-evidence `runfacts.certify(..., workers=N)`), each holding its own observation and proof
 state, so N bounds both the threads and the memory they take. `--workers auto` is the number of
 CPUs the process may run on (`os.sched_getaffinity`). The output is the same for every N: the
 states keep their order and songs with the same start state and call count share one task. It
@@ -260,7 +260,7 @@ See [analysis](analysis.md) for `why`, `--synth`, `--save`, `diff` and `sidtrace
 ### Cartridges and tapes
 
 A cartridge's run lists bank 0 as the `c64` listing and each other bank as its own `romlN` or
-`romhN` listing, each with its own run facts. awhbitahl keeps the cartridge mappings each start
+`romhN` listing, each with its own run facts. deity-informant-evidence keeps the cartridge mappings each start
 ran under (`Facts.banks`: the CPU port, EXROM and GAME, cartridge RAM and the bank;
 vagrant-moses `cartridge.mapping`), and the edges, opcodes and data accesses of each start per
 mapping (`Facts.bank_edges`, `bank_fetches`, `bank_accesses`). The app reads which chip the CPU
@@ -290,11 +290,11 @@ run ended at $800B, cycle 393120: A=$00 X=$00 Y=$00 SP=$FF P=$37 $00=$2F $01=$37
 ```
 
 A tape's run lists its end state's whole RAM, so the program the tape loaded is listed where it
-ran, and its copies are placed (`loaded at`). awhbitahl leaves out the KERNAL loader's stores of
+ran, and its copies are placed (`loaded at`). deity-informant-evidence leaves out the KERNAL loader's stores of
 each byte from its tape and serial receive buffers (`$BD`, `$A4`) while the KERNAL is mapped, so
 the copies are those the code made once running. The copies the KERNAL and BASIC ROMs made
 while mapped, their work-area copies from typing `LOAD` and `RUN` among them, are left out by
-each copy's storing instruction and mapping (awhbitahl `Facts.copy_pcs`), for every run.
+each copy's storing instruction and mapping (deity-informant-evidence `Facts.copy_pcs`), for every run.
 
 ```
 $ jennings-handler dis --run --frames 1000 game.tap 0801-0811
@@ -325,7 +325,7 @@ jennings-handler debug game.prg --restore 100 --do "break fe43; run"
 jennings-handler dis --run --frames 20 freezer.crt --freeze 10
 ```
 
-They are vagrant-moses input events (`inputs.normalise`) given to awhbitahl's runs
+They are vagrant-moses input events (`inputs.normalise`) given to deity-informant-evidence's runs
 (`inputs=`) and, in `debug`, scheduled on the machine (`Machine.schedule_inputs`). A malformed
 option, or an input the library refuses, is an error; without `--run`, `dis`, `xref` and `info`
 refuse them.
@@ -355,7 +355,7 @@ library refuses (a unit attached twice, a disk of the wrong kind for its model) 
 the run or the session; without `--run`, `dis`, `xref` and `info` refuse both options.
 
 What each drive's CPU ran over the run, code a program uploads with `M-W` and runs with `M-E`
-included, is in `run.observe(...).drives[UNIT]` (awhbitahl `Facts.drives`, in the drive's own
+included, is in `run.observe(...).drives[UNIT]` (deity-informant-evidence `Facts.drives`, in the drive's own
 address space). With `--run`, `dis`, `xref` and `info` list each drive that ran code outside
 its DOS ROM in its own address space, under `; ==== driveUNIT (MODEL) ====` after the C64's
 listing (or its stages): the drive's RAM at the run's end (vagrant-moses `RunState.drives`) from
@@ -502,11 +502,11 @@ TRACK  KIND         MODE  SECTORS  ERRORS               ANOMALIES
 
 `jennings_handler.listing.Listing.disassemble(mem, entries, cov=None, ranges=(), resolve=False,
 tables=(), names=None, inside=None)` writes a 6502 listing with a `.jcov` sidecar for
-awhbitahl's coverage.py plugin (awhbitahl docs/coverage.md, *Reporting*):
+deity-informant-evidence's coverage.py plugin (deity-informant-evidence docs/coverage.md, *Reporting*):
 
 ```python
 from jennings_handler.listing import Listing
-from awhbitahl.coverage.report import write_data
+from deity_informant_evidence.coverage.report import write_data
 
 listing = Listing.disassemble(mpu.memory, [0x0800], mpu.cov, ranges=[(0x0800, 0x0FFF)])
 listing.write("prog.s")                       # prog.s + prog.s.jcov
@@ -520,27 +520,27 @@ the sidecar built from its rows. `listing.descended` gives the dejennings `Listi
   `cov.edges` and `cov.entries`, so code reached only through `JMP (ind)` or RTS dispatch is
   listed. The coverage map is the descent's oracle (`listing.oracle`): executed starts, dynamic
   edges, interrupt entries, and the bytes read and written. `listing.facts_oracle` is the oracle
-  of awhbitahl's observed `trace.Facts`.
+  of deity-informant-evidence's observed `trace.Facts`.
 - `run.image_oracle(img, facts)` is the oracle to keep beside an image and list it from without
   the run: the starts that ran from RAM with the opcode `img` holds, their interrupt entries and
   accesses, the opcodes of the starts that ran several, and only the edges decoding `img` does
   not show. `img` holds a copied block at its run address too (`img.place`).
 - Every entry is taken with all RAM (`$01` = `$30`), as the coverage CPU sees memory.
-- A branch side dejennings proves unreachable (cloudchaymber) is left out of the arcs.
+- A branch side dejennings proves unreachable (deity-informant-analysis) is left out of the arcs.
 - Executed instruction starts are always listed, even when they overlap. Statically found
   starts that overlap listed bytes are dropped.
 - Bytes inside `ranges` that no instruction covers become non-executable `.byte` rows.
 - `names={address: name}` override dejennings' labels. `inside=[(lo, hi)]` limits static
   descent to instructions wholly inside those inclusive spans.
 - `resolve=True` also decodes code reached only through table entries a run never took
-  (dejennings' resolution on `cloudchaymber.vsa.resolve`); `listing.resolved` holds those
+  (dejennings' resolution on `deity-informant-analysis.vsa.resolve`); `listing.resolved` holds those
   `[[transfer, target]]`. It is opt-in because an unbounded index can find a valid-looking
   target in data the run never touched.
 - `tables=[(lo, hi, n, stride, high)]` decodes from the words of each split table and keeps its
-  bytes as data (`cloudchaymber.vsa.resolve.split_table`).
+  bytes as data (`deity-informant-analysis.vsa.resolve.split_table`).
 
 `python -m jennings_handler.sites STATE --pc ENTRY ADDR... [--calls N] [--around BYTES]` lists,
-for a RAM dump, the instructions of an entry's calls that load or store each address (awhbitahl
+for a RAM dump, the instructions of an entry's calls that load or store each address (deity-informant-evidence
 length mode, `runfacts.certify(..., calls=N)`), each disassembled with the bytes after it.
 
 ## `debug`

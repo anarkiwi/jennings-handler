@@ -7,8 +7,8 @@ from pathlib import Path
 
 import dejennings
 import numpy as np
-from awhbitahl import coverage as jcov
-from awhbitahl.components import MAX_CYCLES
+from deity_informant_evidence import coverage as jcov
+from deity_informant_evidence.components import MAX_CYCLES
 from tqdm import tqdm
 from vagrant_moses import memmap
 

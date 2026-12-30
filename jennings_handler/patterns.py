@@ -3,8 +3,8 @@
 from functools import cache
 
 import numpy as np
-from cloudchaymber.flow.graph import branch_target
-from cloudchaymber.flow.semantics import deps, roles
+from deity_informant_analysis.flow.graph import branch_target
+from deity_informant_analysis.flow.semantics import deps, roles
 from vagrant_moses import regnames
 from vagrant_moses.machine import ACCESS_CHIPS
 from vagrant_moses.copies import MEMORY

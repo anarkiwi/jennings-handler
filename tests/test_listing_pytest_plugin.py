@@ -4,23 +4,24 @@ from pathlib import Path
 import coverage
 import jennings
 import pytest
-from awhbitahl.coverage import CoverageMPU
-from awhbitahl.coverage.plugin import PLUGIN_NAME
-from awhbitahl.coverage.pytest_plugin import Cov6502
-from awhbitahl.coverage.report import executed_arcs
+from deity_informant_evidence.coverage import CoverageMPU
+from deity_informant_evidence.coverage.plugin import PLUGIN_NAME
+from deity_informant_evidence.coverage.pytest_plugin import Cov6502
+from deity_informant_evidence.coverage.report import executed_arcs
 from coverage import CoverageData
 from jennings.assembler import Assembler
 
 from jennings_handler.listing import Listing
 
 pytest_plugins = ["pytester"]
+COVERAGE_PLUGIN = ("-p", "deity_informant_evidence.coverage.pytest_plugin")
 
 ORG, END = 0x0800, 0x0807
 BRANCH = ["LDA $10", "BEQ $0806", "LDX #$01", "NOP"]
 
 INNER = """
 import pytest
-from awhbitahl.coverage import CoverageMPU
+from deity_informant_evidence.coverage import CoverageMPU
 
 ORG, END, CODE, SRC = {org}, {end}, {code!r}, {src!r}
 
@@ -79,7 +80,7 @@ def _project(pytester):
     Listing.disassemble(_run(0).memory, [ORG]).write(src)
     pytester.makepyfile(test_inner=INNER.format(org=ORG, end=END, code=_code(), src=str(src)))
     (pytester.path / ".coveragerc").write_text(
-        "[run]\nplugins = awhbitahl.coverage.plugin\nbranch = True\n"
+        "[run]\nplugins = deity_informant_evidence.coverage.plugin\nbranch = True\n"
     )
     return pytester, str(src)
 
@@ -122,7 +123,7 @@ def _check(c, src):
 
 def test_inert_without_option(project):
     pytester, _ = project
-    pytester.runpytest_inprocess().assert_outcomes(passed=4)
+    pytester.runpytest_inprocess(*COVERAGE_PLUGIN).assert_outcomes(passed=4)
     assert not list(pytester.path.glob(".coverage-6502*"))
 
 
@@ -130,7 +131,7 @@ def test_contexts_per_test(project):
     pytester, src = project
     stale = pytester.path / ".coverage-6502.gw7"
     stale.write_bytes(b"")
-    pytester.runpytest_inprocess("--cov6502").assert_outcomes(passed=4)
+    pytester.runpytest_inprocess(*COVERAGE_PLUGIN, "--cov6502").assert_outcomes(passed=4)
     files = sorted(p.name for p in pytester.path.glob(".coverage-6502*"))
     assert files == [".coverage-6502.main"]
     got = _contexts(pytester.path / files[0], src)
@@ -140,7 +141,9 @@ def test_contexts_per_test(project):
 
 def test_custom_data_file(project):
     pytester, src = project
-    pytester.runpytest_inprocess("--cov6502=sub.dat", "-k", "merge").assert_outcomes(passed=1)
+    pytester.runpytest_inprocess(
+        *COVERAGE_PLUGIN, "--cov6502=sub.dat", "-k", "merge"
+    ).assert_outcomes(passed=1)
     assert set(_contexts(pytester.path / "sub.dat.main", src)) == {"test_inner.py::test_merge"}
 
 
@@ -148,7 +151,9 @@ def test_xdist_workers_combine(project, monkeypatch):
     pytester, src = project
     root = str(Path(jennings.__file__).parents[1])
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, (root, os.getenv("PYTHONPATH")))))
-    result = pytester.runpytest_subprocess("--cov6502", "-n", "2", "--dist", "loadgroup")
+    result = pytester.runpytest_subprocess(
+        *COVERAGE_PLUGIN, "--cov6502", "-n", "2", "--dist", "loadgroup"
+    )
     result.assert_outcomes(passed=4)
     workers = sorted(p.name for p in pytester.path.glob(".coverage-6502.*"))
     assert workers == [".coverage-6502.gw0", ".coverage-6502.gw1"]

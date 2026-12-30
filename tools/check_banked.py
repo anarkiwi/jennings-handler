@@ -6,7 +6,7 @@ import json
 from functools import partial
 from pathlib import Path
 
-from awhbitahl import facts, synth
+from deity_informant_evidence import facts, synth
 from tqdm import tqdm
 
 from jennings_handler import mapped, proof, run, sid_image, workers

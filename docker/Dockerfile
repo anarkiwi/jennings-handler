@@ -26,16 +26,19 @@ print('\n'.join(p['dependencies'] + [dep for extra in ('dev', 'sid', 'refs') for
     && pip install --no-cache-dir -r /requirements.txt
 
 FROM deps AS roms
-ENV VAGRANT_MOSES_ROMCACHE=/roms
+ENV VAGRANT_MOSES_ROMCACHE=/cache/roms PYSID_TUNECACHE=/cache
 RUN python -c "from vagrant_moses import roms; \
-[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', *roms.DRIVE_ROMS)]"
+[print(roms.fetch_rom(n)) for n in ('basic', 'chargen', 'kernal', 'poweron', *roms.DRIVE_ROMS)]"
 
 FROM roms AS fixtures
 ENV FIXTURECACHE_DIR=/fixtures
 COPY fixtures.toml .
-RUN fixturecache fetch fixtures.toml
+RUN python -c "from fixturecache import Cache, Manifest; \
+    fixtures = Manifest.load('fixtures.toml'); cache = Cache(); \
+    [cache.resolve(fixtures[name]) for name in ('defmon', 'sentinel')]"
+ENV FIXTURECACHE_OFFLINE=1
 
-FROM fixtures AS test
+FROM fixtures AS llvm
 ARG LLVM_VERSION=22
 RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
@@ -44,9 +47,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/llvm-${LLVM_VERSION}/bin:${PATH}"
 RUN mlir-opt --version && mlir-translate --version && opt --version
+
+FROM llvm AS analyzer
+RUN apt-get update && apt-get install -y --no-install-recommends g++ llvm-${LLVM_VERSION}-dev
+RUN src=$(python -c 'from importlib.resources import files; print(files("deity_informant") / "_llvm")') \
+    && LLVM_CONFIG=llvm-config-${LLVM_VERSION} sh "$src/build-di-state.sh" /di-state
+
+FROM llvm AS test
+COPY --from=analyzer /di-state /usr/local/bin/
+RUN python -c 'from deity_informant.cgen import mlir; assert mlir.runner() == []'
 ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=exomizer /exomizer/src/exomizer /usr/local/bin/exomizer
 COPY --from=exomizer /pu/pucrunch /bb/b2/b2 /ts/tscrunch /usr/local/bin/
 COPY . .
 RUN pip install --no-cache-dir --no-deps -e .
-CMD ["./check.sh", "--fixture-required"]
+CMD ["./check.sh", "--fixture-required", "-m", "not local_hvsc"]

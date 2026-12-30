@@ -8,10 +8,15 @@ import jennings
 import numpy as np
 import pytest
 from asm import build_mpu, load_coverage, run_to
-from awhbitahl.coverage import CoverageMap, CoverageMPU
-from awhbitahl.coverage.plugin import PLUGIN_NAME, FileReporter6502, Plugin6502, load_sidecar
-from awhbitahl.coverage.report import executed_arcs, write_data
-from cloudchaymber.vm import PcodeMPU as MPU
+from deity_informant_evidence.coverage import CoverageMap, CoverageMPU
+from deity_informant_evidence.coverage.plugin import (
+    PLUGIN_NAME,
+    FileReporter6502,
+    Plugin6502,
+    load_sidecar,
+)
+from deity_informant_evidence.coverage.report import executed_arcs, write_data
+from deity_informant_6502.vm import PcodeMPU as MPU
 
 from jennings_handler.listing import Listing
 
@@ -82,7 +87,8 @@ def test_cli_report_fail_under(tmp_path):
     _, src = _write(tmp_path, mpu, cov)
     write_data(cov, src, data_file=str(tmp_path / ".coverage-6502"))
     (tmp_path / ".coveragerc").write_text(
-        "[run]\nplugins = awhbitahl.coverage.plugin\ndata_file = .coverage-6502\nbranch = True\n"
+        "[run]\nplugins = deity_informant_evidence.coverage.plugin\n"
+        "data_file = .coverage-6502\nbranch = True\n"
     )
     run = [sys.executable, "-m", "coverage", "report", "-m"]
     env = dict(os.environ, PYTHONPATH=str(Path(jennings.__file__).parents[1]))
@@ -224,7 +230,7 @@ def test_empty_run_touches_file(tmp_path):
 def test_sidecar_and_plugin():
     plugin = Plugin6502()
     assert plugin.file_tracer("x.py") is None
-    assert PLUGIN_NAME == "awhbitahl.coverage.plugin.Plugin6502"
+    assert PLUGIN_NAME == "deity_informant_evidence.coverage.plugin.Plugin6502"
 
 
 def test_sidecar_roundtrip(tmp_path):

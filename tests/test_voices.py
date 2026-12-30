@@ -82,7 +82,7 @@ next{n}
 """
     path, _ = _player(write, source + " rts\n")
     lay = run.certified_layout(load(path), [(1, 3)])
-    report = voices.evidence(lay.P.f, lay.P.mem)
+    report = voices.evidence(lay.context.f, lay.context.mem)
     assert {f["field"] for f in report["families"] if f["kind"] == "copies"} == {
         "SID_V_FREQ_LO",
         "SID_V_FREQ_HI",

@@ -1,4 +1,4 @@
-"""Semantic memory evidence from a certified darc-cyty layout."""
+"""Semantic memory evidence from a certified deity-informant-memory layout."""
 
 from collections import defaultdict
 
@@ -30,7 +30,7 @@ def _sinks(layout, span):
 
 def _voice_indices(layout):
     """SID stores indexed by the same reaching definitions as candidate RAM fields."""
-    program = layout.P
+    program = layout.context
     voices = {}
     for (pc, store, _), pairs in program.bases.items():
         if not store or len(pairs) < 2 or len({b for b, _ in pairs}) != 1:
@@ -49,15 +49,15 @@ def _voice_indices(layout):
 
 def _shared_indices(layout, row, voices):
     site = layout.site.get((row["pc"], row["store"]))
-    if not site or len(layout.P.insn[row["pc"]]) != 1:
+    if not site or len(layout.context.insn[row["pc"]]) != 1:
         return
     for sink in row["sinks"]:
         pc = sink["pc"]
         regs = voices.get(pc)
         if sink["tag"] not in SID_VOICE_FIELDS or not regs or regs.keys() != site["ix"]:
             continue
-        defs = layout.P.index_defs(pc)
-        if defs and defs == layout.P.index_defs(row["pc"]):
+        defs = layout.context.index_defs(pc)
+        if defs and defs == layout.context.index_defs(row["pc"]):
             sink["shared_index"] = [
                 {"address": a, "voice": regs[a - site["base"]].index}
                 for a in row["addresses"]
@@ -67,7 +67,7 @@ def _shared_indices(layout, row, voices):
 
 def sites(layout, span=range(65536), target=None):
     """Certified data access sites selected by address and optional instruction PC."""
-    facts = layout.P.f
+    facts = layout.context.f
     flat = facts.banks is None
     sinks = _sinks(layout, span) if flat else {}
     voices = _voice_indices(layout) if flat else {}
@@ -114,18 +114,18 @@ def evidence(layout, span=range(65536)):
     rows = list(sites(layout, span))
     selected = {(s["pc"], s["store"]) for s in rows}
     splits, pointers = [], []
-    if layout.P.f.banks is None:
+    if layout.context.f.banks is None:
         for lo, hi, count in layout.splits():
             if any(base < span.stop and base + count > span.start for base in (lo, hi)):
                 splits.append({"low": lo, "high": hi, "entries": count})
         pointers = [p for p in layout.pointers() if (p["pc"], p["store"]) in selected]
-    scratch = layout.P.f.scratch
+    scratch = layout.context.f.scratch
     return {
         "sites": rows,
         "splits": splits,
         "pointers": pointers,
         "scratch": None if scratch is None else sorted(a for a in scratch if a in span),
-        "patches": list(_patches(layout.P, span)) if layout.P.f.banks is None else [],
+        "patches": list(_patches(layout.context, span)) if layout.context.f.banks is None else [],
     }
 
 
@@ -199,7 +199,7 @@ def _slots(facts, pc):
 def access(query, layout, counts, pc):
     """Explain data accesses without merging distinct pointer slots into one interval."""
     rows = list(sites(layout, target=pc))
-    slots = _slots(layout.P.f, pc)
+    slots = _slots(layout.context.f, pc)
     lines = []
     for row in rows:
         lines.extend(_lines({"sites": [row]}))

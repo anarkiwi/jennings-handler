@@ -4,3 +4,6 @@ out
 *.egg-info
 .venv
 build
+
+.fixturecache
+.tunecache

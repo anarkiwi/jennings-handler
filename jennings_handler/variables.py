@@ -3,7 +3,7 @@
 from functools import cache
 
 import numpy as np
-from cloudchaymber.flow.semantics import role as opcode_role, roles
+from deity_informant_analysis.flow.semantics import role as opcode_role, roles
 
 from . import activation, fetch, run
 from .result import answer

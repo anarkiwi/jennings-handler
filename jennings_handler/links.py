@@ -4,10 +4,10 @@ from collections import defaultdict
 from itertools import groupby
 import sys
 
-from awhbitahl import coverage, synth, explain as slicing, synthdomain
-from awhbitahl.factsources import Sources
-from darc_cyty import cells
-from darc_cyty.because import because
+from deity_informant_evidence import coverage, synth, explain as slicing, synthdomain
+from deity_informant_evidence.factsources import Sources
+from deity_informant_memory import cells
+from deity_informant_memory.because import because
 from tqdm import tqdm
 from vagrant_moses import memmap
 
@@ -91,7 +91,7 @@ def _slice(data, pc):
             values.extend(
                 f"#${state.memory[p+1]:02X}"
                 for p in sorted(pcs)
-                if p in data.lay.P.insn and data.lay.P.insn[p][0]["mode"] == "imm"
+                if p in data.lay.context.insn and data.lay.context.insn[p][0]["mode"] == "imm"
             )
             return ["condition: " + " ".join(values)] if values else []
     return []
@@ -232,7 +232,7 @@ def explain(data, query, img=None):
                     f"edge ${a:04X} to ${key[1]:04X}: " + _reasons(src, "edge", key, origins)
                 )
         keys = {k for k in data.sides if k[0] == a}
-        if keys or data.lay.P.insn.get(a, [{}])[0].get("mode") == "rel":
+        if keys or data.lay.context.insn.get(a, [{}])[0].get("mode") == "rel":
             keys.update(k for k in data.got.edges if k[0] == a)
             out.extend(_side(data, k, src, origins)[0] for k in sorted(keys))
     out.extend(_accesses(src, a, pc, origins))
