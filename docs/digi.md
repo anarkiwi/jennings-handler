@@ -40,6 +40,9 @@ settings, not recovered original PCM amplitudes.
 For `--c`, [install the LLVM tools](https://github.com/anarkiwi/deity-informant/blob/main/docs/cgen.md#llvm-tools)
 with LLVM 22's `mlir-opt`, `mlir-translate`, `opt` and DI's `di-state` on PATH.
 Rebuild `di-state` from the installed wheel after upgrading deity-informant.
+Check the compiler installation with
+`irbridge resolve --major 22 --tool mlir-opt --tool mlir-translate --tool opt`.
+The test image records its resolved paths and versions in `/usr/local/share/llvm-toolchain.json`.
 Omit `--c` to generate the other artifacts without LLVM.
 
 ```sh

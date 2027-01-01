@@ -46,7 +46,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && apt-get update && apt-get install -y --no-install-recommends mlir-${LLVM_VERSION}-tools llvm-${LLVM_VERSION} \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/llvm-${LLVM_VERSION}/bin:${PATH}"
-RUN mlir-opt --version && mlir-translate --version && opt --version
+RUN irbridge resolve --major "${LLVM_VERSION}" --directory "/usr/lib/llvm-${LLVM_VERSION}/bin" \
+    --tool mlir-opt --tool mlir-translate --tool opt > /usr/local/share/llvm-toolchain.json
 
 FROM llvm AS analyzer
 RUN apt-get update && apt-get install -y --no-install-recommends g++ llvm-${LLVM_VERSION}-dev
