@@ -7,6 +7,7 @@ import numpy as np
 from deity_informant_evidence import banked, native
 from deity_informant_analysis.flow.graph import instruction_bytes
 from pypsid import SidFile
+from retrochipmap.c64 import PAL
 from vagrant_moses import c64
 
 from . import run, song, workers
@@ -26,7 +27,7 @@ class Caps:
 
     calls: int
     max_cycles: int = 100_000
-    mean_cycles: float = 19_656
+    mean_cycles: float = PAL.cycles_per_frame
 
 
 def _mask(at):
