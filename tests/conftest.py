@@ -188,18 +188,20 @@ def vsf(mem, pc, port=0x37, regs=(0, 0, 0, 0xF6, 0x24)):
 #: The VIC-II registers an x64sc snapshot's chips hold: the screen on, no raster interrupt.
 VIC_REGS = bytes(0x11) + bytes([0x1B]) + bytes(4) + bytes([0xC8, 0, 0x15]) + bytes(0x40 - 0x19)
 
+#: The rest of an x64sc ``VIC-II`` 1.3 module up to its sprites, colour RAM last.
+VIC_TAIL = "<40s40sBi520sIBBBBiiiiiiBBiiiQBiIBBBBBBBBB1024s"
+
 
 def _vic(model):
     """x64sc's ``VIC-II`` 1.3 module body: ``model`` (0-2 PAL, 3-4 NTSC), the beam at line 0."""
     head = struct.pack("<B64sIIIBBIB", model, VIC_REGS, 0, 0, 0, 0, 0, 0, 0)
     tail = [b"", b"", 0, 0, b"", 0, 1] + [0] * 18 + [0x81] + [0] * 8 + [b"\x0e" * 1024]
     sprites = struct.pack("<IBBBBi", 0, 0, 0, 0, 0, 0) * 8
-    # pylint: disable-next=protected-access
-    return head + struct.pack(vice._VIC_TAIL.format, *tail) + sprites
+    return head + struct.pack(VIC_TAIL, *tail) + sprites
 
 
 def snapshot_mem():
-    """64 KiB of RAM with ``STA $0400, JMP $C003`` at ``$C000`` and the KERNAL's IRQ vector."""
+    """All of RAM with ``STA $0400, JMP $C003`` at ``$C000`` and the KERNAL's IRQ vector."""
     mem = bytearray(0x10000)
     mem[0xC000:0xC006] = bytes([0x8D, 0x00, 0x04, 0x4C, 0x03, 0xC0])
     mem[0x0314:0x0316] = (0xEA31).to_bytes(2, "little")
