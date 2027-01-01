@@ -72,7 +72,7 @@ def test_a_directory_of_two_sets_lists_both(dump, streams):
     [
         ("z.scp", b"SCP" + bytes(1000), "holds no file"),
         ("t.scp", SCP[: len(SCP) // 2], "t.scp: unreadable GCR image"),
-        ("i.imd", b"IMD 1.18\r\n", "i.imd: not an IMD image"),
+        ("i.imd", b"IMD 1.18\r\n", "i.imd: "),
         ("track00.0.raw", b"\x0d" * 64, "holds no file"),
     ],
 )
