@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jennings-handler"
-version = "0.52.0"
+version = "0.53.0"
 description = "The C64 reverse-engineering app: load any C64 file (PRG, VICE snapshot, .sid, disk and tape images, archives), run it for facts, disassemble it with dejennings and debug it on vagrant-moses."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -31,6 +31,7 @@ dependencies = [
     "deity-informant-evidence[coverage]>=0.1.0,<0.2",
     "deity-informant-memory>=0.1.0,<0.2",
     "numpy>=2",
+    "retrochipmap>=0.1.0",
     "networkx>=3",
     "pynuvie>=0.1.0",
     "vice-driver[numpy]>=0.14.0",

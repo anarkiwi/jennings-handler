@@ -185,6 +185,7 @@ class _Reader(pickle.Unpickler):
             "jennings_handler.scanout": "Evidence",
             "vagrant_moses.raster": "Raster",
             "vagrant_moses.memmap": "Video",
+            "retrochipmap.timing": "Video",
             "vagrant_moses.freerun": "WhoWrites",
             "deity_informant_evidence.core.observation": "Facts",
             "deity_informant_evidence.core.proof": "Facts",
