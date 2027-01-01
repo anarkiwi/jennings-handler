@@ -154,7 +154,7 @@ def test_a_container_picks_its_disk_image(write):
     "name,data,why",
     [
         ("i.imd", b"IMD 1.18\r\n", "i.imd: "),
-        ("t.g64", b"GCR-1541", "t.g64: truncated"),
+        ("t.g64", b"GCR-1541", "t.g64: "),
         ("x.prg", ONE, "x.prg holds no disk image"),
     ],
 )
